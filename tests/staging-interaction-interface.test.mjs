@@ -38,3 +38,16 @@ test('source checkpoint fingerprints do not change when only the other endpoint 
  const second=await api.sourceProviderIds({notification,post:{...post,path:'/fixture-post-v2'}});
  assert.match(first.notification,/^x-web-[a-f0-9]{32}$/);assert.notEqual(first.notification,first.post);assert.equal(first.notification,second.notification);assert.notEqual(first.post,second.post);
 });
+
+// Direct string references and id_str aliases are also used by REST URT readers (xsh).
+test('REST references support exact string and id_str forms without accepting conflicting or numeric IDs',()=>{
+ const make=(user,tweet)=>({globalObjects:{notifications:{one:{icon:{id:'heart_icon'},template:{aggregateUserActionsV1:{targetObjects:[{tweet}],fromUsers:[{user}]}}}},tweets:{555:{id_str:'555',user_id_str:owner}},users:{222:{id_str:'222',screen_name:'alice'}}},timeline:{instructions:[{terminateTimeline:{direction:'Bottom'}}]}});
+ for(const [user,tweet] of [['222','555'],[{id_str:'222'},{id_str:'555'}],[{id:'222',id_str:'222'},{id:'555',id_str:'555'}]]){
+  const p=api.project(make(user,tweet),'rest',owner);
+  const row=p.payload.globalObjects.notifications.one.template.aggregateUserActionsV1;
+  assert.deepEqual(row.fromUsers,[{user:{id:'222'}}]);
+  assert.deepEqual(row.targetObjects,[{tweet:{id:'555'}}]);
+  assert.equal(p.payload.globalObjects.tweets['555'].user_id_str,owner);
+ }
+ for(const [user,tweet] of [[{id:'222',id_str:'333'},'555'],['222',{id:'555',id_str:'666'}],[222,'555'],['222',555],['222','666']])assert.throws(()=>api.project(make(user,tweet),'rest',owner),/schema_changed/);
+});

@@ -44,6 +44,9 @@
  const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
  const arr=x=>Array.isArray(x)?x:[];
  const stable=(...v)=>{const a=v.filter(x=>x!==null&&x!==undefined);return a.length&&a.every(x=>typeof x==='string'&&ID.test(x))&&new Set(a).size===1?a[0]:null;};
+ // REST URT references may be nested objects or direct string IDs (xsh's extractNestedID).
+ // Keep exact decimal strings and reject contradictory aliases or lossy numeric IDs.
+ const restRefId=ref=>typeof ref==='string'?stable(ref):obj(ref)?stable(ref.id,ref.id_str):null;
  function identityFrom(cookie,handles){
    const raw=/(?:^|;\s*)twid=([^;]+)/.exec(cookie)?.[1];let decoded;
    try{decoded=decodeURIComponent(raw??'').replace(/^"|"$/g,'');}catch{fail('owner_unverified');}
@@ -296,7 +299,7 @@
        const a=row?.template?.aggregateUserActionsV1;
        if(row?.icon?.id==='person_icon'){
          if(!obj(a)||!(a.targetObjects===undefined||Array.isArray(a.targetObjects)&&a.targetObjects.length===0)||!Array.isArray(a.fromUsers)||a.fromUsers.length<1||a.fromUsers.length>1000)fail('schema_changed');
-         const fromUsers=a.fromUsers.map(f=>({user:{id:stable(f?.user?.id,f?.user?.id_str)}}));
+         const fromUsers=a.fromUsers.map(f=>({user:{id:restRefId(f?.user)}}));
          if(fromUsers.some(f=>!f.user.id))fail('schema_changed');
          n[key]={icon:{id:'person_icon'},template:{aggregateUserActionsV1:{targetObjects:[],fromUsers}}};
          continue;
@@ -306,11 +309,11 @@
        if(["reply_icon","mention_icon","at_icon","quote_icon","bell_icon","bird_icon","community_icon","list_icon","space_icon","microphone_icon"].includes(row?.icon?.id)){ignored++;continue;}
        if(!['heart_icon','retweet_icon'].includes(row?.icon?.id))fail('schema_changed');
        if(!Array.isArray(a?.targetObjects)||a.targetObjects.length!==1||!Array.isArray(a.fromUsers)||a.fromUsers.length<1||a.fromUsers.length>1000)fail('schema_changed');
-       const id=stable(a.targetObjects[0]?.tweet?.id),t=id&&Object.hasOwn(global.tweets,id)?global.tweets[id]:null;
+       const id=restRefId(a.targetObjects[0]?.tweet),t=id&&Object.hasOwn(global.tweets,id)?global.tweets[id]:null;
        // Missing or contradictory target evidence must not masquerade as an empty page.
        if(!id||!obj(t)||!stable(id,t.id_str)||!stable(t.user_id_str))fail('schema_changed');
        tweets[id]={id_str:t.id_str??id,user_id_str:t.user_id_str};
-       const fromUsers=a.fromUsers.map(f=>{const aid=stable(f?.user?.id,f?.user?.id_str),u=aid&&Object.hasOwn(global.users??{},aid)?global.users[aid]:null;if(aid&&u)people[aid]={id_str:u.id_str??aid,screen_name:u.screen_name};return {user:{id:aid}};});
+       const fromUsers=a.fromUsers.map(f=>{const aid=restRefId(f?.user),u=aid&&Object.hasOwn(global.users??{},aid)?global.users[aid]:null;if(aid&&u)people[aid]={id_str:u.id_str??aid,screen_name:u.screen_name};return {user:{id:aid}};});
        if(fromUsers.some(f=>!f.user.id))fail('schema_changed');
        n[key]={icon:{id:row.icon.id},template:{aggregateUserActionsV1:{targetObjects:[{tweet:{id}}],fromUsers}}};
      }
