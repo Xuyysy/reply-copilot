@@ -12,7 +12,7 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
   if(run){
    if(run.timer!==null)timers.clear(run.timer);
    run.panel.remove();m.timeline.classList.remove(hideClass);
-   Promise.resolve(run.controller?.setEnabled(false)).catch(()=>{});
+   try{Promise.resolve(run.controller?.setEnabled(false)).catch(()=>{});}catch{}
   }
   m.entry.setAttribute("aria-expanded","false");
  }
@@ -60,10 +60,10 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
   let target=null;try{target=locateHome()}catch{}
   const tabs=target?.tabs,timeline=target?.timeline;
   if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();return;}
-  if(mount?.tabs===tabs&&mount.timeline===timeline&&mount.entry.isConnected&&(!mount.run||mount.run.panel.isConnected))return;
+  if(mount?.tabs===tabs&&mount.timeline===timeline&&mount.entry.isConnected&&(!mount.run||mount.run.panel.isConnected)){if(mount.selection!==target.selection){close(mount);mount.selection=target.selection;}return;}
   detach();
   const entry=doc.createElement("button");entry.type="button";entry.textContent="发现新人";entry.className="xrh-discovery-entry-v1";entry.setAttribute("aria-expanded","false");entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;padding:12px;cursor:pointer;";
-  const m={tabs,timeline,entry,run:null,open:null,nativeClick:null};
+  const m={tabs,timeline,selection:target.selection,entry,run:null,open:null,nativeClick:null};
   m.open=()=>{void open(m)};
   m.nativeClick=e=>{if(!entry.contains(e.target))close(m);};
   entry.addEventListener("click",m.open);tabs.addEventListener("click",m.nativeClick,true);

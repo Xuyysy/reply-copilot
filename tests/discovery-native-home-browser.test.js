@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {withMomentumBrowser} from "./helpers/momentum-browser.js";
+const {buildSync}=createRequire(new URL("../api/package.json",import.meta.url))("esbuild");
+const bundle=buildSync({stdin:{contents:"import * as N from './staging/discovery/native-home.js';import {mountDiscoveryHome} from './staging/discovery/home.js';window.N=N;window.mountDiscoveryHome=mountDiscoveryHome;window.momentumReady=true;",resolveDir:process.cwd()},bundle:true,format:"iife",write:false}).outputFiles[0].text;
+test("legacy and rebuilt home locator rejects ambiguous roots; native selection and teardown",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(async()=>{
+ const main=document.querySelector('main'),url='https://x.com/home',checks={};
+ main.innerHTML='<div><header data-page-header><div role="tablist"><button role="tab" aria-selected="true" data-pinned-timeline="for-you">For you</button><button role="tab" data-pinned-timeline="following">Following</button></div></header><div id="urt:home:for-you:1">posts</div></div>';
+ let m=N.locateNativeHome(document,url);checks.modern=m?.layout==='modern'&&m.timeline.id==='urt:home:for-you:1';
+ checks.route=N.locateNativeHome(document,'https://x.com/search')===null;checks.host=N.locateNativeHome(document,'https://example.com/home')===null;
+ const duplicate=document.createElement('div');duplicate.id='urt:home:following:2';m.timeline.after(duplicate);checks.ambiguous=N.locateNativeHome(document,url)===null;duplicate.remove();
+ let calls=0,pref,stops=0,reads=0;const win={document,location:{href:url},MutationObserver,queueMicrotask,setInterval,clearInterval,addEventListener:()=>{},removeEventListener:()=>{}};
+ const locate=()=>N.locateNativeHome(document,win.location.href);
+ const destroy=mountDiscoveryHome({document,preference:{subscribe(f){pref=f;return ()=>{pref=null}}},sourceReady:true,locateHome:locate,subscribeNavigation:f=>N.subscribeNativeHome(win,()=>{calls++;f()},{locate}),subscribeIdentity:()=>()=>{},createController:onState=>({async setEnabled(v){if(!v)stops++},async refresh(){reads++;onState({status:'ready',posts:[],ownerUserId:'10'})}}),getPlan:()=>[]});
+ const entry=()=>document.querySelector('.xrh-discovery-entry-v1'),panel=()=>document.querySelector('.xrh-discovery-panel-v1');
+ const tick=()=>new Promise(r=>setTimeout(r,20));
+ pref(true);entry().click();await tick();checks.open=!!panel()&&reads===1;
+ m.tabs.querySelector('[data-pinned-timeline="for-you"]').setAttribute('aria-selected','false');m.tabs.querySelector('[data-pinned-timeline="following"]').setAttribute('aria-selected','true');await tick();checks.keyboardRestores=!panel()&&!!entry()&&stops===1&&getComputedStyle(m.timeline).display!=='none';
+ main.innerHTML='<div data-testid="primaryColumn"><nav><div role="tablist"><a role="tab" aria-selected="true">为你推荐</a><a role="tab">正在关注</a></div></nav><section><h1>Timeline</h1><div aria-label="Timeline"><div id="legacy">posts</div></div></section></div>';
+ await tick();m=locate();checks.legacy=m?.layout==='legacy'&&m.timeline.id==='legacy'&&!!entry();m.tabs.querySelector('[aria-selected]').removeAttribute('aria-selected');await tick();checks.noSelection=locate()===null&&!entry();
+ const before=calls;destroy();main.innerHTML='';await tick();checks.cleanup=calls===before&&pref===null&&!entry();
+ return checks;
+ })()`);
+ assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});
