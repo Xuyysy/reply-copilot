@@ -3,18 +3,21 @@ import {collectDiscovery} from "./collect.js";
 // Trusted extension caller injects verified identity, authorized provider and repository.
 // No implicit data access, timer, UI registration or background fetch.
 export function createDiscoveryController({repository,identify,provider,clock=Date.now,onState=()=>{}}){
- let generation=0,active=null;
+ let generation=0,active=null,enabled=false;
  const emit=(g,state)=>{if(g===generation)onState(Object.freeze(state));};
- async function stop(){
-  generation++;const old=active;active=null;if(old){old.abort.abort();if(old.session)await repository.end(old.session);}
- }
+ async function retire(old){if(old){old.abort.abort();if(old.session)try{await repository.end(old.session);}catch{}}}
+ async function stop(){const g=++generation,old=active;active=null;emit(g,{status:enabled?"idle":"disabled",posts:[]});await retire(old);}
+ async function setEnabled(value){if(typeof value!=="boolean")throw Error("invalid_preference");if(enabled===value)return;enabled=value;await stop();}
  async function refresh(plan,filterOptions={}){
-  await stop();const g=generation,abort=new AbortController(),run={abort,session:null};active=run;
+  if(!enabled){emit(generation,{status:"disabled",posts:[]});return null;}
+  const g=++generation,old=active,abort=new AbortController(),run={abort,session:null};active=run;
   emit(g,{status:"loading",posts:[]});
   try{
+   await retire(old);
+   if(!enabled||g!==generation||abort.signal.aborted)throw Error("cancelled");
    if(!provider)throw Error("source_unavailable");
    const owner=await identify();if(!validId(owner))throw Error("owner_unverified");
-   const check=async()=>{if(g!==generation||abort.signal.aborted)throw Error("cancelled");if(await identify()!==owner)throw Error("identity_changed");if(g!==generation||abort.signal.aborted)throw Error("cancelled");};
+   const check=async()=>{if(!enabled||g!==generation||abort.signal.aborted)throw Error("cancelled");if(await identify()!==owner)throw Error("identity_changed");if(!enabled||g!==generation||abort.signal.aborted)throw Error("cancelled");};
    await check();run.session=await repository.begin(owner);await check();
    // Replace rather than merge: a failed or contradictory refresh never displays old results.
    await repository.clear(run.session);await check();
@@ -28,5 +31,5 @@ export function createDiscoveryController({repository,identify,provider,clock=Da
    emit(g,{status:"blocked",posts:[],reason:known.includes(e?.message)?e.message:"source_error"});return null;
   }finally{if(run.session)try{await repository.end(run.session);}catch{}if(active===run)active=null;}
  }
- return {refresh,stop};
+ return {refresh,stop,setEnabled,isEnabled:()=>enabled};
 }
