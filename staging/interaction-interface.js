@@ -163,9 +163,9 @@
    const ms=Date.parse(legacy.created_at??'');
    return {postId:mt.rest_id,authorUserId:actor,replyToUserId,replyToPostId,quotedUserId:q?.legacy.user_id_str??null,quotedPostId:q?.rest_id??null,mentionedUserIds:mentionIds,createdAt:Number.isFinite(ms)&&ms>0?ms:null};
  }
- function project(body,kind,owner,{observedSample=false}={}){
+ function project(body,kind,owner,{observedSample=false,allowPartialRows=false}={}){
    if(!obj(body)||arr(body.errors).length)fail('schema_changed');
-   const notifications=[],posts=[],users=[],bottom=new Set(),restNotificationIds=new Set();let terminal=false,ignored=0;
+   const notifications=[],posts=[],users=[],bottom=new Set(),restNotificationIds=new Set();let terminal=false,ignored=0,projectionSkipped=0;
    let instructions,viewer=null,global=null;
    if(kind==='graphql'){
      // Never accept a good primary viewer while ignoring a conflicting alias.
@@ -274,7 +274,7 @@
          else if(item)ignored++;
          }
        }else{
-         const tweetId=item?.tweet?.id;
+         const tweetId=restRefId(item?.tweet);
          if(typeof tweetId==='string'&&Object.hasOwn(global.tweets,tweetId)){
            const t=global.tweets[tweetId],u=global.users?.[t?.user_id_str];
            const qid=t?.quoted_status_id_str,q=typeof qid==='string'&&Object.hasOwn(global.tweets,qid)?global.tweets[qid]:null;
@@ -305,9 +305,14 @@
          continue;
        }
        // Recognized non-like categories are excluded, not misattributed.
-       // Unknown categories still stop the page for schema review.
+       // Unknown rows may be excluded only in explicitly partial observation mode.
+       // Missing references, malformed known aggregates and pagination remain strict.
        if(["reply_icon","mention_icon","at_icon","quote_icon","bell_icon","bird_icon","community_icon","list_icon","space_icon","microphone_icon"].includes(row?.icon?.id)){ignored++;continue;}
-       if(!['heart_icon','retweet_icon'].includes(row?.icon?.id))fail('schema_changed');
+       if(!['heart_icon','retweet_icon'].includes(row?.icon?.id)){
+         if(!allowPartialRows||!obj(row)||typeof row.icon?.id!=='string'||!row.icon.id||row.icon.id.length>128)fail('schema_changed');
+         if(++projectionSkipped>2000)fail('page_limit');
+         continue;
+       }
        if(!Array.isArray(a?.targetObjects)||a.targetObjects.length!==1||!Array.isArray(a.fromUsers)||a.fromUsers.length<1||a.fromUsers.length>1000)fail('schema_changed');
        const id=restRefId(a.targetObjects[0]?.tweet),t=id&&Object.hasOwn(global.tweets,id)?global.tweets[id]:null;
        // Missing or contradictory target evidence must not masquerade as an empty page.
@@ -319,7 +324,7 @@
      }
      payload={globalObjects:{notifications:n,tweets,users:people}};
    }
-   return {payload,posts,users,nextCursor:terminal?null:([...bottom][0]??null),done:terminal,terminalEvidence:terminal?'explicit':null,structureVerified:true,ignored,viewerVerified:kind==='graphql'&&stable(viewer.rest_id,viewer.legacy?.id_str)===owner};
+   return {payload,posts,users,nextCursor:terminal?null:([...bottom][0]??null),done:terminal,terminalEvidence:terminal?'explicit':null,structureVerified:true,ignored,...(projectionSkipped?{projectionSkipped}:{}),viewerVerified:kind==='graphql'&&stable(viewer.rest_id,viewer.legacy?.id_str)===owner};
  }
  globalThis.ReplyCopilotInteractionInterface=Object.freeze({identityFrom,endpointFrom,pageURL,project,sourceProviderIds});
  if(typeof chrome==='undefined'||!chrome.runtime?.onMessage||typeof location==='undefined'||!ORIGINS.has(location.origin))return;
@@ -375,7 +380,7 @@
      readPhase='decode';
      let body;try{body=JSON.parse(new TextDecoder().decode(all));}catch{fail('schema_changed');}
      readPhase='project';
-     const projected=project(body,endpoint.kind,i.ownerUserId);
+     const projected=project(body,endpoint.kind,i.ownerUserId,{allowPartialRows:true});
      readPhase='validate';validate(m.sessionId);
      if(!projected.done&&projected.nextCursor===m.cursor)fail('invalid_pagination');
      return {status:200,ownerUserId:i.ownerUserId,source,requestCursor:m.cursor,...projected};

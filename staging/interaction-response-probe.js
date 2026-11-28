@@ -42,7 +42,7 @@ export function createInteractionResponseProbe({network,project,commit,notify,cl
     if(clock()>=s.deadline){stop('timeout');return;}
     if(encoding||typeof body!=='string'||!body.length||body.length>MAX||new TextEncoder().encode(body).length>MAX){reject('invalid_body');return;}
     try{
-     const parsed=normalizeObservations(project(JSON.parse(body),kind,ownerUserId,{observedSample:true}),{ownerUserId,source,observedAt:clock()});
+     const parsed=normalizeObservations(project(JSON.parse(body),kind,ownerUserId,{observedSample:true,allowPartialRows:true}),{ownerUserId,source,observedAt:clock()});
      if(parsed.stats?.unsupported||parsed.stats?.unresolvedActors||parsed.events.length>1000||parsed.users.length>2000){reject('schema_changed');return;}
      if(active!==s||clock()>=s.deadline){stop('timeout');return;}
      s.committing=true;
@@ -50,7 +50,7 @@ export function createInteractionResponseProbe({network,project,commit,notify,cl
      if(active!==s)return;
      s.committing=false;s.pages++;s.accepted+=result.accepted;s.inserted+=result.inserted;
      const report={source,routeKind:kind,httpStatus:200,quality:parsed.quality};
-     if(s.pages>=s.maxPages){finish(s,{phase:'saved',...report});return;}
+     if(s.pages>=s.maxPages||parsed.projectionPartial){finish(s,{phase:'saved',...report});return;}
      s.claimed=false;notify({phase:'progress',...totals(s),...report});
     }catch(e){reject(codes.has(e?.message)?e.message:'source_error');}
    });}catch{reject('body_unavailable');}

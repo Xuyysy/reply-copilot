@@ -51,9 +51,11 @@ export function normalizeObservations(page,{ownerUserId,source,observedAt=Date.n
   parsed.users=[...(parsed.users??[]),...(decoded?.users??[]),...(Array.isArray(page.users)?page.users:[]).map(u=>({...u,observedAt}))];
   if(parsed.stats?.truncated||parsed.events.length>1000)fail('page_limit');
   if(source==='notification'&&parsed.stats.unsupported>0&&parsed.stats.unsupported+parsed.stats.outOfScope===parsed.stats.rows)fail('schema_changed');
+  const skipped=page.projectionSkipped??0;
+  if(!Number.isSafeInteger(skipped)||skipped<0||skipped>2000||skipped&&(source!=='notification'||!parsed.events.some(e=>e.direction==='inbound')))fail('schema_changed');
   const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000?v:0;
-  const quality={unsupported:count(parsed.stats?.unsupported),unresolvedActors:count(parsed.stats?.unresolvedActors),foreignTargets:count(parsed.stats?.foreignTargets),ignored:Math.min(100000,count(page.ignored)+count(decoded?.ignored)+count(parsed.stats?.outOfScope))};
-  return {...parsed,quality,observedAt};
+  const quality={unsupported:Math.min(100000,count(parsed.stats?.unsupported)+skipped),unresolvedActors:count(parsed.stats?.unresolvedActors),foreignTargets:count(parsed.stats?.foreignTargets),ignored:Math.min(100000,count(page.ignored)+count(decoded?.ignored)+count(parsed.stats?.outOfScope))};
+  return {...parsed,quality,observedAt,projectionPartial:skipped>0};
 }
 export async function syncInteractions(db,provider,{ownerUserId,source='notification',refresh=false,recentOnly=false,maxPages=30,maxMs=90000,signal,onProgress=()=>{}}={}){
   if(!validId(ownerUserId)||!['notification','post'].includes(source)||!provider||typeof provider.identify!=='function'||typeof provider.readPage!=='function'||typeof recentOnly!=='boolean'||!Number.isInteger(maxPages)||maxPages<1||maxPages>(recentOnly?3:100)||!Number.isInteger(maxMs)||maxMs<1||maxMs>120000)fail('invalid_sync');
@@ -79,14 +81,17 @@ export async function syncInteractions(db,provider,{ownerUserId,source='notifica
       check(signal,deadline);
       stage='commit';
       const common={source,observedAt:parsed.observedAt,users:parsed.users??[],signal};
-      const result=await commitBatch(db,session,parsed.events,recentOnly?{...common,recentScan:true}:{...common,cursor:parsed.nextCursor,reason:parsed.done?'source_exhausted':'partial',checkpoint:{providerId:provider.id,revision:job.revision,nextCursor:parsed.nextCursor,done:parsed.done,quality:parsed.quality}});
-      job=recentOnly?{cursor:parsed.nextCursor,done:parsed.done,seen:parsed.nextCursor===null?job.seen:[...job.seen,parsed.nextCursor]}:result.job;inserted+=result.inserted;committed++;
+      const result=await commitBatch(db,session,parsed.events,recentOnly||parsed.projectionPartial?{...common,recentScan:true}:{...common,cursor:parsed.nextCursor,reason:parsed.done?'source_exhausted':'partial',checkpoint:{providerId:provider.id,revision:job.revision,nextCursor:parsed.nextCursor,done:parsed.done,quality:parsed.quality}});
+      if(!parsed.projectionPartial)job=recentOnly?{cursor:parsed.nextCursor,done:parsed.done,seen:parsed.nextCursor===null?job.seen:[...job.seen,parsed.nextCursor]}:result.job;
+      inserted+=result.inserted;committed++;
       // Counts describe committed observations, not unique historical coverage. A
       // previously stored interaction may recur in another response or source.
       counts.accepted+=result.accepted;counts.existing+=result.accepted-result.inserted;
       if(result.accepted===0)counts.emptyPages++;
       for(const key of ['unsupported','unresolvedActors','foreignTargets','ignored'])counts[key]+=parsed.quality[key];
       try{onProgress({pages:committed,inserted,done:job.done,counts:{...counts},stats:parsed.stats??{rejected:parsed.rejected}});}catch{}
+      // A partial observation is saved without advancing the historical cursor.
+      if(parsed.projectionPartial){stage='validate';fail('schema_changed');}
     }
     return {reason:job.done?'source_exhausted':'page_limit',committed,inserted,counts:{...counts},historyComplete:false};
   }catch(e){

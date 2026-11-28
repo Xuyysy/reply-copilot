@@ -228,3 +228,17 @@ test('REST operation metadata never copies credential-like query fields into an 
  const url=api.pageURL(endpoint,null,owner);
  assert.ok(!url.includes('fixture-sensitive'));assert.equal(new URL(url).searchParams.get('include_user_entities'),'1');
 });
+
+test('explicit partial REST projection saves only confirmed rows and counts unknown icons',()=>{
+ const body=legacy('heart_icon');
+ body.globalObjects.notifications.other={icon:{id:'new_future_icon'},message:{text:'not retained'}};
+ const page=api.project(body,'rest',owner,{allowPartialRows:true});
+ assert.equal(page.projectionSkipped,1);assert.equal(JSON.stringify(page).includes('not retained'),false);
+ const result=normalizePage({status:200,ownerUserId:owner,source:'notification',requestCursor:null,...page},{ownerUserId:owner,source:'notification',cursor:null,observedAt:now});
+ assert.equal(result.events.length,1);assert.equal(result.quality.unsupported,1);assert.equal(result.projectionPartial,true);
+ delete body.globalObjects.notifications.n;
+ const unknown=api.project(body,'rest',owner,{allowPartialRows:true});
+ assert.throws(()=>normalizePage({status:200,ownerUserId:owner,source:'notification',requestCursor:null,...unknown},{ownerUserId:owner,source:'notification',cursor:null,observedAt:now}),/schema_changed/);
+ const broken=legacy('heart_icon');broken.globalObjects.notifications.n.template.aggregateUserActionsV1.fromUsers=[{user:{id:'222',id_str:'333'}}];
+ assert.throws(()=>api.project(broken,'rest',owner,{allowPartialRows:true}),/schema_changed/);
+});

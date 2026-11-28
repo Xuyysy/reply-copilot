@@ -17,3 +17,10 @@ test('diagnostic distinguishes provider rejection from local validation without 
  assert.deepEqual(r.a.diagnostic,{stage:'read',reason:'schema_changed',httpStatus:null});assert.deepEqual(r.b.diagnostic,{stage:'validate',reason:'schema_changed',httpStatus:200});assert.deepEqual(r.c.diagnostic,{stage:'read',reason:'sync_failed',httpStatus:null});assert.equal(JSON.stringify(r).includes('fixture-private-string'),false);assert.equal(r.a.committed+r.b.committed+r.c.committed,0);
  });
 });
+
+test('partial notification observation commits valid events but never advances historical checkpoint',{timeout:30000},async()=>{
+ await withMomentumBrowser('<script>'+js+'</script>',async({evaluate})=>{
+ const r=await evaluate(`(async()=>{const db=await R.openInteractionDB(indexedDB,'partial-observation-fixture');let calls=0;const provider={id:'fixture',identify:async()=>({ownerUserId:'111',sessionId:'session'}),readPage:async({cursor})=>{calls++;return {status:200,ownerUserId:'111',source:'notification',requestCursor:cursor,structureVerified:true,done:false,nextCursor:'next',projectionSkipped:1,payload:{globalObjects:{notifications:{n:{icon:{id:'heart_icon'},template:{aggregateUserActionsV1:{fromUsers:[{user:{id:'222'}}],targetObjects:[{tweet:{id:'555'}}]}}}},tweets:{555:{id_str:'555',user_id_str:'111'}},users:{}}}}}};const first=await S.syncInteractions(db,provider,{ownerUserId:'111'});const session=await R.beginSession(db,'111');const job=await R.openSyncJob(db,session,{providerId:'fixture',source:'notification'});const rank=await S.readSyncRanking(db,session);return {first,job,rank,calls};})()`);
+ assert.equal(r.first.reason,'schema_changed');assert.equal(r.first.committed,1);assert.equal(r.first.inserted,1);assert.equal(r.first.counts.unsupported,1);assert.equal(r.first.historyComplete,false);assert.equal(r.job.pages,0);assert.equal(r.job.cursor,null);assert.equal(r.rank.stored,1);assert.equal(r.calls,1);
+ });
+});
