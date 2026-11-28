@@ -16,6 +16,7 @@ OUT = ROOT / "dist/ci"
 SITE = "https://staging.x-reply-helper.top"
 API = "https://api-staging.x-reply-helper.top"
 EXT_ID = "kaaehkpihjenlhjjfjcopkjhegmfmchk"
+# Manual account tools need no new permissions. Reject expansions in Staging.
 PERMISSIONS = {"contextMenus", "storage", "sidePanel", "clipboardWrite"}
 
 
