@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 import {execFileSync} from "node:child_process";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const json=file=>JSON.parse(readFileSync(file,"utf8"));
-test("joint account tools appear only in actual staging build, isolating local alarm permission and preserving production entrypoints",{timeout:60000},()=>{
+test("joint account tools appear only in actual staging build, preserving existing permissions and production entrypoints",{timeout:60000},()=>{
  const dir=mkdtempSync(path.join(tmpdir(),"xrh-joint-build-"));
  try{
   for(const name of ["background","config","content","domain","icons","onboarding","options","prompts","services","sidepanel","utils","manifest.json","privacy.html","staging","interaction-manager","follow-manager","package.json"])cpSync(path.join(root,name),path.join(dir,name),{recursive:true});
@@ -21,7 +21,9 @@ test("joint account tools appear only in actual staging build, isolating local a
    env.REPLY_COPILOT_API_URL=channel==="staging"?"https://api-staging.x-reply-helper.top":"https://api.x-reply-helper.top";
    execFileSync(process.execPath,[path.join(dir,"scripts","build.js"),channel],{env,stdio:"pipe"});
    const out=path.join(dir,"dist",channel),m=json(path.join(out,"manifest.json")),panel=readFileSync(path.join(out,"sidepanel","sidepanel.html"),"utf8");
-   assert.deepEqual(m.permissions,channel==="staging"?[...new Set([...base.permissions,"alarms"])]:base.permissions);
+   assert.deepEqual(m.permissions,base.permissions);
+   assert.deepEqual(m.optional_permissions,base.optional_permissions);
+   assert.deepEqual(m.optional_host_permissions,base.optional_host_permissions);
    assert.equal(m.version,base.version);
    if(channel==="staging"){
     assert.equal(m.background.service_worker,"staging/service-worker.js");

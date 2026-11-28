@@ -16,8 +16,8 @@ OUT = ROOT / "dist/ci"
 SITE = "https://staging.x-reply-helper.top"
 API = "https://api-staging.x-reply-helper.top"
 EXT_ID = "kaaehkpihjenlhjjfjcopkjhegmfmchk"
-# Explicitly approved Staging-only alarm permission. Reject any other expansion.
-PERMISSIONS = {"contextMenus", "storage", "sidePanel", "clipboardWrite", "alarms"}
+# Manual account tools need no new permissions. Reject expansions in Staging.
+PERMISSIONS = {"contextMenus", "storage", "sidePanel", "clipboardWrite"}
 
 
 def sha256(path):
