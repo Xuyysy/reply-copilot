@@ -1,0 +1,88 @@
+import {renderDiscovery} from "./view.js";
+// An injected native-home adapter owns route/layout evidence. Never guess a home
+// root from arbitrary articles. No registration until live provider acceptance.
+export function mountDiscoveryHome({document:doc,preference,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
+ // Static readiness is supplied by the trusted extension composition root, not storage or page data.
+ if(sourceReady!==true)return ()=>{};
+ if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
+ let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null;
+ const hideClass="xrh-discovery-native-hidden-v1";
+ function close(m){
+  const run=m.run;m.run=null;
+  if(run){
+   if(run.timer!==null)timers.clear(run.timer);
+   run.panel.remove();m.timeline.classList.remove(hideClass);
+   Promise.resolve(run.controller?.setEnabled(false)).catch(()=>{});
+  }
+  m.entry.setAttribute("aria-expanded","false");
+ }
+ function detach(){
+  const m=mount;mount=null;if(!m)return;
+  close(m);m.entry.removeEventListener("click",m.open);
+  m.tabs.removeEventListener("click",m.nativeClick,true);m.entry.remove();
+ }
+ function active(m,run){return !disposed&&enabled&&mount===m&&m.run===run&&m.tabs.isConnected&&m.timeline.isConnected&&run.panel.isConnected}
+ function draw(m,run,state){
+  if(!active(m,run))return;
+  if(run.timer!==null){timers.clear(run.timer);run.timer=null;}
+  const now=clock();render(run.content,state,{now});
+  if(state?.status==="ready"){
+   const expiries=(state.posts??[]).map(p=>p?.eligibleUntil).filter(t=>Number.isSafeInteger(t)&&t>=now);
+   if(expiries.length)run.timer=timers.set(()=>draw(m,run,state),Math.max(1,Math.min(...expiries)-now+1));
+  }
+ }
+ async function open(m){
+  if(!enabled||disposed||mount!==m||!m.timeline.isConnected)return;
+  if(m.run){close(m);return;}
+  // Only own class and own nodes are touched; never overwrite native visibility attributes.
+  if(m.timeline.classList.contains(hideClass))return;
+  const panel=doc.createElement("section"),style=doc.createElement("style"),content=doc.createElement("div");
+  panel.setAttribute("aria-label","发现新人");panel.className="xrh-discovery-panel-v1";
+  style.textContent=".xrh-discovery-native-hidden-v1{display:none!important}.xrh-discovery-panel-v1{padding:12px;min-width:0;color:inherit}.xrh-discovery-panel-v1 section{padding:12px 0;border-bottom:1px solid currentColor}.xrh-discovery-panel-v1 p{overflow-wrap:anywhere}";
+  panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
+  m.entry.setAttribute("aria-expanded","true");
+  const run={panel,content,controller:null,timer:null};m.run=run;
+  draw(m,run,{status:"loading",posts:[]});
+  try{
+   run.controller=createController(state=>draw(m,run,state));
+   if(!run.controller||typeof run.controller.setEnabled!=="function"||typeof run.controller.refresh!=="function")throw Error("source_unavailable");
+   await run.controller.setEnabled(true);
+   if(!active(m,run))return;
+   const plan=await getPlan();
+   if(!active(m,run))return;
+   await run.controller.refresh(plan);
+  }catch{
+   if(active(m,run))draw(m,run,{status:"blocked",posts:[],reason:"source_unavailable"});
+  }
+ }
+ function sync(){
+  if(disposed||!enabled)return;
+  let target=null;try{target=locateHome()}catch{}
+  const tabs=target?.tabs,timeline=target?.timeline;
+  if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();return;}
+  if(mount?.tabs===tabs&&mount.timeline===timeline&&mount.entry.isConnected&&(!mount.run||mount.run.panel.isConnected))return;
+  detach();
+  const entry=doc.createElement("button");entry.type="button";entry.textContent="发现新人";entry.className="xrh-discovery-entry-v1";entry.setAttribute("aria-expanded","false");entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;padding:12px;cursor:pointer;";
+  const m={tabs,timeline,entry,run:null,open:null,nativeClick:null};
+  m.open=()=>{void open(m)};
+  m.nativeClick=e=>{if(!entry.contains(e.target))close(m);};
+  entry.addEventListener("click",m.open);tabs.addEventListener("click",m.nativeClick,true);
+  mount=m;tabs.append(entry);
+ }
+ function disable(){
+  enabled=false;detach();
+  offNavigation?.();offIdentity?.();offNavigation=null;offIdentity=null;
+ }
+ const offPreference=preference.subscribe(value=>{
+  if(disposed)return;
+  if(value!==true){disable();return;}
+  if(enabled){sync();return;}
+  enabled=true;
+  try{
+   offNavigation=subscribeNavigation(sync);
+   offIdentity=subscribeIdentity(()=>{detach();sync();});
+   sync();
+  }catch{disable();}
+ });
+ return ()=>{if(disposed)return;disposed=true;offPreference?.();disable();};
+}
