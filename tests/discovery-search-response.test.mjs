@@ -1,5 +1,5 @@
 import test from "node:test";
-import {decodeSearchPage} from "../staging/discovery/search-response.js";
+import {decodeSearchPage,assessSearchEvidence} from "../staging/discovery/search-response.js";
 const now=1795860000000;
 const context={"ownerUserId":"10","query":"AI","observedAt":1795860000000};
 function tweet(id="101",patch={}){const user={__typename:"User",rest_id:"20",is_blue_verified:true,verified_type:"Individual",legacy:{screen_name:"alice",following:false}};return {__typename:"Tweet",rest_id:id,legacy:{id_str:id,user_id_str:"20",created_at:new Date(now-1000).toISOString(),full_text:"original"},core:{user_results:{result:user}},...patch}}
@@ -15,3 +15,16 @@ test("missing or conflicting relationship never becomes false",()=>{const t=twee
 test("quotes are one timeline item, full note and metrics preserved",()=>{const t=tweet();t.quoted_status_result={result:tweet("102")};t.legacy.is_quote_status=true;t.note_tweet={note_tweet_results:{result:{text:"long note"}}};t.views={count:"1234"};const p=decodeSearchPage(envelope([t]),context);equal(p.records.length,1);equal(p.records[0].quotedPostId,"102");equal(p.records[0].text,"long note");equal(p.records[0].views,1234)});
 test("reject mismatched IDs and malformed pagination",()=>{const t=tweet();t.legacy.id_str="999";throws(()=>decodeSearchPage(envelope([t]),context),"conflicting_post_identity");throws(()=>decodeSearchPage(envelope([]),{...context,cursor:"next"}),"invalid_pagination");equal(decodeSearchPage(envelope([],{terminal:true}),context).terminal,true);throws(()=>decodeSearchPage({data:{}},context),"schema_changed")});
 test("promoted and nested non-candidates",()=>{const b=envelope([tweet()]);b.data.search_by_raw_query.search_timeline.timeline.instructions[0].entries[0].content.itemContent.promotedMetadata={};equal(decodeSearchPage(b,context).records.length,0);const c=envelope([tweet()]);c.data.search_by_raw_query.search_timeline.timeline.instructions[0].entries[0].content.itemContent.itemType="TimelineUser";throws(()=>decodeSearchPage(c,context),"schema_changed")});
+
+test("offline aggregate detects absent type hypothesis without enabling live classification",()=>{
+ const a=tweet("101"),b=tweet("102"),c=tweet("103"),d=tweet("104"),e=tweet("105");
+ delete a.core.user_results.result.verified_type;a.core.user_results.result.legacy.following=false;
+ b.core.user_results.result.verified_type="Business";c.core.user_results.result.verified_type="Government";
+ delete d.core.user_results.result.verified_type;d.core.user_results.result.is_verified_organization=true;
+ delete e.core.user_results.result.verified_type;delete e.core.user_results.result.legacy.following;
+ const payload=envelope([a,b,c,d,e]);const report=assessSearchEvidence(payload,context);
+ equal(report.counts.rows,5);equal(report.counts.strictBlue,0);equal(report.counts.gold,1);equal(report.counts.grey,1);equal(report.counts.unknownRelationship,1);equal(report.counts.additionalHypotheticalBlueRows,2);equal(report.counts.additionalHypotheticalEligibleRows,1);
+ equal(decodeSearchPage(payload,context).records[0].author.verificationType,null);
+ equal(decodeSearchPage(payload,{...context,individualWithoutType:true}).records[3].author.verificationType,null);
+ equal(Object.keys(report).sort(),["counts","kind","terminal"]);equal(JSON.stringify(report).includes("alice"),false);equal(JSON.stringify(report).includes("next"),false);
+});

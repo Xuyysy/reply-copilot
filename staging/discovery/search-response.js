@@ -1,4 +1,4 @@
-import {validId} from "./model.js";
+import {validId,normalizeCandidate} from "./model.js";
 // Decoder of already supplied structured, authorized viewer-bound responses only.
 // No endpoint discovery, request, login, credential handling or live registration.
 function obj(v){return v!==null&&typeof v==="object"&&!Array.isArray(v)}
@@ -24,7 +24,9 @@ function projectSearchTweet(raw,{ownerUserId,observedAt,individualWithoutType=fa
  // Do not assume every paid check is individual. Absence semantics are an
  // optional source contract, disabled until independently validated live.
  const blue=agreed([u.is_blue_verified,u.legacy?.is_blue_verified],v=>typeof v==="boolean");
- const verificationType=type==="Business"?"gold":type==="Government"?"grey":blue===true&&(type==="Blue"||type==="Individual"||individualWithoutType===true&&rawTypes.length===0)?"blue":blue===false&&rawTypes.length===0?"none":null;
+ const organizationFields=[u.is_verified_organization,u.legacy?.is_verified_organization].filter(v=>v!==undefined&&v!==null);
+ const organizationAmbiguous=organizationFields.some(v=>v!==false);
+ const verificationType=type==="Business"?"gold":type==="Government"?"grey":!organizationAmbiguous&&blue===true&&(type==="Blue"||type==="Individual"||individualWithoutType===true&&rawTypes.length===0)?"blue":blue===false&&rawTypes.length===0?"none":null;
  // The transport must establish that the response belongs to this viewer.
  // Never infer following=false from a missing property or follower count.
  const following=agreed([u.legacy?.following,u.relationship_perspectives?.following],v=>typeof v==="boolean");
@@ -79,4 +81,25 @@ export function decodeSearchPage(body,{ownerUserId,query,cursor=null,observedAt,
  }
  if(terminal===(nextCursor!==null))fail("invalid_pagination");
  return {ownerUserId,query,cursor,records,terminal,nextCursor,unavailableCount:unknown};
+}
+
+// Offline aggregate readiness check. The hypothesis is NOT a live eligibility rule.
+// No identities, text, raw response, query, cursor, or credentials leave this function.
+export function assessSearchEvidence(body,context){
+ const strict=decodeSearchPage(body,{...context,individualWithoutType:false});
+ const hypothesis=decodeSearchPage(body,{...context,individualWithoutType:true});
+ const counts={rows:strict.records.length,unavailable:strict.unavailableCount,strictBlue:0,gold:0,grey:0,ordinary:0,unknownVerification:0,following:0,notFollowing:0,unknownRelationship:0,strictEligibleRows:0,additionalHypotheticalBlueRows:0,additionalHypotheticalEligibleRows:0};
+ for(let i=0;i<strict.records.length;i++){
+  const row=strict.records[i],alternate=hypothesis.records[i];
+  const type=row.author.verificationType;
+  counts[type==="blue"?"strictBlue":type==="gold"?"gold":type==="grey"?"grey":type==="none"?"ordinary":"unknownVerification"]++;
+  counts[row.relationship.following===true?"following":row.relationship.following===false?"notFollowing":"unknownRelationship"]++;
+  const eligible=normalizeCandidate(row,strict.ownerUserId,context.observedAt)!==null;
+  if(eligible)counts.strictEligibleRows++;
+  if(type!=="blue"&&alternate.author.verificationType==="blue"){
+   counts.additionalHypotheticalBlueRows++;
+   if(normalizeCandidate(alternate,strict.ownerUserId,context.observedAt))counts.additionalHypotheticalEligibleRows++;
+  }
+ }
+ return Object.freeze({kind:"offline_schema_assessment",terminal:strict.terminal,counts:Object.freeze(counts)});
 }
