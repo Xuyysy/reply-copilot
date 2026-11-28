@@ -1,0 +1,32 @@
+import {validId} from "./model.js";
+import {collectDiscovery} from "./collect.js";
+// Trusted extension caller injects verified identity, authorized provider and repository.
+// No implicit data access, timer, UI registration or background fetch.
+export function createDiscoveryController({repository,identify,provider,clock=Date.now,onState=()=>{}}){
+ let generation=0,active=null;
+ const emit=(g,state)=>{if(g===generation)onState(Object.freeze(state));};
+ async function stop(){
+  generation++;const old=active;active=null;if(old){old.abort.abort();if(old.session)await repository.end(old.session);}
+ }
+ async function refresh(plan,filterOptions={}){
+  await stop();const g=generation,abort=new AbortController(),run={abort,session:null};active=run;
+  emit(g,{status:"loading",posts:[]});
+  try{
+   if(!provider)throw Error("source_unavailable");
+   const owner=await identify();if(!validId(owner))throw Error("owner_unverified");
+   const check=async()=>{if(g!==generation||abort.signal.aborted)throw Error("cancelled");if(await identify()!==owner)throw Error("identity_changed");if(g!==generation||abort.signal.aborted)throw Error("cancelled");};
+   await check();run.session=await repository.begin(owner);await check();
+   // Replace rather than merge: a failed or contradictory refresh never displays old results.
+   await repository.clear(run.session);await check();
+   const result=await collectDiscovery({provider,ownerUserId:owner,plan,clock,signal:abort.signal,filterOptions});await check();
+   await repository.replace(run.session,result,{signal:abort.signal});await check();
+   const view=await repository.read(run.session,filterOptions);await check();
+   emit(g,{status:"ready",ownerUserId:owner,posts:view?.posts??[],reason:result.reason,capturedAt:view?.capturedAt??null});return view;
+  }catch(e){
+   const known=["source_unavailable","owner_unverified","identity_changed","forbidden","unauthenticated","rate_limited","schema_changed","cancelled","stale_session","invalid_pagination"];
+   if(run.session)try{await repository.clear(run.session);}catch{}
+   emit(g,{status:"blocked",posts:[],reason:known.includes(e?.message)?e.message:"source_error"});return null;
+  }finally{if(run.session)try{await repository.end(run.session);}catch{}if(active===run)active=null;}
+ }
+ return {refresh,stop};
+}
