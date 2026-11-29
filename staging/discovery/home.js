@@ -1,11 +1,12 @@
 import {renderDiscovery} from "./view.js";
+import {normalizeDiscoveryLanguage} from "./preference.js";
 // An injected native-home adapter owns route/layout evidence. Never guess a home
 // root from arbitrary articles. No registration until live provider acceptance.
-export function mountDiscoveryHome({document:doc,preference,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
+export function mountDiscoveryHome({document:doc,preference,languagePreference=null,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
  // Static readiness is supplied by the trusted extension composition root, not storage or page data.
  if(sourceReady!==true)return ()=>{};
  if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
- let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null;
+ let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,language="all";
  const hideClass="xrh-discovery-native-hidden-v1";
  function close(m){
   const run=m.run;m.run=null;
@@ -32,7 +33,7 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
   }
  }
  async function open(m){
-  if(!enabled||disposed||mount!==m||!m.timeline.isConnected)return;
+  if(!enabled||!languageReady||disposed||mount!==m||!m.timeline.isConnected)return;
   if(m.run){close(m);return;}
   // Only own class and own nodes are touched; never overwrite native visibility attributes.
   if(m.timeline.classList.contains(hideClass))return;
@@ -41,22 +42,22 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
   style.textContent=".xrh-discovery-native-hidden-v1{display:none!important}.xrh-discovery-panel-v1{padding:12px;min-width:0;color:inherit}.xrh-discovery-panel-v1 section{padding:12px 0;border-bottom:1px solid currentColor}.xrh-discovery-panel-v1 p{overflow-wrap:anywhere}";
   panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
   m.entry.setAttribute("aria-expanded","true");
-  const run={panel,content,controller:null,timer:null};m.run=run;
+  const run={panel,content,controller:null,timer:null,language:language==="all"?null:language};m.run=run;
   draw(m,run,{status:"loading",posts:[]});
   try{
    run.controller=createController(state=>draw(m,run,state));
    if(!run.controller||typeof run.controller.setEnabled!=="function"||typeof run.controller.refresh!=="function")throw Error("source_unavailable");
    await run.controller.setEnabled(true);
    if(!active(m,run))return;
-   const plan=await getPlan();
+   const plan=await getPlan({language:run.language});
    if(!active(m,run))return;
-   await run.controller.refresh(plan);
+   await run.controller.refresh(plan,{language:run.language});
   }catch{
    if(active(m,run))draw(m,run,{status:"blocked",posts:[],reason:"source_unavailable"});
   }
  }
  function sync(){
-  if(disposed||!enabled)return;
+  if(disposed||!enabled||!languageReady)return;
   let target=null;try{target=locateHome()}catch{}
   const tabs=target?.tabs,timeline=target?.timeline;
   if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();return;}
@@ -73,6 +74,12 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
   enabled=false;detach();
   offNavigation?.();offIdentity?.();offNavigation=null;offIdentity=null;
  }
+ const offLanguage=languagePreference?.subscribe(value=>{
+  if(disposed)return;
+  const next=normalizeDiscoveryLanguage(value),changed=next!==language;language=next;languageReady=true;
+  if(changed&&mount?.run){const m=mount;close(m);void open(m);}
+  else sync();
+ });
  const offPreference=preference.subscribe(value=>{
   if(disposed)return;
   if(value!==true){disable();return;}
@@ -84,5 +91,5 @@ export function mountDiscoveryHome({document:doc,preference,sourceReady=false,lo
    sync();
   }catch{disable();}
  });
- return ()=>{if(disposed)return;disposed=true;offPreference?.();disable();};
+ return ()=>{if(disposed)return;disposed=true;offPreference?.();offLanguage?.();disable();};
 }

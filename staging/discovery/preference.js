@@ -1,15 +1,20 @@
 export const DISCOVERY_ENABLED_KEY="xrh.discovery.enabled.v1";
-export function createDiscoveryPreference(chromeApi){
+export const DISCOVERY_LANGUAGE_KEY="xrh.discovery.language.v1";
+export const DISCOVERY_LANGUAGES=Object.freeze(["all","zh","en"]);
+export function normalizeDiscoveryLanguage(value){return DISCOVERY_LANGUAGES.includes(value)?value:"all";}
+function createLocalPreference(chromeApi,key,decode,valid,fallback){
  const local=chromeApi.storage.local,changes=chromeApi.storage.onChanged;
- async function read(){const values=await local.get(DISCOVERY_ENABLED_KEY);return values[DISCOVERY_ENABLED_KEY]===true;}
- async function write(enabled){if(typeof enabled!=="boolean")throw Error("invalid_preference");await local.set({[DISCOVERY_ENABLED_KEY]:enabled});return enabled;}
+ async function read(){const values=await local.get(key);return decode(values[key]);}
+ async function write(value){if(!valid(value))throw Error("invalid_preference");await local.set({[key]:value});return value;}
  function subscribe(listener){
   let live=true,revision=0;
   const notify=v=>{if(live)listener(v)};
-  const handler=(delta,area)=>{if(area==="local"&&Object.hasOwn(delta,DISCOVERY_ENABLED_KEY)){revision++;notify(delta[DISCOVERY_ENABLED_KEY]?.newValue===true);}};
+  const handler=(delta,area)=>{if(area==="local"&&Object.hasOwn(delta,key)){revision++;notify(decode(delta[key]?.newValue));}};
   changes.addListener(handler);
-  const initial=revision;read().then(v=>{if(revision===initial)notify(v)},()=>{if(revision===initial)notify(false)});
+  const initial=revision;read().then(v=>{if(revision===initial)notify(v)},()=>{if(revision===initial)notify(fallback)});
   return ()=>{live=false;changes.removeListener(handler)};
  }
  return {read,write,subscribe};
 }
+export function createDiscoveryPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_ENABLED_KEY,v=>v===true,v=>typeof v==="boolean",false);}
+export function createDiscoveryLanguagePreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_LANGUAGE_KEY,normalizeDiscoveryLanguage,v=>DISCOVERY_LANGUAGES.includes(v),"all");}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createDiscoveryPreference,DISCOVERY_ENABLED_KEY} from "../staging/discovery/preference.js";
+import {createDiscoveryPreference,DISCOVERY_ENABLED_KEY,createDiscoveryLanguagePreference,DISCOVERY_LANGUAGE_KEY} from "../staging/discovery/preference.js";
 import {createDiscoveryController} from "../staging/discovery/controller.js";
 import {buildSearchPlan} from "../staging/discovery/query-plan.js";
 const plan=buildSearchPlan([["AI"]]);
@@ -15,3 +15,24 @@ test("default off, persists, rejects malformed values",async()=>{const p=createD
 test("subscription does not overwrite new preference with stale initial read",async()=>{const gate=deferred(),api=fakeChrome(),events=[];api.storage.local.get=()=>gate.promise;const unsub=createDiscoveryPreference(api).subscribe(v=>events.push(v));await api.storage.local.set({[DISCOVERY_ENABLED_KEY]:true});gate.resolve({[DISCOVERY_ENABLED_KEY]:false});await new Promise(r=>setImmediate(r));assert.deepEqual(events,[true]);unsub();await api.storage.local.set({[DISCOVERY_ENABLED_KEY]:false});assert.deepEqual(events,[true]);});
 test("disabled makes no identity/provider calls; on does not fetch; off fences late reply",async()=>{const entered=deferred(),gate=deferred(),states=[];let reads=0,identities=0;const c=createDiscoveryController({repository:repository(),identify:async()=>{identities++;return "10"},provider:{identify:async()=>"10",readPage:async a=>{reads++;entered.resolve();await gate.promise;return empty(a)}},onState:s=>states.push(s)});await c.refresh(plan);assert.equal(reads,0);assert.equal(identities,0);await c.setEnabled(true);assert.equal(reads,0);const running=c.refresh(plan);await entered.promise;await c.setEnabled(false);gate.resolve();await running;assert.deepEqual(states.at(-1),{status:"disabled",posts:[]});await c.refresh(plan);assert.equal(reads,1);});
 test("simultaneous refresh publishes only newest; stop clears visible state",async()=>{const calls=[],states=[];const c=createDiscoveryController({repository:repository(),identify:async()=>"10",provider:{identify:async()=>"10",readPage:async a=>{calls.push(a.query);return empty(a)}},onState:s=>states.push(s)});await c.setEnabled(true);const next=buildSearchPlan([["Agent"]]);await Promise.all([c.refresh(plan),c.refresh(next)]);assert.deepEqual(calls,[next[0].query]);assert.equal(states.filter(s=>s.status==="ready").length,1);await c.stop();assert.deepEqual(states.at(-1),{status:"idle",posts:[]});});
+
+test("discovery language defaults to all; persists independently and rejects invalid settings",async()=>{
+ const api=fakeChrome(),p=createDiscoveryLanguagePreference(api),enabled=createDiscoveryPreference(api),events=[];
+ assert.equal(await p.read(),"all");const off=p.subscribe(v=>events.push(v));await new Promise(r=>setImmediate(r));
+ await p.write("zh");await enabled.write(true);assert.equal(await createDiscoveryLanguagePreference(api).read(),"zh");
+ await p.write("en");assert.equal(await p.read(),"en");assert.equal(await enabled.read(),true);
+ await assert.rejects(()=>p.write("ja"),/invalid_preference/);await api.storage.local.set({[DISCOVERY_LANGUAGE_KEY]:"invalid"});assert.equal(await p.read(),"all");
+ assert.deepEqual(events,["all","zh","en","all"]);off();await p.write("zh");assert.equal(events.length,4);
+});
+test("language applies to search hints and final collector selection even if source ignores hint",async()=>{
+ const now=1795860000000;
+ const make=(id,lang)=>({postId:id,author:{userId:String(Number(id)+100),handle:"example"+id,verificationType:"blue",isBlueVerified:true,observedAt:now},relationship:{ownerUserId:"10",authorUserId:String(Number(id)+100),following:false,evidence:"explicit_viewer_relationship",observedAt:now},kind:"original",text:"example",createdAt:now-1000,language:lang});
+ const {collectDiscovery}=await import("../staging/discovery/collect.js");
+ const provider={identify:async()=>"10",readPage:async a=>({...empty(a),records:[make("101","zh"),make("102","en"),make("103","zxx"),make("104",null)]})};
+ for(const [language,expected] of [[null,["101","102","103","104"]],["zh",["101"]],["en",["102"]]]){
+  const plan=buildSearchPlan([["AI"]],{language});
+  assert.equal(plan[0].query.endsWith(language?"lang:"+language:"-filter:retweets"),true);
+  const result=await collectDiscovery({provider,ownerUserId:"10",plan,clock:()=>now,filterOptions:{language}});
+  assert.deepEqual(result.candidates.map(x=>x.postId),expected);
+ }
+});
