@@ -42,6 +42,7 @@ if (packagedChannel) {
   }
   if (channel === "staging") {
     manifest.background.service_worker = "staging/service-worker.js";
+    manifest.devtools_page = "staging/discovery/diagnostic-entry.html";
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
   }
   const bindingOrigin = channel === "production" ? "https://app.x-reply-helper.top" : "https://staging.x-reply-helper.top";
