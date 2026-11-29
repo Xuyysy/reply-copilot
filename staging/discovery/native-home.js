@@ -23,7 +23,7 @@ export function locateNativeHome(doc,url){
 // Observe wrapper replacement and selection after discovery. Do not observe
 // arbitrary post mutations or wrap X history/network functions.
 export function subscribeNativeHome(win,listener,{locate=()=>locateNativeHome(win.document,win.location.href)}={}){
- let stopped=false,scheduled=false,lastUrl='',last=null;
+ let stopped=false,scheduled=false,lastUrl='',last=null,fallback=null;
  const observer=new win.MutationObserver(schedule);
  function schedule(){if(stopped||scheduled)return;scheduled=true;win.queueMicrotask(()=>{scheduled=false;if(!stopped)sync();});}
  function sync(){
@@ -37,8 +37,15 @@ export function subscribeNativeHome(win,listener,{locate=()=>locateNativeHome(wi
   const wrappers=new Set();for(const root of [target.tabs,target.timeline])for(let n=root.parentElement;n;n=n.parentElement)wrappers.add(n);
   for(const n of wrappers)if(n!==target.tabs)observer.observe(n,{childList:true});
  }
- win.addEventListener('popstate',schedule);win.addEventListener('hashchange',schedule);win.navigation?.addEventListener('currententrychange',schedule);
- const fallback=win.setInterval(()=>{if(win.location.href!==lastUrl)schedule();},500);
- sync();
- return ()=>{stopped=true;observer.disconnect();win.clearInterval(fallback);win.removeEventListener('popstate',schedule);win.removeEventListener('hashchange',schedule);win.navigation?.removeEventListener('currententrychange',schedule);};
+ function dispose(){
+  if(stopped)return;stopped=true;observer.disconnect();
+  if(fallback!==null)win.clearInterval(fallback);
+  win.removeEventListener('popstate',schedule);win.removeEventListener('hashchange',schedule);win.navigation?.removeEventListener('currententrychange',schedule);
+ }
+ try{
+  win.addEventListener('popstate',schedule);win.addEventListener('hashchange',schedule);win.navigation?.addEventListener('currententrychange',schedule);
+  fallback=win.setInterval(()=>{if(win.location.href!==lastUrl)schedule();},500);
+  sync();
+ }catch(error){dispose();throw error;}
+ return dispose;
 }
