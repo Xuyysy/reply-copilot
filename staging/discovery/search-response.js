@@ -30,6 +30,8 @@ function projectSearchTweet(raw,{ownerUserId,observedAt,individualWithoutType=fa
  // The transport must establish that the response belongs to this viewer.
  // Never infer following=false from a missing property or follower count.
  const following=agreed([u.legacy?.following,u.relationship_perspectives?.following],v=>typeof v==="boolean");
+ const followerValues=[u.relationship_counts?.followers,u.legacy?.followers_count].filter(v=>v!==undefined&&v!==null).map(number);
+ const followers=followerValues.length&&followerValues.every(v=>v!==null&&v===followerValues[0])?followerValues[0]:null;
  const date=typeof l.created_at==="string"?Date.parse(l.created_at):NaN;
  const note=t.note_tweet?.note_tweet_results?.result;
  const text=typeof note?.text==="string"&&note.text.length?note.text:typeof l.full_text==="string"?l.full_text:null;
@@ -37,7 +39,7 @@ function projectSearchTweet(raw,{ownerUserId,observedAt,individualWithoutType=fa
  const hasReply=l.in_reply_to_status_id_str!=null||l.in_reply_to_user_id_str!=null;
  const quoted=unwrap(t.quoted_status_result?.result),hasQuote=l.is_quote_status===true||l.quoted_status_id_str!=null||t.quoted_status_result!=null;
  const quotedPostId=hasQuote?sameId(l.quoted_status_id_str,quoted?.rest_id,quoted?.legacy?.id_str):null;
- return {postId,author:{userId,handle,verificationType,isBlueVerified:blue,observedAt,followers:number(u.legacy?.followers_count)},relationship:{ownerUserId,authorUserId:userId,following,evidence:following===null?null:"explicit_viewer_relationship",observedAt},kind:hasRepost?"repost":hasReply?"reply":hasQuote?"quote":"original",quotedPostId,createdAt:Number.isSafeInteger(date)?date:null,text,language:typeof l.lang==="string"?l.lang:null,likes:number(l.favorite_count),replies:number(l.reply_count),views:number(t.views?.count)};
+ return {postId,author:{userId,handle,verificationType,isBlueVerified:blue,observedAt,followers},relationship:{ownerUserId,authorUserId:userId,following,evidence:following===null?null:"explicit_viewer_relationship",observedAt},kind:hasRepost?"repost":hasReply?"reply":hasQuote?"quote":"original",quotedPostId,createdAt:Number.isSafeInteger(date)?date:null,text,language:typeof l.lang==="string"?l.lang:null,likes:number(l.favorite_count),replies:number(l.reply_count),views:number(t.views?.count)};
 }
 
 export function decodeSearchPage(body,{ownerUserId,query,cursor=null,observedAt,individualWithoutType=false}={}){
@@ -48,7 +50,11 @@ export function decodeSearchPage(body,{ownerUserId,query,cursor=null,observedAt,
  const records=[];let nextCursor=null,terminal=false,entries=0,unknown=0;
  function item(piece,entryId){
   if(!obj(piece)||typeof entryId!=="string"||!entryId.length||entryId.length>256)fail();
-  const type=agreed([piece.itemType,piece.__typename],v=>typeof v==="string");if(type!=="TimelineTweet")fail();
+  const type=agreed([piece.itemType,piece.__typename],v=>typeof v==="string");
+  // A real search response includes an explicitly identified feedback prompt.
+  // Skip only this known UI item, never follow its callback endpoints.
+  if(type==="TimelinePrompt"&&/^relevanceprompt-\d+$/.test(entryId)&&piece.content?.contentType==="TimelineRelevancePrompt"&&piece.tweet_results===undefined)return;
+  if(type!=="TimelineTweet")fail();
   if(piece.promotedMetadata!=null)return;
   const raw=piece.tweet_results?.result;
   if(!obj(raw))fail();

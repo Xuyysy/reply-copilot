@@ -28,3 +28,24 @@ test("offline aggregate detects absent type hypothesis without enabling live cla
  equal(decodeSearchPage(payload,{...context,individualWithoutType:true}).records[3].author.verificationType,null);
  equal(Object.keys(report).sort(),["counts","kind","terminal"]);equal(JSON.stringify(report).includes("alice"),false);equal(JSON.stringify(report).includes("next"),false);
 });
+
+test("observed rebuilt search envelope: known relevance prompt, promoted item, nested verification and relationship counts",()=>{
+ const a=tweet("101"),b=tweet("102"),c=tweet("103");
+ for(const t of [a,b,c]){
+  const u=t.core.user_results.result;delete u.verified_type;delete u.legacy;u.core={screen_name:"example"};u.verification={verified:false};u.relationship_perspectives={following:false};u.relationship_counts={followers:500,following:12};
+ }
+ b.core.user_results.result.verification.verified_type="Business";
+ c.core.user_results.result.relationship_perspectives.following=true;
+ const payload=envelope([a,b,c]);const entries=payload.data.search_by_raw_query.search_timeline.timeline.instructions[0].entries;
+ entries.splice(1,0,{entryId:"relevanceprompt-0",content:{__typename:"TimelineTimelineItem",entryType:"TimelineTimelineItem",itemContent:{__typename:"TimelinePrompt",itemType:"TimelinePrompt",content:{contentType:"TimelineRelevancePrompt"}}}});
+ const ad=structuredClone(entries[0]);ad.entryId="promoted-tweet-101-example";ad.content.itemContent.promotedMetadata={};entries.splice(1,0,ad);
+ const parsed=decodeSearchPage(payload,context);
+ equal(parsed.records.length,3);equal(parsed.records[0].author.followers,500);equal(parsed.records[0].author.verificationType,null);equal(parsed.records[1].author.verificationType,"gold");equal(parsed.records[2].relationship.following,true);equal(parsed.nextCursor,"next");
+ const report=assessSearchEvidence(payload,context);equal(report.counts.additionalHypotheticalBlueRows,2);equal(report.counts.additionalHypotheticalEligibleRows,1);
+ const prompt=entries.find(e=>e.entryId==="relevanceprompt-0");prompt.content.itemContent.content.contentType="UnknownPrompt";throws(()=>decodeSearchPage(payload,context),"schema_changed");
+});
+test("conflicting follower counts remain unknown rather than overriding",()=>{
+ const t=tweet();const u=t.core.user_results.result;u.relationship_counts={followers:20};u.legacy.followers_count=21;
+ equal(decodeSearchPage(envelope([t]),context).records[0].author.followers,null);
+ u.legacy.followers_count=20;equal(decodeSearchPage(envelope([t]),context).records[0].author.followers,20);
+});
