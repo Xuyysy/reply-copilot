@@ -62,7 +62,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
    if(entry.detail!==detail){entry.detail=detail;entry.node.title=detail;entry.node.setAttribute("aria-label",detail);}return;
   }
   entry?.node.remove();marks.delete(key);
-  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);
+  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);node.setAttribute("role","note");
   node.style.cssText="display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:10px;line-height:1;max-width:96px;overflow:hidden;text-overflow:ellipsis;opacity:.78;margin-inline-start:3px;padding:0;border:0;cursor:help;";
   const variants=[short,...(short.includes("⚡")?["⚡"]:[]),"⋯"].filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
@@ -95,7 +95,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   if(metric.recent!==null)parts.push("观察增速 "+Math.round(metric.recent)+"/分钟");
   if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
   if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.approx?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
-  if(metric.opportunity)parts.push("早期互动机会（参考）");
+  if(metric.opportunity)parts.push("⚡ 早期互动机会：浏览较快、回复较少（参考）");
   const pace=metric.pace!==null?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};
  }
@@ -119,7 +119,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
    const r=mergeFacts(relations.get(s.handle)??[]),account=settings.accounts?accounts.get(s.handle):null;
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
    const short=[settings.relationships?shortRelation(r):"",account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" · ");
-   const detail=[relation,data,post?.detail??""].filter(Boolean).join("\n");
+   const detail=[relation||"",data,post?.detail??""].filter(Boolean).join("\n");
    mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live);
   }
   // Post-only display on recognized native name headers, including own posts.

@@ -12,3 +12,5 @@ Settings-only, default-on three independent toggles. Content worker accepts only
 
 ## Compact layout requirement
 One inline label per post/account surface, maximum 96 CSS px, no standalone metrics row or colored filled card. Default text prioritizes relationship, follower count and early-opportunity/pace; complete metrics remain in native hover title. Try shorter label then ellipsis; omit if even that would wrap, expand height or shrink native children. Unknown-only relationship without other evidence does not add visual noise. Native layout styles and reply controls untouched. Real legacy/modern narrow-layout acceptance still required; automated fixture checks cardinality, height, width and toggle cleanup.
+
+Hover introduction: keep native title tooltip with a few concise evidence-only lines, including an explanation of the ⚡ heuristic (relatively fast cumulative views and few replies, not a guarantee). No AI-generated description, extra popover DOM, or request. Tooltip uses real newline separators and an accessible label; hidden by default.
