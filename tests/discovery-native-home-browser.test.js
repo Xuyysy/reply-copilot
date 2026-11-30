@@ -74,3 +74,22 @@ test("home entry and native visibility recover when X removes injected nodes; la
  })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
  });
 });
+
+test("dual home adapters reject visible ambiguity and accept explicit hidden alternatives; disclosure restores keyboard focus",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(async()=>{
+ const main=document.querySelector("main"),url="https://x.com/home";
+ main.innerHTML='<header data-page-header><div role="tablist"><button role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</button><button role="tab" data-pinned-timeline="following">Following</button></div></header><div id="urt:home:one">native</div><div hidden id="urt:home:two">inactive</div>';
+ const hidden=N.locateNativeHome(document,url)?.timeline.id==="urt:home:one";
+ main.lastElementChild.hidden=false;const ambiguous=N.locateNativeHome(document,url)===null;main.lastElementChild.hidden=true;
+ const tabs=main.querySelector('[role="tablist"]'),native=tabs.firstElementChild;let pref;
+ const destroy=mountDiscoveryHome({document,sourceReady:true,preference:{subscribe(f){pref=f;return ()=>{}}},locateHome:()=>N.locateNativeHome(document,url),subscribeNavigation:()=>()=>{},subscribeIdentity:()=>()=>{},createController:()=>({async setEnabled(){},async refresh(){}}),getPlan:()=>[{query:"AI",sort:"latest"}]});
+ pref(true);const entry=main.querySelector(".xrh-discovery-entry-v1");entry.click();const panel=main.querySelector(".xrh-discovery-panel-v1");const expanded=entry.getAttribute("aria-expanded")==="true"&&entry.getAttribute("aria-controls")===panel.id&&native.getAttribute("aria-selected")==="true"&&entry.getAttribute("role")===null;
+ panel.focus();panel.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));const escape=!panel.isConnected&&entry.getAttribute("aria-expanded")==="false"&&document.activeElement===entry&&native.getAttribute("aria-selected")==="true";
+ destroy();main.innerHTML='<div data-testid="primaryColumn"><nav><div role="tablist"><a role="tab" aria-selected="true">為你</a><a role="tab">正在關注</a></div></nav><section><div><h1>Timeline</h1></div><div><div aria-label="Timeline"><div id="legacy">posts</div></div></div></section></div>';
+ main.querySelector('[aria-selected]').textContent="推薦";const legacy=N.locateNativeHome(document,url)?.timeline.id==="legacy";
+ const dup=main.querySelector('[aria-selected]').cloneNode(true);dup.removeAttribute("aria-selected");main.querySelector('[role="tablist"]').append(dup);const duplicate=N.locateNativeHome(document,url)===null;
+ return {hidden,ambiguous,expanded,escape,legacy,duplicate};
+ })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});

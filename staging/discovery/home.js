@@ -16,12 +16,12 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
    run.panel.remove();m.timeline.classList.remove(hideClass);
    try{Promise.resolve(run.controller?.setEnabled(false)).catch(()=>{});}catch{}
   }
-  m.entry.setAttribute("aria-expanded","false");
+  m.entry.setAttribute("aria-expanded","false");m.entry.removeAttribute("aria-controls");m.entry.style.borderBottomColor="transparent";
  }
  function detach(){
   const m=mount;mount=null;if(!m)return;
   close(m);m.entry.removeEventListener("click",m.open);
-  m.tabs.removeEventListener("click",m.nativeClick,true);m.entry.remove();
+  m.tabs.removeEventListener("click",m.nativeClick,true);doc.removeEventListener("keydown",m.keydown,true);m.entry.remove();
  }
  function active(m,run){return !disposed&&enabled&&mount===m&&m.run===run&&m.tabs.isConnected&&m.timeline.isConnected&&run.panel.isConnected}
  function draw(m,run,state){
@@ -40,9 +40,11 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   if(m.timeline.classList.contains(hideClass))return;
   const panel=doc.createElement("section"),style=doc.createElement("style"),content=doc.createElement("div");
   panel.setAttribute("aria-label","发现新人");panel.className="xrh-discovery-panel-v1";
+  const panelId="xrh-discovery-panel-v1";if(!doc.getElementById(panelId)){panel.id=panelId;m.entry.setAttribute("aria-controls",panelId);}
+  panel.tabIndex=-1;
   style.textContent=".xrh-discovery-native-hidden-v1{display:none!important}.xrh-discovery-panel-v1{padding:12px;min-width:0;color:inherit}.xrh-discovery-panel-v1 section{padding:12px 0;border-bottom:1px solid currentColor}.xrh-discovery-panel-v1 p{overflow-wrap:anywhere}";
   panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
-  m.entry.setAttribute("aria-expanded","true");
+  m.entry.setAttribute("aria-expanded","true");m.entry.style.borderBottomColor="currentColor";
   const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language};m.run=run;
   draw(m,run,{status:"loading",posts:[]});
   try{
@@ -68,11 +70,15 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();report("waiting_home");return;}
   if(mount?.tabs===tabs&&mount.timeline===timeline&&tabs.contains(mount.entry)&&(!mount.run||(mount.run.panel.parentElement===timeline.parentElement&&timeline.classList.contains(hideClass)))){if(mount.selection!==target.selection){close(mount);mount.selection=target.selection;}report("ready");return;}
   detach();
-  const entry=doc.createElement("button");entry.type="button";entry.textContent="发现新人";entry.className="xrh-discovery-entry-v1";entry.setAttribute("aria-expanded","false");entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;padding:12px;cursor:pointer;";
-  const m={tabs,timeline,selection:target.selection,entry,run:null,open:null,nativeClick:null};
+  const entry=doc.createElement("button");entry.type="button";entry.textContent="发现新人";entry.className="xrh-discovery-entry-v1";entry.setAttribute("aria-expanded","false");
+  // Independent disclosure: do not spoof native ARIA tabs or mutate X selection.
+  entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;border-bottom:2px solid transparent;padding:8px 12px;min-height:44px;min-width:0;flex:0 1 auto;white-space:nowrap;cursor:pointer;align-self:stretch;";
+  const style=target.selection&&doc.defaultView?.getComputedStyle(target.selection);if(style){entry.style.fontSize=style.fontSize;entry.style.fontWeight=style.fontWeight;}
+  const m={tabs,timeline,selection:target.selection,entry,run:null,open:null,nativeClick:null,keydown:null};
   m.open=()=>{void open(m)};
   m.nativeClick=e=>{if(!entry.contains(e.target))close(m);};
-  entry.addEventListener("click",m.open);tabs.addEventListener("click",m.nativeClick,true);
+  m.keydown=e=>{if(e.key==="Escape"&&m.run&&(entry.contains(e.target)||m.run.panel.contains(e.target))){e.preventDefault();close(m);entry.focus();}};
+  entry.addEventListener("click",m.open);tabs.addEventListener("click",m.nativeClick,true);doc.addEventListener("keydown",m.keydown,true);
   mount=m;tabs.append(entry);report("ready");
  }
  function disable(){
