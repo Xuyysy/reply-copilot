@@ -9,11 +9,11 @@
  const bool=v=>typeof v==="boolean"?v:null;
  const date=v=>{if(typeof v!=="string"||v.length>80)return null;const n=Date.parse(v);return Number.isFinite(n)&&n>=1142899200000&&n<=Date.now()+60000?n:null;};
  const agree=(...a)=>{const s=new Set(a.filter(v=>v!==null&&v!==undefined));return s.size===1?[...s][0]:null;};
- function user(v){
+ function user(v,fallbackId=null,local=false){
   if(!rec(v)||v.__typename&&v.__typename!=="User")return null;
   const c=v.core??{},l=v.legacy??{},r=v.relationship_perspectives??{},n=v.relationship_counts??{};
-  const h=agree(handle(c.screen_name),handle(l.screen_name),handle(v.screen_name)),uid=agree(id(v.rest_id),id(l.id_str),id(v.id_str));
-  if(!h||!uid)return null;
+  const h=agree(handle(c.screen_name),handle(l.screen_name),handle(v.screen_name)),ids=[id(v.rest_id),id(l.id_str),id(v.id_str),id(fallbackId)].filter(Boolean),uid=agree(...ids);
+  if(!h||(!uid&&(!local||ids.length>0)))return null;
   const row={handle:h,id:uid,following:agree(bool(r.following),bool(l.following),bool(v.following)),followsYou:agree(bool(r.followed_by),bool(l.followed_by),bool(v.followed_by)),followers:agree(num(n.followers),num(l.followers_count),num(v.followers_count)),followingCount:agree(num(n.following),num(l.friends_count),num(v.friends_count)),createdAt:agree(date(c.created_at),date(l.created_at),date(v.created_at))};
   return Object.keys(row).some(k=>!["handle","id"].includes(k)&&row[k]!==null)?row:null;
  }
@@ -22,15 +22,16 @@
  }
  // Known public timeline wrappers only. No raw payloads leave this world.
  const keys=["data","user","user_result","user_results","result","results","tweet","tweet_results","tweetResult","core","timeline","timeline_v2","timelineV2","instructions","entries","entry","content","item","itemContent","items","moduleItems","home","home_timeline_urt","search_by_raw_query","search_timeline","threaded_conversation_with_injections_v2","tweets","legacy","retweeted_status_result","quoted_status_result"];
- function harvest(root,addU,addP,limit=10000){
+ function harvest(root,addU,addP,limit=10000,local=false){
   const seen=new Set(),stack=[[root,0]];
   while(stack.length&&limit-->0){const [v,d]=stack.pop();if(!v||typeof v!=="object"||d>30||seen.has(v))continue;seen.add(v);
    if(Array.isArray(v)){for(let i=Math.min(v.length,1500)-1;i>=0;i--)stack.push([v[i],d+1]);continue;}
-   const u=user(v),p=tweet(v);if(u)addU(u);if(p)addP(p);
+   const u=user(v,null,local),p=tweet(v);if(u)addU(u);if(p)addP(p);
    for(const k of keys)if(Object.hasOwn(v,k)&&v[k]&&typeof v[k]==="object")stack.push([v[k],d+1]);
   }
  }
- function viewer(){const h=new Set();for(const a of document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"][href]')){try{const u=new URL(a.getAttribute("href"),location.origin);if(u.origin===location.origin&&/^\/[a-z0-9_]{1,15}\/?$/i.test(u.pathname))h.add(handle(u.pathname.split("/")[1]));}catch{}}return h.size===1?[...h][0]:null;}
+ function viewer(){const h=new Set();for(const a of document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"][href]')){try{const u=new URL(a.getAttribute("href"),location.origin);if(u.origin===location.origin&&/^\/[a-z0-9_]{1,15}\/?$/i.test(u.pathname))h.add(handle(u.pathname.split("/")[1]));}catch{}}if(h.size===1)return [...h][0];if(h.size>1)return null;
+  const labels=new Set(["profile","个人资料","個人資料","プロフィール"]);for(const a of document.querySelectorAll('nav a[aria-label][href]')){if(!labels.has((a.getAttribute("aria-label")??"").normalize("NFKC").trim().toLowerCase())||a.closest('[hidden],[aria-hidden="true"],[inert]'))continue;try{const u=new URL(a.getAttribute("href"),location.origin);if(u.origin===location.origin&&/^\/[a-z0-9_]{1,15}\/?$/i.test(u.pathname))h.add(handle(u.pathname.split("/")[1]));}catch{}}return h.size===1?[...h][0]:null;}
  let active=false,owner=null,initialOwner=null,generation=0,lastQuery=0,mode={},users=new Map(),posts=new Map(),hooks=null,xhrMeta=new WeakMap();
  function clear(next){generation++;users.clear();posts.clear();owner=next;}
  function checkOwner(){const v=viewer();if(v!==owner){clear(v);if(initialOwner===null&&v)initialOwner=v;}return v;}
@@ -59,9 +60,9 @@
  function pageRows(wanted,postIds){
   const u=new Map(),p=new Map(),seen=new Set(),sources=new Set();let nodes=900,records=2500;
   const addU=r=>{if(wanted.has(r.handle))u.set(r.handle,r);},addP=r=>{if(postIds.has(r.id))p.set(r.id,r);};
-  const inspect=v=>harvest(v,addU,addP,120);
+  const inspect=v=>harvest(v,addU,addP,120,true);
   function relay(env){if(!rec(env)||typeof env.getStore!=="function"||records<=0)return;try{const src=env.getStore()?.getSource?.();if(!src||sources.has(src))return;sources.add(src);const ids=src.getRecordIDs?.();if(!Array.isArray(ids))return;const linked=v=>rec(v)&&typeof v.__ref==="string"?src.get(v.__ref):v;
-   for(const key of ids){if(records--<=0)break;if(typeof key!=="string")continue;const r=src.get(key);if(r?.__typename!=="User")continue;const row=user({__typename:"User",rest_id:r.rest_id,id_str:r.id_str,core:linked(r.core),legacy:linked(r.legacy),relationship_counts:linked(r.relationship_counts),relationship_perspectives:linked(r.relationship_perspectives)});if(row)addU(row);}
+   for(const key of ids){if(records--<=0)break;if(typeof key!=="string")continue;const r=src.get(key);if(r?.__typename!=="User")continue;const row=user({__typename:"User",rest_id:r.rest_id,id_str:r.id_str,core:linked(r.core),legacy:linked(r.legacy),relationship_counts:linked(r.relationship_counts),relationship_perspectives:linked(r.relationship_perspectives)},key.match(/^(?:user:)?(\d+)$/i)?.[1]??null,true);if(row)addU(row);}
   }catch{}}
   function fiber(v){for(let i=0;i<14&&rec(v)&&nodes>0&&!seen.has(v);i++,v=v.return){seen.add(v);nodes--;inspect(v.memoizedProps);let h=v.memoizedState;for(let j=0;j<12&&rec(h);j++,h=h.next){const state=h.memoizedState;if(rec(state?.snapshot)){inspect(state.snapshot.data);relay(state.environment);}}}}
   for(const root of [...document.querySelectorAll('article,[data-testid="UserCell"],[data-testid="HoverCard"],[data-testid="UserName"]')].slice(0,80)){
@@ -69,7 +70,7 @@
    for(const el of [...root.querySelectorAll('[data-testid="User-Name"],a[href],time')].slice(0,10)){if(nodes<=0)break;inspect(property(el,"__reactProps$"));fiber(property(el,"__reactFiber$"));}
   }
   // Legacy Redux: inspect only entities.users, not the entire state.
-  try{const root=document.querySelector("#react-root")?.firstElementChild;let v=property(root,"__reactProps$");for(let i=0;i<8&&rec(v);i++){if(typeof v.store?.getState==="function"){const bag=v.store.getState()?.entities?.users;const rows=bag?.entities??bag;if(rec(rows))for(const k of Object.keys(rows).slice(0,2500)){const row=user(rows[k]);if(row)addU(row);}break;}v=v.props??v.children;}}catch{}
+  try{const root=document.querySelector("#react-root")?.firstElementChild;let v=property(root,"__reactProps$");for(let i=0;i<8&&rec(v);i++){if(typeof v.store?.getState==="function"){const bag=v.store.getState()?.entities?.users;const rows=bag?.entities??bag;if(rec(rows))for(const k of Object.keys(rows).slice(0,2500)){const row=user(rows[k],k.match(/^\d+$/)?.[0]??null,true);if(row)addU(row);}break;}v=v.props??v.children;}}catch{}
   return {u,p};
  }
  const select=(map,keys)=>[...keys].map(k=>map.get(k)).filter(Boolean);
@@ -79,7 +80,7 @@
   // After account switch, ignore potentially stale component store for this page.
   const page=who===initialOwner?pageRows(wanted,ids):{u:new Map(),p:new Map()};
   const merge=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{}))if(v!==null&&v!==undefined)out[k]=v;return out;};
-  const u=[...wanted].map(k=>{const cached=users.get(k),local=page.u.get(k);if(!cached&&!local)return null;if(cached&&local&&cached.id!==local.id)return null;return merge(local,cached);}).filter(Boolean);
+  const u=[...wanted].map(k=>{const cached=users.get(k),local=page.u.get(k);if(!cached&&!local)return null;if(cached&&local&&cached.id&&local.id&&cached.id!==local.id)return null;return merge(local,cached);}).filter(Boolean);
   const p=[...ids].map(k=>{const cached=posts.get(k),local=page.p.get(k);return cached||local?merge(local,cached):null;}).filter(Boolean);
   // Only enabled fields, only requested visible identities. Not a privileged channel.
   window.postMessage({tag:TAG,type:"result",nonce:m.nonce,owner:who,users:u.map(r=>({handle:r.handle,id:r.id,...(mode.relationships?{following:r.following??null,followsYou:r.followsYou??null}:{}),...(mode.accounts?{followers:r.followers??null,followingCount:r.followingCount??null,createdAt:r.createdAt??null}:{})})),posts:mode.posts?p.map(({at,...r})=>r):[]},location.origin);

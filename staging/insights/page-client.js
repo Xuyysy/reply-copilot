@@ -24,7 +24,7 @@ export function createPageClient(win,onChange){
   if(disposed||!pending||e.source!==win||e.origin!==win.location.origin)return;
   const m=e.data,p=pending;if(m?.tag!==TAG||m.type!=="result"||m.nonce!==p.nonce||m.owner!==owner||p.owner!==owner||Date.now()-p.at>5000||!Array.isArray(m.users)||!Array.isArray(m.posts)||m.users.length>150||m.posts.length>150)return;
   pending=null;const u=new Map(),t=new Map();
-  for(const r of m.users){if(!r||!p.hs.has(handle(r.handle))||!id(r.id))continue;const h=handle(r.handle);
+  for(const r of m.users){if(!r||!p.hs.has(handle(r.handle))||(r.id!==null&&!id(r.id)))continue;const h=handle(r.handle);
    if(u.has(h)){u.set(h,null);continue;}
    u.set(h,{id:r.id,following:p.settings.relationships?bool(r.following):null,followsYou:p.settings.relationships?bool(r.followsYou):null,followers:p.settings.accounts?number(r.followers):null,followingCount:p.settings.accounts?number(r.followingCount):null,createdAt:p.settings.accounts?date(r.createdAt):null});}
   if(p.settings.posts)for(const r of m.posts){if(!r||!p.ps.has(id(r.id)))continue;if(t.has(r.id)){t.set(r.id,null);continue;}t.set(r.id,{createdAt:date(r.createdAt),views:number(r.views),replies:number(r.replies),likes:number(r.likes),reposts:number(r.reposts),bookmarks:number(r.bookmarks)});}

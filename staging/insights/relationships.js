@@ -11,7 +11,8 @@ function usable(n){return n&&!n.closest(SKIP)&&!n.closest('[hidden],[aria-hidden
 function local(surface,n){return usable(n)&&(!n.closest(CARD)||n.closest(CARD)===surface)&&!(surface.matches('article')&&globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(n,surface));}
 function oneHandle(name){const handles=new Set([...name.querySelectorAll("a[href]")].filter(usable).map(a=>handleOf(a.getAttribute("href"))).filter(Boolean));return handles.size===1?[...handles][0]:null;}
 export function visibleViewerHandle(doc){
- const handles=new Set([...doc.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"][href]')].filter(usable).map(a=>handleOf(a.getAttribute("href"))).filter(Boolean));return handles.size===1?[...handles][0]:null;
+ const handles=new Set([...doc.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"][href]')].filter(usable).map(a=>handleOf(a.getAttribute("href"))).filter(Boolean));if(handles.size===1)return [...handles][0];if(handles.size>1)return null;
+ const labels=new Set(["profile","个人资料","個人資料","プロフィール"]);const fallback=new Set([...doc.querySelectorAll('nav a[aria-label][href]')].filter(a=>usable(a)&&labels.has(norm(a.getAttribute("aria-label")))).map(a=>handleOf(a.getAttribute("href"))).filter(Boolean));return fallback.size===1?[...fallback][0]:null;
 }
 const follow=new Set(["follow","关注","關注","フォロー","follow back","回关","回關","フォローバック","フォローバックする"]);
 const back=new Set(["follow back","回关","回關","フォローバック","フォローバックする"]);
@@ -56,7 +57,10 @@ export function findSurfaces(doc,href,viewer){
   if(!name&&names.length===0&&surface.matches("article")){
    const id=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(surface);let h=null;
    try{h=handleOf(new URL(id?.sourceUrl).origin+"/"+new URL(id.sourceUrl).pathname.split("/")[1]);}catch{}
-   if(h){const anchors=[...surface.querySelectorAll("a[href]")].filter(a=>local(surface,a)&&handleOf(a.getAttribute("href"))===h&&!a.closest("[data-post-avatar],[data-testid=\"Tweet-User-Avatar\"], [dir=\"auto\"][lang], [data-engagement-action]"));if(anchors.length===1){name=anchors[0];handle=h;}}
+   if(h){const anchors=[...surface.querySelectorAll("a[href]")].filter(a=>local(surface,a)&&handleOf(a.getAttribute("href"))===h&&!a.closest("[data-post-avatar],[data-testid=\"Tweet-User-Avatar\"], [dir=\"auto\"][lang], [data-engagement-action]"));const labels=anchors.filter(a=>norm(a.textContent)==="@"+h);const display=anchors.filter(a=>!a.querySelector("img")&&norm(a.textContent)&&norm(a.textContent)!=="@"+h);
+   // Modern X can render name and @handle as two distinct links. Canonical post identity already binds both to the same author.
+   const chosen=display.length===1?display[0]:labels.length===1?labels[0]:anchors.length===1?anchors[0]:null;
+   if(chosen){name=chosen;handle=h;}}
   }
   if(!name)continue;
   push(surface,name,handle,surface.matches('[data-testid="UserCell"]')&&surface.closest('main [data-testid="primaryColumn"]')&&!surface.closest('[data-testid="sidebarColumn"],[data-testid="placementTracking"]')?list:null);
