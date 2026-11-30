@@ -1,3 +1,4 @@
+import {buildNativeSearchLinks} from "./native-search.js";
 import {createDiscoveryPreference,createDiscoveryLanguagePreference,createDiscoveryTopicsPreference,parseDiscoveryTopics} from "./preference.js";
 // Staging only: preference preview, not a live provider.
 export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi=globalThis.chrome}={}){
@@ -18,14 +19,23 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  const topicsSave=doc.createElement("button");topicsSave.type="button";topicsSave.textContent="保存关键词";topicsSave.disabled=true;
  const topicsStatus=doc.createElement("p");topicsStatus.className="muted-note";topicsStatus.setAttribute("role","status");topicsStatus.textContent="留空即不限主题。想筛选特定领域时再填写，逗号分隔关键词，每行一组。";
  advanced.append(topicsLabel,topicsSave,topicsStatus);
- card.append(title,label,languageLabel,languageStatus,advanced,status);dashboard.prepend(card);
- const pref=createDiscoveryPreference(chromeApi);let alive=true,current=false,saving=false;
- const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已保存开启偏好；真实数据源尚未验收，时间线暂不启用。":"已关闭；不会启动新人时间线。";};
+ const native=doc.createElement("div");native.hidden=true;native.setAttribute("aria-label","X 原生搜索辅助入口");
+ card.append(title,label,languageLabel,languageStatus,advanced,status,native);dashboard.prepend(card);
+ const pref=createDiscoveryPreference(chromeApi);let alive=true,current=false,saving=false,searchLanguage=null,searchTopics=null;
+ function updateNative(){
+  native.replaceChildren();native.hidden=true;
+  if(!alive||!current||searchLanguage===null||searchTopics===null)return;
+  let entries;try{entries=buildNativeSearchLinks(searchTopics,searchLanguage);}catch{return;}
+  const note=doc.createElement("p");note.className="muted-note";note.textContent="独立新人流暂未启用。可手动打开 X 最新搜索；搜索候选不保证全部为未关注蓝 V。";native.append(note);
+  for(const entry of entries){const a=doc.createElement("a");a.href=entry.url;a.textContent=entry.label;a.target="_blank";a.rel="noopener noreferrer";a.style.display="block";native.append(a);}
+  native.hidden=false;
+ }
+ const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已保存开启偏好；真实数据源尚未验收，时间线暂不启用。":"已关闭；不会启动新人时间线。";updateNative();};
  const unsubscribe=pref.subscribe(update);
  const change=async()=>{if(saving||!alive)return;saving=true;input.disabled=true;const requested=input.checked;try{await pref.write(requested);if(alive)update(await pref.read());}catch{if(alive){input.checked=current;status.textContent="设置保存失败，请重试。";}}finally{saving=false;if(alive)input.disabled=false;}};
  input.addEventListener("change",change);
  const languagePref=createDiscoveryLanguagePreference(chromeApi);let currentLanguage="all",savingLanguage=false;
- const updateLanguage=value=>{if(!alive)return;currentLanguage=value;languageSelect.value=value;languageSelect.disabled=savingLanguage;};
+ const updateLanguage=value=>{if(!alive)return;currentLanguage=value;languageSelect.value=value;languageSelect.disabled=savingLanguage;searchLanguage=value;updateNative();};
  const unsubscribeLanguage=languagePref.subscribe(updateLanguage);
  const changeLanguage=async()=>{if(savingLanguage||!alive)return;savingLanguage=true;languageSelect.disabled=true;const requested=languageSelect.value;
   try{await languagePref.write(requested);if(alive){updateLanguage(await languagePref.read());languageStatus.textContent="语言设置已保存；仅影响发现新人。";}}
@@ -34,7 +44,7 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  };
  languageSelect.addEventListener("change",changeLanguage);
  const topicsPref=createDiscoveryTopicsPreference(chromeApi);let dirty=false,savingTopics=false;
- const updateTopics=value=>{if(!alive)return;summary.textContent=value.length?"高级筛选 · 已选 "+value.length+" 组主题":"高级筛选 · 不限主题";if(!dirty||savingTopics)topicsInput.value=value.map(g=>g.join(", ")).join("\n");topicsInput.disabled=savingTopics;topicsSave.disabled=savingTopics;};
+ const updateTopics=value=>{if(!alive)return;summary.textContent=value.length?"高级筛选 · 已选 "+value.length+" 组主题":"高级筛选 · 不限主题";if(!dirty||savingTopics)topicsInput.value=value.map(g=>g.join(", ")).join("\n");topicsInput.disabled=savingTopics;topicsSave.disabled=savingTopics;searchTopics=value;updateNative();};
  const unsubscribeTopics=topicsPref.subscribe(updateTopics);
  const editTopics=()=>{dirty=true;};
  const saveTopics=async()=>{if(!alive||savingTopics)return;try{
