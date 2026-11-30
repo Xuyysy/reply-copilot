@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {withMomentumBrowser} from "./helpers/momentum-browser.js";
 const {buildSync}=createRequire(new URL("../api/package.json",import.meta.url))("esbuild");
-const bundle=buildSync({stdin:{contents:"import {mountDiscoveryRuntime} from './staging/discovery/runtime.js';window.mountDiscoveryRuntime=mountDiscoveryRuntime;window.momentumReady=true;",resolveDir:process.cwd()},bundle:true,format:"iife",write:false}).outputFiles[0].text;
+const bundle=buildSync({stdin:{contents:"import {mountDiscoveryRuntime,mountAuthorizedWebDiscovery} from './staging/discovery/runtime.js';window.mountDiscoveryRuntime=mountDiscoveryRuntime;window.mountAuthorizedWebDiscovery=mountAuthorizedWebDiscovery;window.momentumReady=true;",resolveDir:process.cwd()},bundle:true,format:"iife",write:false}).outputFiles[0].text;
 test("complete injected-source Chrome path: topic opt-in, pages, language, refresh, native link and teardown",{timeout:60000},async()=>{
  await withMomentumBrowser("<main><div><header data-page-header><div role='tablist'><button role='tab' data-pinned-timeline='for-you' aria-selected='true'>For you</button><button role='tab' data-pinned-timeline='following' aria-selected='false'>Following</button></div></header><div id='urt:home:for-you:test'>native</div></div></main><script>"+bundle+"</script>",async({evaluate})=>{
  const facts=await evaluate(`(async()=>{
@@ -29,6 +29,42 @@ test("complete injected-source Chrome path: topic opt-in, pages, language, refre
  const nativeLink=links().every(url=>new URL(url).origin==="https://x.com"&&new URL(url).pathname.includes("/status/"));
  for(const f of [...identityListeners])f();const switched=!panel();await put("enabled",false);const off=!entry()&&!panel()&&document.getElementById("urt:home:for-you:test").style.display!=="none";
  await destroy();return {gated,defaultOff,noAutoFetch,noTopics,all,pages,topicApplied,zh,fresh,en,nativeLink,switched,off,cleanup:listeners.size===0&&identityListeners.size===0};
+ })()`);
+ assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
+ });
+});
+
+test("browser approved HTTP path: bounded pages preserve ready results, denial stops further reads",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main><div><header data-page-header><div role='tablist'><button role='tab' data-pinned-timeline='for-you' aria-selected='true'>For you</button><button role='tab' data-pinned-timeline='following' aria-selected='false'>Following</button></div></header><div id='urt:home:for-you:test'>native</div></div></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const facts=await evaluate(`(async()=>{
+ const values={},listeners=new Set(),identities=new Set(),calls=[];
+ const api={storage:{local:{async get(k){return {[k]:values[k]}},async set(v){for(const [k,newValue] of Object.entries(v)){values[k]=newValue;for(const f of [...listeners])f({[k]:{newValue}},"local")}}},onChanged:{addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)}}};
+ const put=(k,v)=>api.storage.local.set({["xrh.discovery."+k+".v1"]:v});
+ const win={document,indexedDB,location:{origin:"https://x.com",href:"https://x.com/home"},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:window.addEventListener.bind(window),removeEventListener:window.removeEventListener.bind(window)};
+ const row=(id,uid)=>({__typename:"Tweet",rest_id:id,legacy:{id_str:id,user_id_str:uid,created_at:new Date(Date.now()-1000).toISOString(),full_text:"fixture",lang:"zh"},core:{user_results:{result:{__typename:"User",rest_id:uid,core:{screen_name:"u"+uid},is_blue_verified:true,relationship_perspectives:{following:false}}}}});
+ const body=(t,next)=>({data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[{type:"TimelineAddEntries",entries:[{entryId:"tweet-"+t.rest_id,content:{entryType:"TimelineTimelineItem",itemContent:{itemType:"TimelineTweet",tweet_results:{result:t}}}},{entryId:"cursor-bottom",content:{entryType:"TimelineTimelineCursor",cursorType:"Bottom",value:next}}]}]}}}}});
+ const approval={authorized:true,origin:"https://x.com",path:"/i/api/graphql/fixtureRoute/SearchTimeline",minIntervalMs:1800,maxPages:2,verificationProfile:"x-blue-absent-type-v1"};
+ // Real browser DOM, Response stream, provider and IndexedDB. The only
+ // simulated boundaries are the approved identity, X origin and HTTP response.
+ const destroy=await mountAuthorizedWebDiscovery({win,chromeApi:api,approval,identify:async()=>({ownerUserId:"10",accountSessionId:"fixture-account"}),subscribeIdentity:f=>{identities.add(f);return ()=>identities.delete(f)},request:async(url,options)=>{
+  const u=new URL(url),q=JSON.parse(u.searchParams.get("variables"));calls.push({origin:u.origin,method:options.method,cursor:q.cursor??null});
+  if(calls.length>2)return new Response("denied",{status:403});
+  return new Response(JSON.stringify(body(row(String(100+calls.length),String(20+calls.length)),"next-"+calls.length)),{headers:{"content-type":"application/json"}});
+ }});
+ const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1"),links=()=>[...panel()?.querySelectorAll("a")??[]];
+ const wait=async(fn,stage)=>{for(let i=0;i<350;i++){if(fn())return true;await new Promise(r=>setTimeout(r,20));}throw Error("stage="+stage+" calls="+calls.length+" status="+panel()?.querySelector("[role=status]")?.textContent);};
+ await put("enabled",true);await wait(entry,"entry");const optIn=calls.length===0;entry().click();
+ const budget=await wait(()=>links().length===2&&panel().textContent.includes("达到读取上限"),"bounded result");
+ const exact=calls.length===2&&calls[0].cursor===null&&calls[1].cursor==="next-1"&&calls.every(c=>c.origin==="https://x.com"&&c.method==="GET");
+ const validLinks=links().every(a=>new URL(a.href).origin==="https://x.com");
+ [...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新").click();
+ const denied=await wait(()=>panel()?.textContent.includes("访问被拒绝"),"denial");
+ const cleared=links().length===0;
+ [...panel().querySelectorAll("button")].find(b=>b.textContent==="重新加载").click();
+ await wait(()=>panel()?.textContent.includes("访问被拒绝"),"denial lockout");
+ const stopped=calls.length===3;
+ await put("enabled",false);const off=!entry()&&!panel();await destroy();
+ return {optIn,budget,exact,validLinks,denied,cleared,stopped,off,cleanup:!listeners.size&&!identities.size};
  })()`);
  assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
  });

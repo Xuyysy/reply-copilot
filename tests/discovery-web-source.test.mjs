@@ -51,3 +51,12 @@ test("unbounded or malformed body rejected",async()=>{
   await assert.rejects(()=>c.provider.readPage(args),/schema_changed|page_capacity/);c.close();
  }
 });
+
+test("identity event immediately closes old connection and fences late HTTP result",async()=>{
+ let listener,release,entered;const started=new Promise(r=>{entered=r});let calls=0;
+ const f=setup(async()=>{calls++;entered();return await new Promise(r=>{release=r});},{subscribeIdentity:fn=>{listener=fn;return ()=>{listener=null}}});
+ const stop=f.source.subscribeIdentity(()=>{});
+ const c=await connect(f),pending=c.provider.readPage(args);await started;
+ listener();const next=await f.source.connect({ownerUserId:"10"});release(json());
+ await assert.rejects(pending,/cancelled/);assert.equal(calls,1);next.close();c.close();stop();
+});

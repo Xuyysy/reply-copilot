@@ -2,7 +2,7 @@ import {validId} from "./model.js";
 import {collectDiscovery} from "./collect.js";
 // Trusted extension caller injects verified identity, authorized provider and repository.
 // No implicit data access, timer, UI registration or background fetch.
-export function createDiscoveryController({repository,identify,provider,providerFactory=null,clock=Date.now,onState=()=>{}}){
+export function createDiscoveryController({repository,identify,provider,providerFactory=null,maxPages=6,clock=Date.now,onState=()=>{}}){
  let generation=0,active=null,enabled=false;
  const emit=(g,state)=>{if(g===generation)onState(Object.freeze(state));};
  async function retire(old){if(old){old.abort.abort();try{old.provider?.close?.();}catch{}if(old.session)try{await repository.end(old.session);}catch{}}}
@@ -24,7 +24,7 @@ export function createDiscoveryController({repository,identify,provider,provider
    run.session=await repository.begin(owner);await check();
    // Replace rather than merge: a failed or contradictory refresh never displays old results.
    await repository.clear(run.session);await check();
-   const result=await collectDiscovery({provider:source,ownerUserId:owner,plan,clock,signal:abort.signal,filterOptions});await check();
+   const result=await collectDiscovery({provider:source,ownerUserId:owner,plan,clock,maxPages,signal:abort.signal,filterOptions});await check();
    await repository.replace(run.session,result,{signal:abort.signal});await check();
    const view=await repository.read(run.session,filterOptions);await check();
    emit(g,{status:"ready",ownerUserId:owner,posts:view?.posts??[],reason:result.reason,capturedAt:view?.capturedAt??null});return view;

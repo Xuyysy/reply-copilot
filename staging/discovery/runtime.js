@@ -17,7 +17,7 @@ export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now
   locateHome:()=>locateNativeHome(win.document,win.location.href),subscribeNavigation:listener=>subscribeNativeHome(win,listener),subscribeIdentity:listener=>source.subscribeIdentity(listener),
   getPlan:async({language})=>{const topics=await createDiscoveryTopicsPreference(chromeApi).read();return buildSearchPlan(topics,{language});},
   createController:onState=>{
-   const c=createDiscoveryController({repository,identify:async options=>(await source.identify(options))?.ownerUserId,providerFactory:async({ownerUserId,signal})=>{
+   const c=createDiscoveryController({repository,maxPages:Math.min(6,source.maxPages??6),identify:async options=>(await source.identify(options))?.ownerUserId,providerFactory:async({ownerUserId,signal})=>{
     const connection=await source.connect({ownerUserId,signal});
     if(signal.aborted||connection?.binding?.ownerUserId!==ownerUserId){connection?.close?.();throw Error(signal.aborted?"cancelled":"identity_changed");}
     let p;try{p=createDiscoveryProvider({transport:connection.transport,binding:connection.binding,verificationProfile:source.verificationProfile??"strict",maxPages:source.maxPages??12,clock});}catch(e){connection?.close?.();throw e;}

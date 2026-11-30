@@ -51,15 +51,15 @@ export function createAuthorizedWebSource({approval,identify,subscribeIdentity,g
   if(active)fail("source_error");
   const token={abort:new AbortController(),closed:false,pages:0,busy:false};active=token;
   function close(){if(token.closed)return;token.closed=true;token.abort.abort();signal?.removeEventListener("abort",close);if(active===token)active=null;}
-  signal?.addEventListener("abort",close,{once:true});
+  token.close=close;signal?.addEventListener("abort",close,{once:true});
   try{
    if(signal?.aborted)fail("cancelled");
    const initial=await identity({signal:token.abort.signal});if(initial.ownerUserId!==ownerUserId)fail("identity_changed");
    const binding=Object.freeze({ownerUserId,sessionId:uuid()});if(!validKey(binding.sessionId))fail("invalid_context");
    async function check(s){
-    if(token.closed||active!==token||s?.aborted)fail("cancelled");
+    if(token.closed||token.abort.signal.aborted||active!==token||s?.aborted)fail("cancelled");
     const current=await identity({signal:s});
-    if(token.closed||active!==token||s?.aborted)fail("cancelled");
+    if(token.closed||token.abort.signal.aborted||active!==token||s?.aborted)fail("cancelled");
     if(current.ownerUserId!==initial.ownerUserId||current.accountSessionId!==initial.accountSessionId)fail("identity_changed");
     return binding;
    }
@@ -100,5 +100,5 @@ export function createAuthorizedWebSource({approval,identify,subscribeIdentity,g
    return Object.freeze({binding,transport:Object.freeze({identify:({signal:s}={})=>check(s??token.abort.signal),search}),close});
   }catch(e){close();throw e;}
  }
- return Object.freeze({accepted:true,verificationProfile:spec.verificationProfile,maxPages:spec.maxPages,identify:identity,connect,subscribeIdentity(listener){return subscribeIdentity(()=>{active?.abort.abort();listener();});}});
+ return Object.freeze({accepted:true,verificationProfile:spec.verificationProfile,maxPages:spec.maxPages,identify:identity,connect,subscribeIdentity(listener){return subscribeIdentity(()=>{active?.close();listener();});}});
 }
