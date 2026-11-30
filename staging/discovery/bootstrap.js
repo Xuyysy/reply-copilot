@@ -9,7 +9,9 @@
    const stop=await mod.mountStagingDiscovery();
    if(g!==generation){await stop();return;}
    dispose=stop;
-  }catch{/* Unsupported page or local storage: preserve native X. */}
+  }catch{/* Preserve native X; never dump URLs, account information or exception bodies. */
+   console.warn("[X Reply Helper] 发现新人入口初始化失败（discovery_bootstrap_failed）。");
+  }
  }
  function stop(){generation++;const old=dispose;dispose=null;if(old)void Promise.resolve().then(old).catch(()=>{});}
  window.addEventListener("pagehide",stop);

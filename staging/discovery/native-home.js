@@ -6,18 +6,22 @@ function selected(tabs){return one(tabs,'[role="tab"][aria-selected="true"]');}
 export function locateNativeHome(doc,url){
  if(!homePath(url))return null;
  const main=one(doc,'main');if(!main)return null;
- const headers=main.querySelectorAll(':scope > div > header[data-page-header]');if(headers.length>1)return null;
+ // Modern X may wrap the header and feed in additional containers. Require
+ // unique native markers across main, not an exact parent/child depth.
+ const headers=[...main.querySelectorAll('header[data-page-header]')].filter(h=>h.querySelector('[role="tablist"] [data-pinned-timeline="for-you"]')&&h.querySelector('[role="tablist"] [data-pinned-timeline="following"]'));if(headers.length>1)return null;
  const header=headers[0];
  if(header){
-  const tabs=one(header,'[role="tablist"]'),timeline=one(header.parentElement,'[id^="urt:home:"]');
+  const tabs=one(header,'[role="tablist"]'),timeline=one(main,'[id^="urt:home:"]');
   if(!tabs||!separate(header,timeline)||!one(tabs,'[role="tab"][data-pinned-timeline="for-you"]')||!one(tabs,'[role="tab"][data-pinned-timeline="following"]'))return null;
   const selection=selected(tabs);return selection?{tabs,timeline,selection,layout:'modern'}:null;
  }
  const column=one(main,'[data-testid="primaryColumn"]');if(!column)return null;
- const tabs=one(column,'nav [role="tablist"]'),timeline=one(column,'section > h1 + div[aria-label] > div');
+ const tabs=one(column,'nav [role="tablist"]');
+ const sections=[...column.querySelectorAll('section')].filter(s=>s.querySelector(':scope > h1')&&s.querySelector(':scope > div[aria-label]'));
+ const timeline=sections.length===1?one(sections[0],':scope > div[aria-label] > div'):null;
  if(!separate(tabs,timeline))return null;
  const labels=[...tabs.querySelectorAll('[role="tab"]')].map(e=>e.textContent.trim());
- if(!labels.some(v=>['For you','为你推荐','为您推荐','推荐','おすすめ'].includes(v))||!labels.some(v=>['Following','正在关注','已关注','关注','フォロー中'].includes(v)))return null;
+ if(!labels.some(v=>['For you','为你推荐','为您推荐','为你','推荐','おすすめ'].includes(v))||!labels.some(v=>['Following','正在关注','已关注','关注','フォロー中'].includes(v)))return null;
  const selection=selected(tabs);return selection?{tabs,timeline,selection,layout:'legacy'}:null;
 }
 // Observe wrapper replacement and selection after discovery. Do not observe

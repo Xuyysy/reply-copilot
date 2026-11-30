@@ -39,3 +39,18 @@ test("native home subscription releases timer and listeners when initial locatio
  assert.deepEqual(result,{started:1,cleared:1,remaining:0,thrown:true});
  });
 });
+
+test("home locator accepts nested wrappers but rejects ambiguous timeline or native tab sets",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(()=>{
+ const main=document.querySelector("main"),url="https://x.com/home";
+ main.innerHTML='<div><div><header data-page-header><div role="tablist"><a role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</a><a role="tab" data-pinned-timeline="following">Following</a></div></header></div><div><div id="urt:home:for-you:one">feed</div></div></div>';
+ const modern=N.locateNativeHome(document,url);const nested=modern?.timeline.id==="urt:home:for-you:one";
+ const other=document.createElement("div");other.id="urt:home:following:two";main.append(other);const ambiguous=N.locateNativeHome(document,url)===null;other.remove();
+ const second=main.querySelector("header").cloneNode(true);main.append(second);const duplicateTabs=N.locateNativeHome(document,url)===null;
+ main.innerHTML='<div data-testid="primaryColumn"><nav><div role="tablist"><a role="tab" aria-selected="true">为你</a><a role="tab">正在关注</a></div></nav><section><h1>Timeline</h1><div></div><div aria-label="Timeline"><div id="legacy-wrapped">feed</div></div></section></div>';
+ const legacy=N.locateNativeHome(document,url)?.timeline.id==="legacy-wrapped";
+ return {nested,ambiguous,duplicateTabs,legacy};
+ })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});
