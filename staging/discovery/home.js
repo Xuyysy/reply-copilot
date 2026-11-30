@@ -2,11 +2,11 @@ import {renderDiscovery} from "./view.js";
 import {normalizeDiscoveryLanguage} from "./preference.js";
 // An injected native-home adapter owns route/layout evidence. Never guess a home
 // root from arbitrary articles. No registration until live provider acceptance.
-export function mountDiscoveryHome({document:doc,preference,languagePreference=null,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
+export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
  // Static readiness is supplied by the trusted extension composition root, not storage or page data.
  if(sourceReady!==true)return ()=>{};
  if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
- let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,language="all";
+ let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,topicsReady=!topicsPreference,topicsKey=null,language="all";
  const hideClass="xrh-discovery-native-hidden-v1";
  function close(m){
   const run=m.run;m.run=null;
@@ -26,14 +26,14 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
  function draw(m,run,state){
   if(!active(m,run))return;
   if(run.timer!==null){timers.clear(run.timer);run.timer=null;}
-  const now=clock();render(run.content,state,{now});
+  const now=clock();run.state=state;render(run.content,state,{now,limit:run.visible,onRefresh:()=>{if(!active(m,run)||state?.status==="loading")return;close(m);void open(m);},onMore:()=>{if(active(m,run)){run.visible+=15;draw(m,run,run.state);}}});
   if(state?.status==="ready"){
    const expiries=(state.posts??[]).map(p=>p?.eligibleUntil).filter(t=>Number.isSafeInteger(t)&&t>=now);
    if(expiries.length)run.timer=timers.set(()=>draw(m,run,state),Math.max(1,Math.min(...expiries)-now+1));
   }
  }
  async function open(m){
-  if(!enabled||!languageReady||disposed||mount!==m||!m.timeline.isConnected)return;
+  if(!enabled||!languageReady||!topicsReady||disposed||mount!==m||!m.timeline.isConnected)return;
   if(m.run){close(m);return;}
   // Only own class and own nodes are touched; never overwrite native visibility attributes.
   if(m.timeline.classList.contains(hideClass))return;
@@ -42,7 +42,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   style.textContent=".xrh-discovery-native-hidden-v1{display:none!important}.xrh-discovery-panel-v1{padding:12px;min-width:0;color:inherit}.xrh-discovery-panel-v1 section{padding:12px 0;border-bottom:1px solid currentColor}.xrh-discovery-panel-v1 p{overflow-wrap:anywhere}";
   panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
   m.entry.setAttribute("aria-expanded","true");
-  const run={panel,content,controller:null,timer:null,language:language==="all"?null:language};m.run=run;
+  const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language};m.run=run;
   draw(m,run,{status:"loading",posts:[]});
   try{
    run.controller=createController(state=>draw(m,run,state));
@@ -50,6 +50,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
    await run.controller.setEnabled(true);
    if(!active(m,run))return;
    const plan=await getPlan({language:run.language});
+   if(!Array.isArray(plan)||!plan.length){if(active(m,run))draw(m,run,{status:"blocked",posts:[],reason:"topics_required"});return;}
    if(!active(m,run))return;
    await run.controller.refresh(plan,{language:run.language});
   }catch{
@@ -57,7 +58,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   }
  }
  function sync(){
-  if(disposed||!enabled||!languageReady)return;
+  if(disposed||!enabled||!languageReady||!topicsReady)return;
   let target=null;try{target=locateHome()}catch{}
   const tabs=target?.tabs,timeline=target?.timeline;
   if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();return;}
@@ -74,6 +75,12 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   enabled=false;detach();
   offNavigation?.();offIdentity?.();offNavigation=null;offIdentity=null;
  }
+ const offTopics=topicsPreference?.subscribe(value=>{
+  if(disposed)return;
+  const key=JSON.stringify(value),changed=topicsKey!==null&&key!==topicsKey;topicsKey=key;topicsReady=true;
+  if(changed&&mount?.run){const m=mount;close(m);void open(m);}
+  else sync();
+ });
  const offLanguage=languagePreference?.subscribe(value=>{
   if(disposed)return;
   const next=normalizeDiscoveryLanguage(value),changed=next!==language;language=next;languageReady=true;
@@ -91,5 +98,5 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
    sync();
   }catch{disable();}
  });
- return ()=>{if(disposed)return;disposed=true;offPreference?.();offLanguage?.();disable();};
+ return ()=>{if(disposed)return;disposed=true;offPreference?.();offLanguage?.();offTopics?.();disable();};
 }

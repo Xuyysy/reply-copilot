@@ -1,3 +1,4 @@
+import {buildSearchPlan} from "./query-plan.js";
 export const DISCOVERY_ENABLED_KEY="xrh.discovery.enabled.v1";
 export const DISCOVERY_LANGUAGE_KEY="xrh.discovery.language.v1";
 export const DISCOVERY_LANGUAGES=Object.freeze(["all","zh","en"]);
@@ -18,3 +19,14 @@ function createLocalPreference(chromeApi,key,decode,valid,fallback){
 }
 export function createDiscoveryPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_ENABLED_KEY,v=>v===true,v=>typeof v==="boolean",false);}
 export function createDiscoveryLanguagePreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_LANGUAGE_KEY,normalizeDiscoveryLanguage,v=>DISCOVERY_LANGUAGES.includes(v),"all");}
+
+export const DISCOVERY_TOPICS_KEY="xrh.discovery.topics.v1";
+// Each non-empty line represents an OR group; separate terms with commas.
+export function parseDiscoveryTopics(text){
+ if(typeof text!=="string"||text.length>1500)throw Error("invalid_topic");
+ const groups=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>line.split(/[,，]/).map(word=>word.trim().normalize("NFKC")));
+ if(groups.length)buildSearchPlan(groups);
+ return groups;
+}
+function validTopics(value){try{if(!Array.isArray(value))return false;if(value.length)buildSearchPlan(value);return true;}catch{return false;}}
+export function createDiscoveryTopicsPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_TOPICS_KEY,v=>validTopics(v)?v.map(g=>g.slice()):[],validTopics,[]);}

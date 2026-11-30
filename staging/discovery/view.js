@@ -1,18 +1,24 @@
 import {revalidateCandidate} from "./model.js";
 // Render only trusted normalized records; textContent avoids HTML injection.
 // No native X data-testid emulation, reply click spoofing or automatic send.
-export function renderDiscovery(root,state,{now=Date.now()}={}){
+export function renderDiscovery(root,state,{now=Date.now(),limit=30,onRefresh,onMore}={}){
  const doc=root.ownerDocument;root.replaceChildren();
  const heading=doc.createElement("h2");heading.textContent="发现新人 · 仅未关注蓝 V";root.append(heading);
  const status=doc.createElement("p");status.setAttribute("role","status");root.append(status);
- if(state?.status!=="ready"){status.textContent=state?.status==="loading"?"正在加载…":"数据来源尚不可用";return;}
+ const button=(label,fn)=>{const b=doc.createElement("button");b.type="button";b.textContent=label;b.style.cssText="margin:8px 8px 8px 0;padding:6px 12px;cursor:pointer;";b.addEventListener("click",fn);root.append(b);};
+ const messages={topics_required:"请先在插件侧栏保存发现新人关键词。",source_unavailable:"数据来源尚不可用",owner_unverified:"无法确认当前 X 账号",identity_changed:"账号已变化，请重新打开",unauthenticated:"登录状态失效，请正常登录 X",forbidden:"访问被拒绝，本次已停止",rate_limited:"接口限流，本次已停止",schema_changed:"响应结构不受支持",time_limit:"本次读取超时",invalid_pagination:"分页结构异常"};
+ if(state?.status!=="ready"){status.textContent=state?.status==="loading"?"正在加载…":messages[state?.reason]??"数据来源尚不可用";if(typeof onRefresh==="function"&&state?.status!=="loading")button("重新加载",onRefresh);return;}
  const rows=Array.isArray(state.posts)?state.posts.slice(0,100).map(c=>revalidateCandidate(c,state.ownerUserId,now)).filter(Boolean):[];
  status.textContent=rows.length?"已确认的候选帖子（状态以最近验证为准）":"暂无符合条件的帖子";
- for(const p of rows){
+ if(typeof onRefresh==="function")button("刷新",onRefresh);
+ if(state.reason==="page_limit"){const note=doc.createElement("p");note.textContent="本次已达到读取上限，结果不代表全部帖子。";root.append(note);}
+ const visible=Math.min(100,Math.max(1,Number.isInteger(limit)?limit:30));
+ for(const p of rows.slice(0,visible)){
   const card=doc.createElement("section"),author=doc.createElement("strong"),body=doc.createElement("p"),meta=doc.createElement("p"),link=doc.createElement("a");
   author.textContent="@"+p.handle+" · 蓝 V · 未关注";body.textContent=p.text;body.style.whiteSpace="pre-wrap";body.style.overflowWrap="anywhere";
   meta.textContent=["点赞 "+(p.likes??"未知"),"回复 "+(p.replies??"未知"),"浏览 "+(p.views??"未知")].join(" · ");
   link.href=p.url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="打开原帖并使用原生回复";
   card.append(author,body,meta,link);root.append(card);
  }
+ if(rows.length>visible&&typeof onMore==="function")button("显示更多本次结果",onMore);
 }

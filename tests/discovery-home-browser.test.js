@@ -9,7 +9,7 @@ test("native home mount: opt-in, no automatic fetch, native click, route/identit
  const facts=await evaluate(`(async()=>{
  const tabs=document.querySelector("#tabs"),timeline=document.querySelector("#timeline");let pref,nav,identity,reads=0,stops=0,callback,route=true,registered=0;
  const prefObj={subscribe(f){pref=f;return ()=>{pref=null}}};
- const args={document,preference:prefObj,sourceReady:true,locateHome:()=>route?{tabs,timeline}:null,subscribeNavigation(f){registered++;nav=f;return ()=>{registered--;nav=null}},subscribeIdentity(f){identity=f;return ()=>{identity=null}},createController(onState){callback=onState;return {async setEnabled(v){if(!v)stops++},async refresh(){reads++;onState({status:"ready",posts:[],ownerUserId:"10"})}}},getPlan:()=>[]};
+ const args={document,preference:prefObj,sourceReady:true,locateHome:()=>route?{tabs,timeline}:null,subscribeNavigation(f){registered++;nav=f;return ()=>{registered--;nav=null}},subscribeIdentity(f){identity=f;return ()=>{identity=null}},createController(onState){callback=onState;return {async setEnabled(v){if(!v)stops++},async refresh(){reads++;onState({status:"ready",posts:[],ownerUserId:"10"})}}},getPlan:()=>[{query:"AI",sort:"latest"}]};
  const blocked=mountDiscoveryHome({...args,sourceReady:false});const noSubscription=pref===undefined;blocked();
  const destroy=mountDiscoveryHome(args);const q=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1");
  pref(false);const off=!q()&&registered===0;pref(true);const enabled=!!q()&&reads===0;nav();const one=tabs.querySelectorAll(".xrh-discovery-entry-v1").length===1;
@@ -29,7 +29,7 @@ test("language preference waits for initial read and switches open feed with lat
  const result=await evaluate(`(async()=>{
  const tabs=document.querySelector("#tabs"),timeline=document.querySelector("#timeline");let pref,lang,stops=0;
  const runs=[],plans=[],renders=[];
- const destroy=mountDiscoveryHome({document,sourceReady:true,preference:{subscribe(f){pref=f;return ()=>{pref=null}}},languagePreference:{subscribe(f){lang=f;return ()=>{lang=null}}},locateHome:()=>({tabs,timeline}),subscribeNavigation:()=>()=>{},subscribeIdentity:()=>()=>{},getPlan:o=>{plans.push(o.language);return []},createController:onState=>({async setEnabled(v){if(!v)stops++},async refresh(p,o){runs.push({language:o.language,onState});onState({status:"ready",posts:[]})}}),render:(root,state)=>{renders.push(state.status);root.textContent=state.status}});
+ const destroy=mountDiscoveryHome({document,sourceReady:true,preference:{subscribe(f){pref=f;return ()=>{pref=null}}},languagePreference:{subscribe(f){lang=f;return ()=>{lang=null}}},locateHome:()=>({tabs,timeline}),subscribeNavigation:()=>()=>{},subscribeIdentity:()=>()=>{},getPlan:o=>{plans.push(o.language);return [{query:"AI",sort:"latest"}]},createController:onState=>({async setEnabled(v){if(!v)stops++},async refresh(p,o){runs.push({language:o.language,onState});onState({status:"ready",posts:[]})}}),render:(root,state)=>{renders.push(state.status);root.textContent=state.status}});
  const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),tick=()=>new Promise(r=>setTimeout(r,0));
  pref(true);const waits=!entry();lang("zh");const noFetch=!!entry()&&runs.length===0;entry().click();await tick();
  const chinese=runs.length===1&&runs[0].language==="zh";const old=runs[0].onState;lang("en");await tick();

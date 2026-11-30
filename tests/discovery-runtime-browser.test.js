@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {withMomentumBrowser} from "./helpers/momentum-browser.js";
+const {buildSync}=createRequire(new URL("../api/package.json",import.meta.url))("esbuild");
+const bundle=buildSync({stdin:{contents:"import {mountDiscoveryRuntime} from './staging/discovery/runtime.js';window.mountDiscoveryRuntime=mountDiscoveryRuntime;window.momentumReady=true;",resolveDir:process.cwd()},bundle:true,format:"iife",write:false}).outputFiles[0].text;
+test("complete injected-source Chrome path: topic opt-in, pages, language, refresh, native link and teardown",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main><div><header data-page-header><div role='tablist'><button role='tab' data-pinned-timeline='for-you' aria-selected='true'>For you</button><button role='tab' data-pinned-timeline='following' aria-selected='false'>Following</button></div></header><div id='urt:home:for-you:test'>native</div></div></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const facts=await evaluate(`(async()=>{
+ const now=1795860000000,values={},listeners=new Set(),identityListeners=new Set(),calls=[],connections=[];
+ const api={storage:{local:{async get(k){return {[k]:values[k]}},async set(v){for(const [k,newValue] of Object.entries(v)){values[k]=newValue;for(const f of listeners)f({[k]:{newValue}},"local")}}},onChanged:{addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)}}};
+ const put=(k,v)=>api.storage.local.set({["xrh.discovery."+k+".v1"]:v});
+ const make=(id,uid,lang,type="Individual",following=false)=>({__typename:"Tweet",rest_id:id,legacy:{id_str:id,user_id_str:uid,created_at:new Date(now-1000).toISOString(),full_text:"fixture "+lang,lang},core:{user_results:{result:{__typename:"User",rest_id:uid,core:{screen_name:"u"+uid},is_blue_verified:true,verification:{verified_type:type},relationship_perspectives:{following}}}}});
+ const envelope=(rows,next)=>({data:{search_by_raw_query:{search_timeline:{timeline:{instructions:[{type:"TimelineAddEntries",entries:[...rows.map(t=>({entryId:"tweet-"+t.rest_id,content:{entryType:"TimelineTimelineItem",itemContent:{itemType:"TimelineTweet",tweet_results:{result:t}}}})),...(next?[{entryId:"cursor-bottom",content:{entryType:"TimelineTimelineCursor",cursorType:"Bottom",value:next}}]:[])]},...(!next?[{type:"TimelineTerminateTimeline",direction:"Bottom"}]:[])]}}}}});
+ const source={accepted:true,identify:async()=>({ownerUserId:"10"}),subscribeIdentity:f=>{identityListeners.add(f);return ()=>identityListeners.delete(f)},async connect({ownerUserId}){const binding={ownerUserId,sessionId:"session-"+connections.length},state={closed:false};connections.push(state);return {binding,close:()=>{state.closed=true},transport:{identify:async()=>binding,search:async a=>{calls.push([a.query,a.cursor]);return {...binding,query:a.query,cursor:a.cursor,sort:a.sort,status:200,body:a.cursor?envelope([make("103","23","en"),make("104","24","zh","Business")],null):envelope([make("101","21","zh"),make("102","22","en"),make("105","25","zh","Individual",true)],"next")}}}}}};
+ // Actual Chromium DOM and IndexedDB, but synthetic location and authorized transport.
+ const win={document,indexedDB,location:{href:"https://x.com/home"},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:window.addEventListener.bind(window),removeEventListener:window.removeEventListener.bind(window)};
+ const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return true;await new Promise(r=>setTimeout(r,20));}return false};
+ const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1"),links=()=>[...document.querySelectorAll(".xrh-discovery-panel-v1 a")].map(a=>a.href);
+ const blocked=await mountDiscoveryRuntime({win,chromeApi:api,source:{accepted:false}});const gated=!entry()&&listeners.size===0;await blocked();
+ const destroy=await mountDiscoveryRuntime({win,chromeApi:api,source,clock:()=>now});
+ await new Promise(r=>setTimeout(r,30));const defaultOff=!entry()&&calls.length===0;
+ await put("enabled",true);await wait(entry);entry().click();await wait(()=>panel()?.textContent.includes("保存发现新人关键词"));const noTopics=calls.length===0;
+ await put("topics",[["AI"]]);const all=await wait(()=>links().length===3&&connections[0]?.closed);const pages=calls.length===2&&calls[0][1]===null&&calls[1][1]==="next";
+ await put("language","zh");const zh=await wait(()=>links().length===1&&links()[0].endsWith("/101")&&connections[1]?.closed);
+ const refresh=[...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新");refresh.click();const fresh=await wait(()=>connections.length===3&&connections[2]?.closed&&links().length===1);
+ await put("language","en");const en=await wait(()=>links().length===2&&connections[3]?.closed);
+ const nativeLink=links().every(url=>new URL(url).origin==="https://x.com"&&new URL(url).pathname.includes("/status/"));
+ for(const f of identityListeners)f();const switched=!panel();await put("enabled",false);const off=!entry()&&!panel()&&document.getElementById("urt:home:for-you:test").style.display!=="none";
+ await destroy();return {gated,defaultOff,noTopics,all,pages,zh,fresh,en,nativeLink,switched,off,cleanup:listeners.size===0&&identityListeners.size===0};
+ })()`);
+ assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
+ });
+});
