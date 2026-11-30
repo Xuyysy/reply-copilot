@@ -69,3 +69,23 @@ test("browser approved HTTP path: bounded pages preserve ready results, denial s
  assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
  });
 });
+
+test("entry mounts before storage opens; failed open is visible and retryable; late disposal closes storage",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main><header data-page-header><div role='tablist'><button role='tab' data-pinned-timeline='for-you' aria-selected='true'>For you</button><button role='tab' data-pinned-timeline='following'>Following</button></div></header><div id='urt:home:one'>native</div></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(async()=>{
+ const listeners=new Set(),values={"xrh.discovery.enabled.v1":true};let opens=0,closed=0,reads=0,resolveLate;
+ const api={storage:{local:{async get(k){return {[k]:values[k]}}},onChanged:{addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f)}}};
+ const win={document,indexedDB,location:{href:"https://x.com/home"},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:()=>{},removeEventListener:()=>{}};
+ const source={accepted:true,identify:async()=>({ownerUserId:"10"}),subscribeIdentity:()=>()=>{},connect:async()=>{reads++;throw Error("source_unavailable")}};
+ const repo={close(){closed++}};
+ const destroy=await mountDiscoveryRuntime({win,chromeApi:api,source,repositoryFactory:()=>{opens++;if(opens===1)return Promise.reject(Error("storage_unavailable"));return new Promise(r=>resolveLate=r)}});
+ const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1");
+ const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return true;await new Promise(r=>setTimeout(r,20));}return false;};
+ await wait(entry);const before=!!entry()&&opens===0&&reads===0;
+ entry().click();const failed=await wait(()=>panel()?.textContent.includes("本地缓存暂时无法打开"));const still=!!entry()&&opens===1&&reads===0;
+ [...panel().querySelectorAll("button")].find(b=>b.textContent==="重新加载").click();const retry=await wait(()=>opens===2&&typeof resolveLate==="function");
+ await destroy();const gone=!entry()&&!panel()&&listeners.size===0;resolveLate(repo);const late=await wait(()=>closed===1);
+ return {before,failed,still,retry,gone,late,noRead:reads===0};
+ })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});

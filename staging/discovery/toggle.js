@@ -20,8 +20,18 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  const topicsStatus=doc.createElement("p");topicsStatus.className="muted-note";topicsStatus.setAttribute("role","status");topicsStatus.textContent="留空即不限主题。想筛选特定领域时再填写，逗号分隔关键词，每行一组。";
  advanced.append(topicsLabel,topicsSave,topicsStatus);
  const native=doc.createElement("div");native.hidden=true;native.setAttribute("aria-label","X 原生搜索辅助入口");
- card.append(title,label,languageLabel,languageStatus,advanced,status,native);dashboard.prepend(card);
+ const entryStatus=doc.createElement("p");entryStatus.className="muted-note";entryStatus.setAttribute("role","status");entryStatus.textContent="首页入口状态尚未检查。";
+ const checkEntry=doc.createElement("button");checkEntry.type="button";checkEntry.textContent="检查首页入口";
+ card.append(title,label,languageLabel,languageStatus,advanced,status,checkEntry,entryStatus,native);dashboard.prepend(card);
  const pref=createDiscoveryPreference(chromeApi);let alive=true,current=false,saving=false,searchLanguage=null,searchTopics=null;
+ let checkRevision=0;
+ async function checkHome(){
+  const revision=++checkRevision;entryStatus.textContent="正在检查当前标签页…";
+  const messages={ready:"首页入口已挂载。",waiting_home:"未识别到可用的 X 首页布局，请打开 X 首页。",waiting_settings:"正在读取发现新人设置。",disabled:"当前页面发现新人已关闭。",initializing:"入口正在初始化，请稍后检查。",initialization_failed:"入口初始化失败，请重新加载插件并刷新 X 首页。",inactive:"当前页面已离开。"};
+  let result;try{const [tab]=await chromeApi.tabs.query({active:true,currentWindow:true});if(Number.isInteger(tab?.id))result=await chromeApi.tabs.sendMessage(tab.id,{type:"XRH_DISCOVERY_ENTRY_STATUS_V1"});}catch{}
+  if(alive&&revision===checkRevision)entryStatus.textContent=Object.hasOwn(messages,result?.status)?messages[result.status]:"无法确认入口状态，请打开 X 首页并刷新后检查。";
+ }
+ checkEntry.addEventListener("click",checkHome);
  function updateNative(){
   native.replaceChildren();native.hidden=true;
   if(!alive||!current||searchLanguage===null||searchTopics===null)return;
@@ -30,7 +40,7 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
   for(const entry of entries){const a=doc.createElement("a");a.href=entry.url;a.textContent=entry.label;a.target="_blank";a.rel="noopener noreferrer";a.style.display="block";native.append(a);}
   native.hidden=false;
  }
- const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已开启试用。打开 X 首页的「发现新人」开始读取；接口兼容性待实机验证。":"已关闭；不会启动新人时间线。";updateNative();};
+ const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已开启试用。打开 X 首页的「发现新人」开始读取；接口兼容性待实机验证。":"已关闭；不会启动新人时间线。";updateNative();if(value)void checkHome();else{checkRevision++;entryStatus.textContent="发现新人已关闭。";}};
  const unsubscribe=pref.subscribe(update);
  const change=async()=>{if(saving||!alive)return;saving=true;input.disabled=true;const requested=input.checked;try{await pref.write(requested);if(alive)update(await pref.read());}catch{if(alive){input.checked=current;status.textContent="设置保存失败，请重试。";}}finally{saving=false;if(alive)input.disabled=false;}};
  input.addEventListener("change",change);
@@ -53,5 +63,5 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  }catch{if(alive)topicsStatus.textContent="保存失败：每行 1–5 个有效关键词，最多 6 行。";}
  finally{savingTopics=false;if(alive){topicsInput.disabled=false;topicsSave.disabled=false;}}};
  topicsInput.addEventListener("input",editTopics);topicsSave.addEventListener("click",saveTopics);
- return ()=>{alive=false;unsubscribe();unsubscribeLanguage();unsubscribeTopics();topicsInput.removeEventListener("input",editTopics);topicsSave.removeEventListener("click",saveTopics);input.removeEventListener("change",change);languageSelect.removeEventListener("change",changeLanguage);card.remove()};
+ return ()=>{alive=false;checkRevision++;checkEntry.removeEventListener("click",checkHome);unsubscribe();unsubscribeLanguage();unsubscribeTopics();topicsInput.removeEventListener("input",editTopics);topicsSave.removeEventListener("click",saveTopics);input.removeEventListener("change",change);languageSelect.removeEventListener("change",changeLanguage);card.remove()};
 }

@@ -26,7 +26,14 @@ async function assertSession(tx,session){
 export async function openDiscoveryRepository(factory=globalThis.indexedDB,{clock=Date.now,uuid=()=>globalThis.crypto.randomUUID()}={}){
  if(!factory)throw Error("storage_unavailable");
  const r=factory.open(DB_NAME,1);r.onupgradeneeded=()=>{r.result.createObjectStore("session",{keyPath:"key"});r.result.createObjectStore("snapshots",{keyPath:"ownerUserId"});};
- const db=await req(r);db.onversionchange=()=>db.close();
+ const db=await new Promise((resolve,reject)=>{
+  let settled=false;
+  const finish=(error,value)=>{if(settled){value?.close();return;}settled=true;clearTimeout(timer);if(error)reject(error);else resolve(value);};
+  const timer=setTimeout(()=>finish(Error("storage_unavailable")),5000);
+  r.onsuccess=()=>finish(null,r.result);
+  r.onerror=()=>finish(Error("storage_unavailable"));
+  r.onblocked=()=>finish(Error("storage_unavailable"));
+ });db.onversionchange=()=>db.close();
  async function begin(ownerUserId){
   if(!validId(ownerUserId))throw Error("owner_unverified");
   const session={key:"active",ownerUserId,token:uuid()};

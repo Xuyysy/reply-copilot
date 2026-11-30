@@ -54,3 +54,23 @@ test("home locator accepts nested wrappers but rejects ambiguous timeline or nat
  })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
  });
 });
+
+test("home entry and native visibility recover when X removes injected nodes; late attributes trigger discovery",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(async()=>{
+ const main=document.querySelector("main"),url="https://x.com/home";
+ main.innerHTML='<div><header><div role="tablist"><button role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</button><button role="tab" data-pinned-timeline="following">Following</button></div></header><div id="urt:home:one">native</div></div>';
+ const win={document,location:{href:url},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:()=>{},removeEventListener:()=>{}};
+ const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1"),timeline=main.querySelector('[id^="urt:home:"]'),tick=()=>new Promise(r=>setTimeout(r,30));
+ let pref,reads=0,stops=0;const statuses=[];
+ const destroy=mountDiscoveryHome({document,sourceReady:true,onStatus:s=>statuses.push(s),preference:{subscribe(f){pref=f;return ()=>{}}},locateHome:()=>N.locateNativeHome(document,url),subscribeNavigation:f=>N.subscribeNativeHome(win,f),subscribeIdentity:()=>()=>{},createController:()=>({async setEnabled(v){if(!v)stops++},async refresh(){reads++}}),getPlan:()=>[{query:"AI",sort:"latest"}]});
+ pref(true);const waiting=!entry()&&statuses.at(-1)==="waiting_home";
+ main.querySelector("header").setAttribute("data-page-header","");await tick();const late=!!entry()&&statuses.at(-1)==="ready"&&reads===0;
+ entry().remove();await tick();const restored=!!entry()&&main.querySelectorAll(".xrh-discovery-entry-v1").length===1&&reads===0;
+ entry().click();await tick();const open=!!panel()&&reads===1&&getComputedStyle(timeline).display==="none";
+ panel().remove();await tick();const visible=!panel()&&!!entry()&&getComputedStyle(timeline).display!=="none"&&stops===1;
+ entry().click();await tick();timeline.classList.remove("xrh-discovery-native-hidden-v1");await tick();const classRestored=!panel()&&!!entry()&&getComputedStyle(timeline).display!=="none"&&stops===2;
+ destroy();return {waiting,late,restored,open,visible,classRestored,cleanup:!entry()&&!panel()};
+ })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});

@@ -28,16 +28,24 @@ export function locateNativeHome(doc,url){
 // arbitrary post mutations or wrap X history/network functions.
 export function subscribeNativeHome(win,listener,{locate=()=>locateNativeHome(win.document,win.location.href)}={}){
  let stopped=false,scheduled=false,lastUrl='',last=null,fallback=null;
- const observer=new win.MutationObserver(schedule);
+ let reconcile=false;
+ const observer=new win.MutationObserver(records=>{
+  // Reconcile injected UI even when X preserves both native anchors.
+  if(last&&records.some(r=>(r.type==="childList"&&(r.target===last.tabs||r.target===last.timeline.parentElement))||(r.type==="attributes"&&r.target===last.timeline&&['class','id'].includes(r.attributeName))))reconcile=true;
+  schedule();
+ });
  function schedule(){if(stopped||scheduled)return;scheduled=true;win.queueMicrotask(()=>{scheduled=false;if(!stopped)sync();});}
  function sync(){
   const url=win.location.href,target=homePath(url)?locate():null;
-  if(url!==lastUrl||target?.tabs!==last?.tabs||target?.timeline!==last?.timeline||target?.selection!==last?.selection){lastUrl=url;last=target;listener();}
+  const changed=url!==lastUrl||target?.tabs!==last?.tabs||target?.timeline!==last?.timeline||target?.selection!==last?.selection;
+  const repair=reconcile;reconcile=false;
+  if(changed||repair){lastUrl=url;last=target;listener();}
   if(stopped)return;
   observer.disconnect();const body=win.document.body;if(!body||!homePath(url))return;
   const main=one(win.document,'main');
-  if(!target){observer.observe(main??body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected','data-pinned-timeline','id']});if(main&&main!==body)for(let n=main.parentElement;n;n=n.parentElement)observer.observe(n,{childList:true});return;}
-  observer.observe(target.tabs,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected','data-pinned-timeline']});
+  if(!target){observer.observe(main??body,{childList:true,subtree:true,attributes:true,characterData:true,attributeFilter:['aria-selected','data-pinned-timeline','id','role','data-page-header','aria-label','data-testid']});if(main&&main!==body)for(let n=main.parentElement;n;n=n.parentElement)observer.observe(n,{childList:true});return;}
+  observer.observe(target.tabs,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-selected','data-pinned-timeline','role']});
+  observer.observe(target.timeline,{attributes:true,attributeFilter:['class','id']});
   const wrappers=new Set();for(const root of [target.tabs,target.timeline])for(let n=root.parentElement;n;n=n.parentElement)wrappers.add(n);
   for(const n of wrappers)if(n!==target.tabs)observer.observe(n,{childList:true});
  }

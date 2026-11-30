@@ -6,7 +6,7 @@ export function renderDiscovery(root,state,{now=Date.now(),limit=30,onRefresh,on
  const heading=doc.createElement("h2");heading.textContent="发现新人 · 仅未关注蓝 V";root.append(heading);
  const status=doc.createElement("p");status.setAttribute("role","status");root.append(status);
  const button=(label,fn)=>{const b=doc.createElement("button");b.type="button";b.textContent=label;b.style.cssText="margin:8px 8px 8px 0;padding:6px 12px;cursor:pointer;";b.addEventListener("click",fn);root.append(b);};
- const messages={topics_required:"当前搜索计划不可用，请检查设置后重试。",source_unavailable:"数据来源尚不可用",owner_unverified:"无法确认当前 X 账号",identity_changed:"账号已变化，请重新打开",unauthenticated:"登录状态失效，请正常登录 X",forbidden:"访问被拒绝，本次已停止",rate_limited:"接口限流，本次已停止",schema_changed:"响应结构不受支持",time_limit:"本次读取超时",invalid_pagination:"分页结构异常"};
+ const messages={topics_required:"当前搜索计划不可用，请检查设置后重试。",source_unavailable:"数据来源尚不可用",storage_unavailable:"本地缓存暂时无法打开，请关闭其他占用页面后重试。",owner_unverified:"无法确认当前 X 账号",identity_changed:"账号已变化，请重新打开",unauthenticated:"登录状态失效，请正常登录 X",forbidden:"访问被拒绝，本次已停止",rate_limited:"接口限流，本次已停止",schema_changed:"响应结构不受支持",time_limit:"本次读取超时",invalid_pagination:"分页结构异常"};
  if(state?.status!=="ready"){status.textContent=state?.status==="loading"?"正在加载…":messages[state?.reason]??"数据来源尚不可用";if(typeof onRefresh==="function"&&state?.status!=="loading")button("重新加载",onRefresh);return;}
  const rows=Array.isArray(state.posts)?state.posts.slice(0,100).map(c=>revalidateCandidate(c,state.ownerUserId,now)).filter(Boolean):[];
  status.textContent=rows.length?"已确认的候选帖子（状态以最近验证为准）":"暂时没有符合条件的帖子。可以稍后刷新，或调整语言和主题筛选。";
