@@ -9,12 +9,15 @@ test("actual packaged Staging MV3 content script mounts and restores home entry 
  const url="https://x.com/home";
  const html='<main><header data-page-header><div role="tablist"><button role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</button><button role="tab" data-pinned-timeline="following">Following</button></div></header><div id="urt:home:one">native</div></main><script>window.momentumReady=true</script>';
  await withMomentumBrowser(html,async({evaluate,evaluateExtension,fixtureRequests})=>{
-  const wait=async expression=>{for(let i=0;i<200;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,25));}throw Error("Fixture state not reached: "+expression);};
+  const wait=async expression=>{for(let i=0;i<200;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,25));}throw Error("Fixture state not reached: "+expression+"; entry status="+JSON.stringify(await status()));};
   const set=enabled=>evaluateExtension(`chrome.storage.local.set({"xrh.discovery.enabled.v1":${enabled}}).then(()=>true)`);
   // Do not click the discovery entry: this test exercises the real packaged
   // bootstrap and preferences, not actual X account identity or transport.
+  await evaluateExtension('chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"}).then(()=>true)');
+  const status=()=>evaluateExtension('chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>Number.isInteger(t.id)).map(t=>chrome.tabs.sendMessage(t.id,{type:"XRH_DISCOVERY_ENTRY_STATUS_V1"},{frameId:0}).catch(()=>null)))).then(rows=>rows.filter(Boolean).map(r=>r.status))');
   await set(false);await wait('!document.querySelector(".xrh-discovery-entry-v1")');
   await set(true);await wait('document.querySelectorAll(".xrh-discovery-entry-v1").length===1');
+  assert.ok((await status()).includes("ready"));
   await evaluate('document.querySelector(".xrh-discovery-entry-v1").remove();true');
   await wait('document.querySelectorAll(".xrh-discovery-entry-v1").length===1');
   assert.equal(await evaluate('document.querySelector("[data-pinned-timeline=for-you]").getAttribute("aria-selected")'),"true");

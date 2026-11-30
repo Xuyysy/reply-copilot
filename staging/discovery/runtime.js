@@ -8,7 +8,7 @@ import {createDiscoveryProvider} from "./provider.js";
 import {createAuthorizedWebSource} from "./web-source.js";
 // Composition root for an explicitly accepted, trusted source. Not registered
 // against X until that source exists; no page/storage-supplied readiness.
-export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now,repositoryFactory=openDiscoveryRepository,onStatus=()=>{}}={}){
+export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now,repositoryFactory=openDiscoveryRepository,onStatus=()=>{},preferences=null}={}){
  if(source?.accepted!==true)return ()=>{};
  if(!win?.document||!chromeApi||!["identify","connect","subscribeIdentity"].every(k=>typeof source[k]==="function"))throw Error("invalid_source_contract");
  let repository=null,opening=null,disposed=false;
@@ -24,9 +24,10 @@ export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now
   return opening;
  }
  const tasks=new Set();
- const disposeHome=mountDiscoveryHome({document:win.document,sourceReady:true,onStatus,preference:createDiscoveryPreference(chromeApi),languagePreference:createDiscoveryLanguagePreference(chromeApi),topicsPreference:createDiscoveryTopicsPreference(chromeApi),
+ const prefs=preferences??{enabled:createDiscoveryPreference(chromeApi),language:createDiscoveryLanguagePreference(chromeApi),topics:createDiscoveryTopicsPreference(chromeApi)};
+ const disposeHome=mountDiscoveryHome({document:win.document,sourceReady:true,onStatus,preference:prefs.enabled,languagePreference:prefs.language,topicsPreference:prefs.topics,
   locateHome:()=>locateNativeHome(win.document,win.location.href),subscribeNavigation:listener=>subscribeNativeHome(win,listener),subscribeIdentity:listener=>source.subscribeIdentity(listener),
-  getPlan:async({language})=>{const topics=await createDiscoveryTopicsPreference(chromeApi).read();return buildSearchPlan(topics,{language});},
+  getPlan:async({language})=>{const topics=await prefs.topics.read();return buildSearchPlan(topics,{language});},
   createController:async onState=>{
    const repository=await getRepository();
    const c=createDiscoveryController({repository,maxPages:Math.min(6,source.maxPages??6),identify:async options=>(await source.identify(options))?.ownerUserId,providerFactory:async({ownerUserId,signal})=>{
@@ -44,7 +45,7 @@ export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now
  // Entry for the reviewed, platform-approved composition. The caller supplies
  // the actual approved route, identity/session binding, and any authorized
  // request capability. No default live registration or credential handling.
-export function mountAuthorizedWebDiscovery({win,chromeApi,approval,identify,subscribeIdentity,request,clock=Date.now,onStatus=()=>{}}={}){
+export function mountAuthorizedWebDiscovery({win,chromeApi,approval,identify,subscribeIdentity,request,clock=Date.now,onStatus=()=>{},preferences=null}={}){
  const source=createAuthorizedWebSource({approval,identify,subscribeIdentity,request,getOrigin:()=>win.location.origin,clock});
- return mountDiscoveryRuntime({win,chromeApi,source,clock,onStatus});
+ return mountDiscoveryRuntime({win,chromeApi,source,clock,onStatus,preferences});
 }

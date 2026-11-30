@@ -29,4 +29,5 @@ export function parseDiscoveryTopics(text){
  return groups;
 }
 function validTopics(value){try{if(!Array.isArray(value))return false;if(value.length)buildSearchPlan(value);return true;}catch{return false;}}
-export function createDiscoveryTopicsPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_TOPICS_KEY,v=>validTopics(v)?v.map(g=>g.slice()):[],validTopics,[]);}
+export const normalizeDiscoveryTopics=v=>validTopics(v)?v.map(g=>g.slice()):[];
+export function createDiscoveryTopicsPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_TOPICS_KEY,normalizeDiscoveryTopics,validTopics,[]);}
