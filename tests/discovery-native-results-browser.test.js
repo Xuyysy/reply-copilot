@@ -16,6 +16,7 @@ test("native discovery marks uncertainty, excludes only explicit evidence, and r
  callbacks.enabled(true);callbacks.language("en");callbacks.topics([]);await tick();
  const state=c=>c.querySelector(".xrh-native-discovery-mark-v1")?.textContent??"";
  const result={unknown:state(unknown).includes("待确认"),known:state(known).includes("已确认"),following:state(following).includes("已关注"),gold:state(gold).includes("非个人"),old:state(old).includes("3 小时"),foreign:state(foreign).includes("语言不符"),hidden:getComputedStyle(following).display==="none",reply:!!known.querySelector('[data-testid="reply"]')};
+ const own=document.createElement("a");own.href="/mine";own.dataset.testid="AppTabBar_Profile_Link";document.body.append(own);const self=make("mine","Verified account","");await tick();result.self=state(self).includes("自己的帖子");
  const extra=make("newuser","Verified account","");await tick();result.dynamic=state(extra).includes("待确认");
  root.querySelector(".xrh-native-discovery-toolbar-v1 button").click();result.restore=getComputedStyle(following).display!=="none";
  win.location.href="https://x.com/home";callbacks.enabled(false);await tick();result.cleanup=!root.querySelector(".xrh-native-discovery-mark-v1")&&!root.querySelector(".xrh-native-discovery-toolbar-v1")&&getComputedStyle(gold).display!=="none";stop();result.noRequests=requests===0&&Object.keys(callbacks).length===0;return result;
