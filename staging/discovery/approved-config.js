@@ -37,5 +37,5 @@ const features=Object.freeze({
  });
 export function stagingSearchApproval(origin){
  if(!["https://x.com","https://twitter.com"].includes(origin))throw Error("source_unavailable");
- return Object.freeze({authorized:true,origin,path:"/i/api/graphql/fDwnkykAJtODs46h_XZfVg/SearchTimeline",features,minIntervalMs:1800,maxPages:2,verificationProfile:"x-blue-absent-type-v1"});
+ return Object.freeze({authorized:true,origin,path:"/i/api/graphql/fDwnkykAJtODs46h_XZfVg/SearchTimeline",features,minIntervalMs:1800,maxPages:2,requestTimeoutMs:12000,verificationProfile:"x-blue-absent-type-v1"});
 }

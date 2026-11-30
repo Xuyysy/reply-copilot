@@ -15,16 +15,16 @@ function delay(ms,signal){
  });
 }
 function validateApproval(a){
- if(a?.authorized!==true||!origins.has(a.origin)||typeof a.path!=="string"||!/^\/i\/api\/graphql\/[A-Za-z0-9_-]{8,100}\/SearchTimeline$/.test(a.path)||!Number.isInteger(a.minIntervalMs)||a.minIntervalMs<1800||a.minIntervalMs>90000||!Number.isInteger(a.maxPages)||a.maxPages<1||a.maxPages>12||!["strict","x-blue-absent-type-v1"].includes(a.verificationProfile??"strict"))fail("source_unavailable");
+ if(a?.authorized!==true||!origins.has(a.origin)||typeof a.path!=="string"||!/^\/i\/api\/graphql\/[A-Za-z0-9_-]{8,100}\/SearchTimeline$/.test(a.path)||!Number.isInteger(a.minIntervalMs)||a.minIntervalMs<1800||a.minIntervalMs>90000||!Number.isInteger(a.maxPages)||a.maxPages<1||a.maxPages>12||a.requestTimeoutMs!==undefined&&(!Number.isInteger(a.requestTimeoutMs)||a.requestTimeoutMs<250||a.requestTimeoutMs>12000)||!["strict","x-blue-absent-type-v1"].includes(a.verificationProfile??"strict"))fail("source_unavailable");
  const features=a.features??{};
  if(typeof features!=="object"||Array.isArray(features)||features===null||Object.keys(features).length>100||Object.entries(features).some(([k,v])=>!/^[a-z][a-z0-9_]{0,99}$/.test(k)||typeof v!=="boolean"))fail("invalid_context");
- return Object.freeze({origin:a.origin,path:a.path,minIntervalMs:a.minIntervalMs,maxPages:a.maxPages,verificationProfile:a.verificationProfile??"strict",features:Object.freeze({...features})});
+ return Object.freeze({origin:a.origin,path:a.path,minIntervalMs:a.minIntervalMs,maxPages:a.maxPages,requestTimeoutMs:a.requestTimeoutMs??12000,verificationProfile:a.verificationProfile??"strict",features:Object.freeze({...features})});
 }
 export function createAuthorizedWebSource({approval,identify,subscribeIdentity,getOrigin,request=(url,options)=>globalThis.fetch(url,options),clock=Date.now,uuid=()=>globalThis.crypto.randomUUID(),wait=delay}={}){
  const spec=validateApproval(approval);
  if(![identify,subscribeIdentity,getOrigin,request,clock,uuid,wait].every(f=>typeof f==="function"))fail("invalid_context");
  let active=null,lastRequestAt=null;
- const client=createDiscoverySessionClient({origin:spec.origin,path:spec.path,request,clock});
+ const client=createDiscoverySessionClient({origin:spec.origin,path:spec.path,request,clock,requestTimeoutMs:spec.requestTimeoutMs});
  function guard(signal){if(signal?.aborted)fail("cancelled");if(getOrigin()!==spec.origin)fail("identity_changed");}
  async function identity({signal}={}){
   guard(signal);const i=await identify({signal});guard(signal);

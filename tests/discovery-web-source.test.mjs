@@ -82,3 +82,37 @@ test("401 retains its original denial classification on reopen; denial body is n
  const c=await connect(f);await assert.rejects(()=>c.provider.readPage(args),/unauthenticated/);c.close();
  await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),/unauthenticated/);assert.equal(calls,1);
 });
+
+test("request deadline aborts a hung session read and reports only a bounded diagnostic",async()=>{
+ let requestSignal;const f=setup(async(_url,options)=>{requestSignal=options.signal;return new Promise(()=>{});},{approval:{...approval,requestTimeoutMs:250}}),c=await connect(f);
+ const outcome=await Promise.race([
+  c.provider.readPage(args).then(()=>"unexpected_success",error=>error.message),
+  new Promise(resolve=>setTimeout(()=>resolve("hung"),500))
+ ]);
+ assert.equal(outcome,"time_limit");assert.equal(requestSignal.aborted,true);c.close();
+});
+
+test("request deadline also bounds a response body that never finishes",async()=>{
+ let bodySignal;const response={status:200,redirected:false,url:approval.origin+approval.path,headers:new Headers({"content-type":"application/json"}),body:{getReader(){return {read(){return new Promise(()=>{});},cancel(){return Promise.resolve();},releaseLock(){}};}}};
+ const f=setup(async(_url,options)=>{bodySignal=options.signal;return response;},{approval:{...approval,requestTimeoutMs:250}}),c=await connect(f);
+ await assert.rejects(()=>c.provider.readPage(args),e=>e.message==="time_limit");
+ assert.equal(bodySignal.aborted,true);c.close();
+});
+
+test("caller cancellation remains distinct from timeout and aborts the request",async()=>{
+ let requestSignal;const f=setup(async(_url,options)=>{requestSignal=options.signal;return new Promise(()=>{});},{approval:{...approval,requestTimeoutMs:1000}}),c=await connect(f),controller=new AbortController();
+ const pending=c.provider.readPage({...args,signal:controller.signal});setTimeout(()=>controller.abort(),20);
+ await assert.rejects(()=>pending,e=>e.message==="cancelled");assert.equal(requestSignal.aborted,true);c.close();
+});
+
+test("malformed response URL is sanitized and permanently blocks this client",async()=>{
+ let calls=0;const f=setup(async()=>{calls++;return {status:200,headers:new Headers({"content-type":"application/json"}),redirected:false,url:"%"};});
+ const c=await connect(f);await assert.rejects(()=>c.provider.readPage(args),e=>e.message==="forbidden");c.close();
+ await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),e=>e.message==="forbidden");assert.equal(calls,1);
+});
+
+test("same-origin response on another path is rejected without reading its body",async()=>{
+ let calls=0;const f=setup(async()=>{calls++;return {status:200,headers:new Headers({"content-type":"application/json"}),redirected:false,url:"https://x.com/i/flow/login",get body(){throw Error("must not read")}};});
+ const c=await connect(f);await assert.rejects(()=>c.provider.readPage(args),e=>e.message==="forbidden");c.close();
+ await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),e=>e.message==="forbidden");assert.equal(calls,1);
+});
