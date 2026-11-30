@@ -2,7 +2,7 @@ import {renderDiscovery} from "./view.js";
 import {normalizeDiscoveryLanguage} from "./preference.js";
 // An injected native-home adapter owns route/layout evidence. Never guess a home
 // root from arbitrary articles. No registration until live provider acceptance.
-export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:setTimeout,clear:clearTimeout}}){
+export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}}){
  // Static readiness is supplied by the trusted extension composition root, not storage or page data.
  if(sourceReady!==true)return ()=>{};
  if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
@@ -45,7 +45,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language};m.run=run;
   draw(m,run,{status:"loading",posts:[]});
   try{
-   run.controller=createController(state=>draw(m,run,state));
+   run.controller=createController(state=>{if(state?.status!=="idle")draw(m,run,state);});
    if(!run.controller||typeof run.controller.setEnabled!=="function"||typeof run.controller.refresh!=="function")throw Error("source_unavailable");
    await run.controller.setEnabled(true);
    if(!active(m,run))return;

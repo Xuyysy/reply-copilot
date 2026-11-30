@@ -14,7 +14,7 @@ export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now
  const tasks=new Set();
  const disposeHome=mountDiscoveryHome({document:win.document,sourceReady:true,preference:createDiscoveryPreference(chromeApi),languagePreference:createDiscoveryLanguagePreference(chromeApi),topicsPreference:createDiscoveryTopicsPreference(chromeApi),
   locateHome:()=>locateNativeHome(win.document,win.location.href),subscribeNavigation:listener=>subscribeNativeHome(win,listener),subscribeIdentity:listener=>source.subscribeIdentity(listener),
-  getPlan:async({language})=>{const topics=await createDiscoveryTopicsPreference(chromeApi).read();return topics.length?buildSearchPlan(topics,{language}):[];},
+  getPlan:async({language})=>{const topics=await createDiscoveryTopicsPreference(chromeApi).read();return buildSearchPlan(topics,{language});},
   createController:onState=>{
    const c=createDiscoveryController({repository,identify:async options=>(await source.identify(options))?.ownerUserId,providerFactory:async({ownerUserId,signal})=>{
     const connection=await source.connect({ownerUserId,signal});

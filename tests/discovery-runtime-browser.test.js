@@ -15,19 +15,20 @@ test("complete injected-source Chrome path: topic opt-in, pages, language, refre
  const source={accepted:true,identify:async()=>({ownerUserId:"10"}),subscribeIdentity:f=>{identityListeners.add(f);return ()=>identityListeners.delete(f)},async connect({ownerUserId}){const binding={ownerUserId,sessionId:"session-"+connections.length},state={closed:false};connections.push(state);return {binding,close:()=>{state.closed=true},transport:{identify:async()=>binding,search:async a=>{calls.push([a.query,a.cursor]);return {...binding,query:a.query,cursor:a.cursor,sort:a.sort,status:200,body:a.cursor?envelope([make("103","23","en"),make("104","24","zh","Business")],null):envelope([make("101","21","zh"),make("102","22","en"),make("105","25","zh","Individual",true)],"next")}}}}}};
  // Actual Chromium DOM and IndexedDB, but synthetic location and authorized transport.
  const win={document,indexedDB,location:{href:"https://x.com/home"},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:window.addEventListener.bind(window),removeEventListener:window.removeEventListener.bind(window)};
- const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return true;await new Promise(r=>setTimeout(r,20));}return false};
+ const wait=async (fn,stage)=>{for(let i=0;i<250;i++){if(fn())return true;await new Promise(r=>setTimeout(r,20));}throw Error("stage="+stage+"; calls="+calls.length+"; connections="+connections.length+"; panel="+(panel()?.querySelector("[role=status]")?.textContent??"missing"));};
  const entry=()=>document.querySelector(".xrh-discovery-entry-v1"),panel=()=>document.querySelector(".xrh-discovery-panel-v1"),links=()=>[...document.querySelectorAll(".xrh-discovery-panel-v1 a")].map(a=>a.href);
  const blocked=await mountDiscoveryRuntime({win,chromeApi:api,source:{accepted:false}});const gated=!entry()&&listeners.size===0;await blocked();
  const destroy=await mountDiscoveryRuntime({win,chromeApi:api,source,clock:()=>now});
  await new Promise(r=>setTimeout(r,30));const defaultOff=!entry()&&calls.length===0;
- await put("enabled",true);await wait(entry);entry().click();await wait(()=>panel()?.textContent.includes("保存发现新人关键词"));const noTopics=calls.length===0;
- await put("topics",[["AI"]]);const all=await wait(()=>links().length===3&&connections[0]?.closed);const pages=calls.length===2&&calls[0][1]===null&&calls[1][1]==="next";
- await put("language","zh");const zh=await wait(()=>links().length===1&&links()[0].endsWith("/101")&&connections[1]?.closed);
- const refresh=[...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新");refresh.click();const fresh=await wait(()=>connections.length===3&&connections[2]?.closed&&links().length===1);
- await put("language","en");const en=await wait(()=>links().length===2&&connections[3]?.closed);
+ await put("enabled",true);await wait(entry,"entry");const noAutoFetch=calls.length===0;entry().click();
+ const noTopics=await wait(()=>links().length===3&&connections[0]?.closed,"default unrestricted topics");const pages=calls.length===2&&calls[0][0]==="filter:verified -filter:replies -filter:retweets"&&calls[0][1]===null&&calls[1][1]==="next";
+ await put("topics",[["AI"]]);const all=await wait(()=>links().length===3&&connections[1]?.closed,"topic filter");const topicApplied=calls[2][0].includes('"AI"');
+ await put("language","zh");const zh=await wait(()=>links().length===1&&links()[0].endsWith("/101")&&connections[2]?.closed,"Chinese");
+ const refresh=[...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新");if(!refresh)throw Error("ready refresh button missing");refresh.click();const fresh=await wait(()=>connections.length===4&&connections[3]?.closed&&links().length===1,"refresh");
+ await put("language","en");const en=await wait(()=>links().length===2&&connections[4]?.closed,"English");
  const nativeLink=links().every(url=>new URL(url).origin==="https://x.com"&&new URL(url).pathname.includes("/status/"));
- for(const f of identityListeners)f();const switched=!panel();await put("enabled",false);const off=!entry()&&!panel()&&document.getElementById("urt:home:for-you:test").style.display!=="none";
- await destroy();return {gated,defaultOff,noTopics,all,pages,zh,fresh,en,nativeLink,switched,off,cleanup:listeners.size===0&&identityListeners.size===0};
+ for(const f of [...identityListeners])f();const switched=!panel();await put("enabled",false);const off=!entry()&&!panel()&&document.getElementById("urt:home:for-you:test").style.display!=="none";
+ await destroy();return {gated,defaultOff,noAutoFetch,noTopics,all,pages,topicApplied,zh,fresh,en,nativeLink,switched,off,cleanup:listeners.size===0&&identityListeners.size===0};
  })()`);
  assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
  });

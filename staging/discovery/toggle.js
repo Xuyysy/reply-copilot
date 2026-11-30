@@ -12,11 +12,13 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  for(const [value,name] of [["all","不限"],["zh","仅中文"],["en","仅英文"]]){const option=doc.createElement("option");option.value=value;option.textContent=name;languageSelect.append(option);}
  languageLabel.append(languageSelect);
  const languageStatus=doc.createElement("p");languageStatus.className="muted-note";languageStatus.setAttribute("role","status");languageStatus.textContent="语言设置仅影响发现新人，不影响 AI 回复语言。";
- const topicsLabel=doc.createElement("label");topicsLabel.textContent="感兴趣的关键词（每行一组，逗号分隔）";
- const topicsInput=doc.createElement("textarea");topicsInput.setAttribute("aria-label","新人流关键词");topicsInput.rows=3;topicsInput.maxLength=1500;topicsInput.placeholder="例如：AI, Agent";topicsInput.disabled=true;topicsLabel.append(topicsInput);
+ const advanced=doc.createElement("details");const summary=doc.createElement("summary");summary.textContent="高级筛选 · 不限主题";advanced.append(summary);
+ const topicsLabel=doc.createElement("label");topicsLabel.textContent="感兴趣的关键词（可选）";
+ const topicsInput=doc.createElement("textarea");topicsInput.setAttribute("aria-label","新人流关键词");topicsInput.rows=3;topicsInput.maxLength=1500;topicsInput.placeholder="例如：AI, Agent（留空不限主题）";topicsInput.disabled=true;topicsLabel.append(topicsInput);
  const topicsSave=doc.createElement("button");topicsSave.type="button";topicsSave.textContent="保存关键词";topicsSave.disabled=true;
- const topicsStatus=doc.createElement("p");topicsStatus.className="muted-note";topicsStatus.setAttribute("role","status");topicsStatus.textContent="最多 6 组，每组 5 个关键词。";
- card.append(title,label,languageLabel,languageStatus,topicsLabel,topicsSave,topicsStatus,status);dashboard.prepend(card);
+ const topicsStatus=doc.createElement("p");topicsStatus.className="muted-note";topicsStatus.setAttribute("role","status");topicsStatus.textContent="留空即不限主题。想筛选特定领域时再填写，逗号分隔关键词，每行一组。";
+ advanced.append(topicsLabel,topicsSave,topicsStatus);
+ card.append(title,label,languageLabel,languageStatus,advanced,status);dashboard.prepend(card);
  const pref=createDiscoveryPreference(chromeApi);let alive=true,current=false,saving=false;
  const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已保存开启偏好；真实数据源尚未验收，时间线暂不启用。":"已关闭；不会启动新人时间线。";};
  const unsubscribe=pref.subscribe(update);
@@ -32,12 +34,12 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
  };
  languageSelect.addEventListener("change",changeLanguage);
  const topicsPref=createDiscoveryTopicsPreference(chromeApi);let dirty=false,savingTopics=false;
- const updateTopics=value=>{if(!alive)return;if(!dirty||savingTopics)topicsInput.value=value.map(g=>g.join(", ")).join("\n");topicsInput.disabled=savingTopics;topicsSave.disabled=savingTopics;};
+ const updateTopics=value=>{if(!alive)return;summary.textContent=value.length?"高级筛选 · 已选 "+value.length+" 组主题":"高级筛选 · 不限主题";if(!dirty||savingTopics)topicsInput.value=value.map(g=>g.join(", ")).join("\n");topicsInput.disabled=savingTopics;topicsSave.disabled=savingTopics;};
  const unsubscribeTopics=topicsPref.subscribe(updateTopics);
  const editTopics=()=>{dirty=true;};
  const saveTopics=async()=>{if(!alive||savingTopics)return;try{
   const value=parseDiscoveryTopics(topicsInput.value);savingTopics=true;topicsSave.disabled=true;topicsInput.disabled=true;
-  await topicsPref.write(value);dirty=false;if(alive){updateTopics(await topicsPref.read());topicsStatus.textContent=value.length?"关键词已保存。":"已清空关键词；不会发起搜索。";}
+  await topicsPref.write(value);dirty=false;if(alive){updateTopics(await topicsPref.read());topicsStatus.textContent=value.length?"主题筛选已保存。":"已恢复不限主题。";}
  }catch{if(alive)topicsStatus.textContent="保存失败：每行 1–5 个有效关键词，最多 6 行。";}
  finally{savingTopics=false;if(alive){topicsInput.disabled=false;topicsSave.disabled=false;}}};
  topicsInput.addEventListener("input",editTopics);topicsSave.addEventListener("click",saveTopics);
