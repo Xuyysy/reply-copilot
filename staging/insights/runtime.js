@@ -51,10 +51,16 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   add(name);if(name.matches("a"))add(name.parentElement);
   return list;
  }
+ function layoutSignature(host,surface){
+  const r=surface.getBoundingClientRect(),h=host.getBoundingClientRect();
+  return [r.width,r.height,h.width,h.height,...[...host.children].filter(n=>!n.matches("."+MARK)).slice(0,24).flatMap(n=>{const b=n.getBoundingClientRect();return [b.width,b.height,b.top-h.top,b.left-h.left];})].map(x=>Math.round(x*2)/2).join(",");
+ }
  function mark(key,name,surface,short,detail,live){
   if(!detail||!short)return;
   live.add(key);let entry=marks.get(key);
-  if(entry&&entry.node.isConnected&&entry.short===short&&entry.detail===detail&&entry.surface===surface&&entry.width===surface.clientWidth)return;
+  if(entry&&entry.node.isConnected&&entry.short===short&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
+   if(entry.detail!==detail){entry.detail=detail;entry.node.title=detail;entry.node.setAttribute("aria-label",detail);}return;
+  }
   entry?.node.remove();marks.delete(key);
   const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);
   node.style.cssText="display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:10px;line-height:1;max-width:96px;overflow:hidden;text-overflow:ellipsis;opacity:.78;margin-inline-start:3px;padding:0;border:0;cursor:help;";
@@ -69,7 +75,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
     // If inserting the badge wraps text, expands its row/card, or steals
     // native child width, remove it and try a shorter representation.
     const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
-    if(safe){marks.set(key,{node,short,detail,surface,width:surface.clientWidth});return;}
+    if(safe){marks.set(key,{node,short,detail,surface,host,signature:layoutSignature(host,surface)});return;}
     node.remove();
    }
   }
@@ -91,7 +97,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.approx?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
   if(metric.opportunity)parts.push("早期互动机会（参考）");
   const pace=metric.pace!==null?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
-  return {detail:parts.join("\\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};
+  return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -113,7 +119,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
    const r=mergeFacts(relations.get(s.handle)??[]),account=settings.accounts?accounts.get(s.handle):null;
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
    const short=[settings.relationships?shortRelation(r):"",account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" · ");
-   const detail=[relation,data,post?.detail??""].filter(Boolean).join("\\n");
+   const detail=[relation,data,post?.detail??""].filter(Boolean).join("\n");
    mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live);
   }
   // Post-only display on recognized native name headers, including own posts.
@@ -125,7 +131,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){entry.node.remove();marks.delete(key);}
 
  }
- function schedule(){if(disposed||scheduled||!Object.values(settings).some(Boolean))return;scheduled=true;win.queueMicrotask(()=>{scheduled=false;sync();});}
+ function schedule(){if(disposed||scheduled||!Object.values(settings).some(Boolean))return;scheduled=true;const run=()=>{scheduled=false;sync();};if(typeof win.requestAnimationFrame==="function")win.requestAnimationFrame(run);else win.queueMicrotask(run);}
  function disconnect(){observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
  const stop=subscribe(api,v=>{settings=v;disconnect();if(!Object.values(v).some(Boolean))return;observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK)));}))schedule();});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
