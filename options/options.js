@@ -109,3 +109,6 @@ $("reset-preferences").addEventListener("click", async () => { if (!confirm("确
 chrome.storage.onChanged.addListener((changes, area) => { if (area !== "local") return; if ("replyCopilotAccountToken" in changes) { accountStates.invalidate(); void refreshAccount(true); } if (["voiceProfile", "behaviorPreferences", "replyStyleProfile", "replyHistory", "localUsageEvents"].some((key) => key in changes)) void refreshSettings(); });
 void refreshSettings().catch(() => showMessage("读取本地设置失败，请重新打开设置页。", true));
 void accountClient.hasPendingDeviceAuthorization().then((pending) => { if (pending) startAccountPolling(); });
+
+// The experimental settings are absent from production packages.
+void import("../config/runtime.js").then(async ({RUNTIME_CONFIG})=>{if(RUNTIME_CONFIG.channel!=="staging")return;const {mountInsightSettings}=await import("../staging/insights/settings.js");mountInsightSettings({doc:document,api:chrome,notify:showMessage});}).catch(()=>{});

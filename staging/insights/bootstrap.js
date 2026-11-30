@@ -1,0 +1,1 @@
+(()=>{if(globalThis.__xrhInsightsV1)return;globalThis.__xrhInsightsV1=true;void import(chrome.runtime.getURL("staging/insights/runtime.js")).then(({mountInsights})=>{mountInsights({win:window,api:chrome});}).catch(()=>{globalThis.__xrhInsightsV1=false;});})();
