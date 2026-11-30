@@ -19,8 +19,9 @@ function bounded(work,signal,ms){
   Promise.resolve().then(()=>{if(aborter.signal.aborted)fail("cancelled");return work(aborter.signal);}).then(v=>settle(resolve,v),e=>settle(reject,safeError(e)));
  });
 }
-export function createDiscoveryProvider({transport,binding,clock=Date.now,requestTimeoutMs=12000,maxSessionMs=90000,maxPages=12}={}){
+export function createDiscoveryProvider({transport,binding,verificationProfile="strict",clock=Date.now,requestTimeoutMs=12000,maxSessionMs=90000,maxPages=12}={}){
  if(!transport||typeof transport.identify!=="function"||typeof transport.search!=="function"||!validId(binding?.ownerUserId)||!validSession(binding?.sessionId))fail("source_unavailable");
+ if(!["strict","x-blue-absent-type-v1"].includes(verificationProfile))fail("invalid_context");
  if(!Number.isInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>12000||!Number.isInteger(maxSessionMs)||maxSessionMs<1||maxSessionMs>90000||!Number.isInteger(maxPages)||maxPages<1||maxPages>12)fail("invalid_context");
  const owner=binding.ownerUserId,session=binding.sessionId,started=clock(),lifetime=new AbortController();
  let closed=false,busy=false,pages=0;
@@ -50,7 +51,7 @@ export function createDiscoveryProvider({transport,binding,clock=Date.now,reques
    if(response.query!==query||response.cursor!==cursor||response.sort!==sort)fail("response_mismatch");
    if(response.status===401)fail("unauthenticated");if(response.status===403||response.challenge===true)fail("forbidden");if(response.status===429)fail("rate_limited");if(response.status!==200)fail("source_error");
    await verify(signal);guard(signal);
-   const result=decodeSearchPage(response.body,{ownerUserId:owner,query,cursor,observedAt:clock()});
+   const result=decodeSearchPage(response.body,{ownerUserId:owner,query,cursor,observedAt:clock(),individualWithoutType:verificationProfile==="x-blue-absent-type-v1"});
    pages++;return result;
   });
  }

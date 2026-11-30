@@ -21,7 +21,7 @@ test("complete injected-source Chrome path: topic opt-in, pages, language, refre
  const destroy=await mountDiscoveryRuntime({win,chromeApi:api,source,clock:()=>now});
  await new Promise(r=>setTimeout(r,30));const defaultOff=!entry()&&calls.length===0;
  await put("enabled",true);await wait(entry,"entry");const noAutoFetch=calls.length===0;entry().click();
- const noTopics=await wait(()=>links().length===3&&connections[0]?.closed,"default unrestricted topics");const pages=calls.length===2&&calls[0][0]==="filter:verified -filter:replies -filter:retweets"&&calls[0][1]===null&&calls[1][1]==="next";
+ const noTopics=await wait(()=>links().length===3&&connections[0]?.closed,"default unrestricted topics");const pages=calls.length===2&&calls[0][0]==="filter:blue_verified -filter:replies -filter:retweets"&&calls[0][1]===null&&calls[1][1]==="next";
  await put("topics",[["AI"]]);const all=await wait(()=>links().length===3&&connections[1]?.closed,"topic filter");const topicApplied=calls[2][0].includes('"AI"');
  await put("language","zh");const zh=await wait(()=>links().length===1&&links()[0].endsWith("/101")&&connections[2]?.closed,"Chinese");
  const refresh=[...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新");if(!refresh)throw Error("ready refresh button missing");refresh.click();const fresh=await wait(()=>connections.length===4&&connections[3]?.closed&&links().length===1,"refresh");

@@ -19,7 +19,7 @@ export async function mountDiscoveryRuntime({win,chromeApi,source,clock=Date.now
    const c=createDiscoveryController({repository,identify:async options=>(await source.identify(options))?.ownerUserId,providerFactory:async({ownerUserId,signal})=>{
     const connection=await source.connect({ownerUserId,signal});
     if(signal.aborted||connection?.binding?.ownerUserId!==ownerUserId){connection?.close?.();throw Error(signal.aborted?"cancelled":"identity_changed");}
-    let p;try{p=createDiscoveryProvider({transport:connection.transport,binding:connection.binding,clock});}catch(e){connection?.close?.();throw e;}
+    let p;try{p=createDiscoveryProvider({transport:connection.transport,binding:connection.binding,verificationProfile:source.verificationProfile??"strict",clock});}catch(e){connection?.close?.();throw e;}
     let closed=false;
     return {identify:p.identify,readPage:p.readPage,close(){if(closed)return;closed=true;p.close();try{connection.close?.();}catch{}}};
    },clock,onState});

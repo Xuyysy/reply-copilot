@@ -2,7 +2,7 @@
 // Search syntax is a hint, never proof of blue verification.
 export function buildSearchPlan(topics=[],{language=null}={}){
  if(!Array.isArray(topics)||topics.length>6||language!==null&&!["zh","en","ja","es","fr","de","ko"].includes(language))throw Error("invalid_search_plan");
- const suffix="filter:verified -filter:replies -filter:retweets"+(language?" lang:"+language:"");
+ const suffix="filter:blue_verified -filter:replies -filter:retweets"+(language?" lang:"+language:"");
  if(!topics.length)return Object.freeze([Object.freeze({query:suffix,sort:"latest"})]);
  const map=new Map();
  for(const topic of topics){if(!Array.isArray(topic)||topic.length<1||topic.length>5)throw Error("invalid_topic");

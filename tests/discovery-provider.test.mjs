@@ -45,3 +45,16 @@ test("disabled controller makes no calls; verified response flows to local repos
  assert.equal(await c.refresh(plan),null);assert.equal(calls,0);await c.setEnabled(true);assert.equal(calls,0);
  const result=await c.refresh(plan);assert.deepEqual(result.posts.map(x=>x.postId),["101"]);assert.equal(states.at(-1).status,"ready");await c.setEnabled(false);assert.deepEqual(states.at(-1),{status:"disabled",posts:[]});p.close();
 });
+
+test("source-specific absent-type profile never trusts the search hint or conflicting identity",async()=>{
+ const a=row("101","20",undefined,false),b=row("102","21","Business",false),c=row("103","22","Government",false),d=row("104","23",undefined,true),e=row("105","24",undefined,undefined),f=row("106","25",undefined,false),g=row("107","26","unexpected",false),h=row("108","27",undefined,false);
+ f.core.user_results.result.is_verified_organization=true;
+ h.core.user_results.result.legacy.is_blue_verified=false;
+ const transport={identify:ident,search:async arg=>response(arg,[a,b,c,d,e,f,g,h],{verificationProfile:"x-blue-absent-type-v1"})};
+ for(const [verificationProfile,expected] of [["strict",[]],["x-blue-absent-type-v1",["101"]]]){
+  const p=createDiscoveryProvider({transport,binding,clock:()=>now,verificationProfile});
+  const result=await collectDiscovery({provider:p,ownerUserId:"10",plan,clock:()=>now});
+  assert.deepEqual(result.candidates.map(x=>x.postId),expected);p.close();
+ }
+ assert.throws(()=>createDiscoveryProvider({transport,binding,verificationProfile:"unknown"}),/invalid_context/);
+});
