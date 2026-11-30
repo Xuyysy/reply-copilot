@@ -1,4 +1,5 @@
 import {matchNativeDiscoverySearch} from "./native-search.js";
+import {readRelationship} from "./relationships.js";
 // Only inspect X's already-rendered, current native search cards. No fetch,
 // capture, profile visits, scrolling automation, text export or persistent pool.
 const MAX_AGE=3*3600000;
@@ -19,10 +20,8 @@ function authorEvidence(article){
  if(handles.size!==1)return {};
  const handle=[...handles][0],badges=[...name.querySelectorAll(BADGE)].map(label);
  const verification=badges.some(x=>other.has(x))?"other":badges.some(x=>blue.has(x))?"blue":"unknown";
- const controls=[...name.querySelectorAll('button[aria-label],[role="button"][aria-label]')].map(label);
- const following=controls.includes("following @"+handle)||controls.includes("unfollow @"+handle)||controls.includes("取消关注 @"+handle);
- const notFollowing=controls.includes("follow @"+handle)||controls.includes("关注 @"+handle);
- return {handle,verification,relationship:following&&notFollowing?"unknown":following?"following":notFollowing?"not_following":"unknown"};
+ const relation=readRelationship(article,handle);
+ return {handle,verification,relationship:relation.following===true?"following":relation.following===false?"not_following":"unknown"};
 }
 export function classifyNativeDiscoveryCard(article,{now=Date.now(),language="all",ownerHandle=null}={}){
  const a=authorEvidence(article);

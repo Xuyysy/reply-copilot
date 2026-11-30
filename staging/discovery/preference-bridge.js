@@ -1,14 +1,14 @@
-import {DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY,normalizeDiscoveryLanguage,normalizeDiscoveryTopics} from "./preference.js";
+import {DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY,RELATIONSHIP_ENABLED_KEY,normalizeDiscoveryLanguage,normalizeDiscoveryTopics} from "./preference.js";
 const GET="XRH_DISCOVERY_PREFERENCES_GET_V1",CHANGED="XRH_DISCOVERY_PREFERENCES_CHANGED_V1";
-const KEYS=[DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY];
+const KEYS=[DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY,RELATIONSHIP_ENABLED_KEY];
 function isX(value){try{const u=new URL(value);return ["https://x.com","https://twitter.com"].includes(u.origin)&&!u.username&&!u.password;}catch{return false;}}
-function normalize(value){return {enabled:value?.enabled===true,language:normalizeDiscoveryLanguage(value?.language),topics:normalizeDiscoveryTopics(value?.topics)};}
+function normalize(value){return {enabled:value?.enabled===true,language:normalizeDiscoveryLanguage(value?.language),topics:normalizeDiscoveryTopics(value?.topics),relationships:value?.relationships!==false};}
 // Staging worker only. Never relax TRUSTED_CONTEXTS or allow generic storage reads/writes.
 export function registerDiscoveryPreferenceBridge(api){
  const onMessage=(message,sender,respond)=>{
   if(message?.type!==GET)return false;
   if(sender?.id!==api.runtime.id||sender.frameId!==0||!Number.isInteger(sender.tab?.id)||!isX(sender.url)){respond({ok:false});return false;}
-  void api.storage.local.get(KEYS).then(v=>respond({ok:true,settings:normalize({enabled:v[KEYS[0]],language:v[KEYS[1]],topics:v[KEYS[2]]})}),()=>respond({ok:false}));
+  void api.storage.local.get(KEYS).then(v=>respond({ok:true,settings:normalize({enabled:v[KEYS[0]],language:v[KEYS[1]],topics:v[KEYS[2]],relationships:v[KEYS[3]]})}),()=>respond({ok:false}));
   return true;
  };
  const onChanged=(changes,area)=>{
@@ -49,5 +49,5 @@ export function createContentDiscoveryPreferences(api){
    return ()=>{listeners.delete(sub);if(!listeners.size){api.runtime.onMessage.removeListener(changed);revision++;pending=null;}};
   }};
  }
- return {enabled:field("enabled",false),language:field("language","all"),topics:field("topics",[])};
+ return {enabled:field("enabled",false),language:field("language","all"),topics:field("topics",[]),relationships:field("relationships",false)};
 }

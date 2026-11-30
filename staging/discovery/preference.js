@@ -31,3 +31,6 @@ export function parseDiscoveryTopics(text){
 function validTopics(value){try{if(!Array.isArray(value))return false;if(value.length)buildSearchPlan(value);return true;}catch{return false;}}
 export const normalizeDiscoveryTopics=v=>validTopics(v)?v.map(g=>g.slice()):[];
 export function createDiscoveryTopicsPreference(chromeApi){return createLocalPreference(chromeApi,DISCOVERY_TOPICS_KEY,normalizeDiscoveryTopics,validTopics,[]);}
+
+export const RELATIONSHIP_ENABLED_KEY="xrh.relationship.enabled.v1";
+export function createRelationshipPreference(chromeApi){return createLocalPreference(chromeApi,RELATIONSHIP_ENABLED_KEY,v=>v!==false,v=>typeof v==="boolean",true);}

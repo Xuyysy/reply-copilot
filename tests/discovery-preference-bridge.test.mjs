@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {registerDiscoveryPreferenceBridge,createContentDiscoveryPreferences} from "../staging/discovery/preference-bridge.js";
-import {DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY} from "../staging/discovery/preference.js";
+import {DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY,RELATIONSHIP_ENABLED_KEY} from "../staging/discovery/preference.js";
 const event=()=>{const handlers=new Set();return {handlers,addListener:f=>handlers.add(f),removeListener:f=>handlers.delete(f),emit:(...args)=>[...handlers].map(f=>f(...args))};};
 const tick=()=>new Promise(r=>setImmediate(r));
-test("Staging worker reads only three allowed preferences for same-extension top-frame X; invalidation contains no data",async()=>{
+test("Staging worker reads only four allowed preferences for same-extension top-frame X; invalidation contains no data",async()=>{
  const calls=[],sent=[],onMessage=event(),onChanged=event();
  const api={runtime:{id:"fixture",onMessage},storage:{onChanged,local:{async get(keys){calls.push(keys);return {[DISCOVERY_ENABLED_KEY]:true,[DISCOVERY_LANGUAGE_KEY]:"zh",[DISCOVERY_TOPICS_KEY]:[["AI"]],secret:"must-not-return"};}}},tabs:{async query(){return [{id:1,url:"https://x.com/home"},{id:2,url:"https://example.com"},{id:3}];},async sendMessage(...a){sent.push(a);}}};
  const stop=registerDiscoveryPreferenceBridge(api);
@@ -12,8 +12,8 @@ test("Staging worker reads only three allowed preferences for same-extension top
  const reply=s=>new Promise(r=>onMessage.emit(request,s,r));
  for(const invalid of [{...sender,id:"other"},{...sender,frameId:1},{...sender,url:"https://example.com"},{...sender,tab:undefined}])assert.deepEqual(await reply(invalid),{ok:false});
  assert.equal(calls.length,0);
- assert.deepEqual(await reply(sender),{ok:true,settings:{enabled:true,language:"zh",topics:[["AI"]]}});
- assert.deepEqual(calls,[[DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY]]);
+ assert.deepEqual(await reply(sender),{ok:true,settings:{enabled:true,language:"zh",topics:[["AI"]],relationships:true}});
+ assert.deepEqual(calls,[[DISCOVERY_ENABLED_KEY,DISCOVERY_LANGUAGE_KEY,DISCOVERY_TOPICS_KEY,RELATIONSHIP_ENABLED_KEY]]);
  onChanged.emit({secret:{newValue:"not shared"}},"local");await tick();assert.equal(sent.length,0);
  onChanged.emit({[DISCOVERY_ENABLED_KEY]:{newValue:true}},"local");await tick();
  assert.deepEqual(sent,[[1,{type:"XRH_DISCOVERY_PREFERENCES_CHANGED_V1"},{frameId:0}],[3,{type:"XRH_DISCOVERY_PREFERENCES_CHANGED_V1"},{frameId:0}]]);
