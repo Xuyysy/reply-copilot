@@ -14,7 +14,7 @@ test("legacy and rebuilt home locator rejects ambiguous roots; native selection 
  const duplicate=document.createElement('div');duplicate.id='urt:home:following:2';m.timeline.after(duplicate);checks.ambiguous=N.locateNativeHome(document,url)===null;duplicate.remove();
  let calls=0,pref,stops=0,reads=0;const win={document,location:{href:url},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:()=>{},removeEventListener:()=>{}};
  const locate=()=>N.locateNativeHome(document,win.location.href);
- const destroy=mountDiscoveryHome({document,preference:{subscribe(f){pref=f;return ()=>{pref=null}}},sourceReady:true,locateHome:locate,subscribeNavigation:f=>N.subscribeNativeHome(win,()=>{calls++;f()},{locate}),subscribeIdentity:()=>()=>{},createController:onState=>({async setEnabled(v){if(!v)stops++},async refresh(){reads++;onState({status:'ready',posts:[],ownerUserId:'10'})}}),getPlan:()=>[]});
+ const destroy=mountDiscoveryHome({document,preference:{subscribe(f){pref=f;return ()=>{pref=null}}},sourceReady:true,locateHome:locate,subscribeNavigation:f=>N.subscribeNativeHome(win,()=>{calls++;f()},{locate}),subscribeIdentity:()=>()=>{},createController:onState=>({async setEnabled(v){if(!v)stops++},async refresh(){reads++;onState({status:'ready',posts:[],ownerUserId:'10'})}}),getPlan:()=>[{query:"AI",sort:"latest"}]});
  const entry=()=>document.querySelector('.xrh-discovery-entry-v1'),panel=()=>document.querySelector('.xrh-discovery-panel-v1');
  const tick=()=>new Promise(r=>setTimeout(r,20));
  pref(true);if(!entry())throw Error('Home entry was not mounted after opt-in');entry().click();await tick();checks.open=!!panel()&&reads===1;

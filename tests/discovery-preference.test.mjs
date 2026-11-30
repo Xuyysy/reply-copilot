@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createDiscoveryPreference,DISCOVERY_ENABLED_KEY,createDiscoveryLanguagePreference,DISCOVERY_LANGUAGE_KEY} from "../staging/discovery/preference.js";
+import {createDiscoveryPreference,DISCOVERY_ENABLED_KEY,createDiscoveryLanguagePreference,DISCOVERY_LANGUAGE_KEY,createDiscoveryTopicsPreference,parseDiscoveryTopics} from "../staging/discovery/preference.js";
 import {createDiscoveryController} from "../staging/discovery/controller.js";
 import {buildSearchPlan} from "../staging/discovery/query-plan.js";
 const plan=buildSearchPlan([["AI"]]);
@@ -35,4 +35,20 @@ test("language applies to search hints and final collector selection even if sou
   const result=await collectDiscovery({provider,ownerUserId:"10",plan,clock:()=>now,filterOptions:{language}});
   assert.deepEqual(result.candidates.map(x=>x.postId),expected);
  }
+});
+
+test("user topic groups persist, normalize and reject search operators",async()=>{
+ const api=fakeChrome(),p=createDiscoveryTopicsPreference(api);
+ assert.deepEqual(await p.read(),[]);const value=parseDiscoveryTopics("AI， Agent\n创业");
+ assert.deepEqual(value,[["AI","Agent"],["创业"]]);await p.write(value);
+ assert.deepEqual(await createDiscoveryTopicsPreference(api).read(),value);
+ for(const invalid of ["AI,","from:example","AI OR test, AND","a\nb\nc\nd\ne\nf\ng"])assert.throws(()=>parseDiscoveryTopics(invalid));
+ await assert.rejects(()=>p.write([["lang:en"]]),/invalid_preference/);await p.write([]);assert.deepEqual(await p.read(),[]);
+});
+test("provider factory opens and closes one distinct connection on each refresh",async()=>{
+ const connections=[],states=[];
+ const c=createDiscoveryController({repository:repository(),identify:async()=>"10",providerFactory:async()=>{const state={closed:0};connections.push(state);return {identify:async()=>"10",readPage:async a=>{assert.equal(state.closed,0);return empty(a)},close(){state.closed++}}},onState:s=>states.push(s)});
+ await c.setEnabled(true);assert.equal(connections.length,0);
+ await c.refresh(plan);await c.refresh(plan);assert.equal(connections.length,2);assert.deepEqual(connections.map(s=>s.closed),[1,1]);assert.equal(states.filter(s=>s.status==="ready").length,2);
+ await c.setEnabled(false);assert.equal(states.at(-1).status,"disabled");
 });
