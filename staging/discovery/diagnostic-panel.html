@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>发现新人 · 数据验收</title><style>body{font:14px system-ui;padding:16px;max-width:800px;color-scheme:light dark}label,p{display:block;margin:12px 0}input[type=text]{width:min(400px,90%);padding:6px}button,select{padding:6px 10px;margin-right:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid gray;padding:12px}</style></head><body data-role="panel">
+<h1>发现新人 · 数据源验收</h1><p>仅用于 Staging。先在当前 X 页面搜索并切换 Latest。输入完全相同的关键词，启动后手动刷新；若选择两页，等待首屏完成后手动向下滚动。仅分析匹配的网页响应，不主动发送请求，不保存原始数据。</p>
+<label>测试关键词 <input id="query" type="text" maxlength="400" value="AI lang:zh"></label>
+<label>采样上限 <select id="pages"><option value="1">首屏</option><option value="2">首屏 + 下一页</option></select></label>
+<label><input id="authorized" type="checkbox"> 我同意在当前测试页面进行一次只读响应诊断（90 秒内）</label>
+<button id="start" disabled>开始</button><button id="stop" disabled>停止</button>
+<p id="status" role="status">未启动</p><pre id="report">仅显示匿名聚合统计。不能证明账号绑定、蓝 V 颜色或生产可用性。</pre>
+<script type="module" src="./diagnostic-ui.js"></script></body></html>

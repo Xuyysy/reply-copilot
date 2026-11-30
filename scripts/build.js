@@ -42,7 +42,10 @@ if (packagedChannel) {
   }
   if (channel === "staging") {
     manifest.background.service_worker = "staging/service-worker.js";
+    manifest.devtools_page = "staging/discovery/diagnostic-entry.html";
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
+    manifest.content_scripts[0].js.push("staging/discovery/bootstrap.js");
+    manifest.web_accessible_resources.push({resources: ["staging/discovery/staging-entry.js","staging/discovery/approved-config.js","staging/discovery/account-identity.js","staging/discovery/runtime.js","staging/discovery/preference.js","staging/discovery/preference-bridge.js","staging/discovery/query-plan.js","staging/discovery/home.js","staging/discovery/view.js","staging/discovery/native-home.js","staging/discovery/native-search.js","staging/discovery/native-results.js","staging/discovery/relationships.js","staging/discovery/repository.js","staging/discovery/controller.js","staging/discovery/model.js","staging/discovery/collect.js","staging/discovery/provider.js","staging/discovery/search-response.js","staging/discovery/web-source.js","staging/discovery/session-client.js"],matches: ["https://x.com/*","https://twitter.com/*"]});
   }
   const bindingOrigin = channel === "production" ? "https://app.x-reply-helper.top" : "https://staging.x-reply-helper.top";
   if (websiteUrl === bindingOrigin) manifest.externally_connectable = {matches:[`${bindingOrigin}/*`]};

@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {withMomentumBrowser} from "./helpers/momentum-browser.js";
+const {buildSync}=createRequire(new URL("../api/package.json",import.meta.url))("esbuild");
+const bundle=buildSync({stdin:{contents:"import * as R from './staging/discovery/repository.js';import * as M from './staging/discovery/model.js';import * as V from './staging/discovery/view.js';window.R=R;window.M=M;window.V=V;window.momentumReady=true;",resolveDir:process.cwd()},bundle:true,format:"iife",write:false}).outputFiles[0].text;
+test("native IndexedDB: account fencing, expiry, atomic replacement and safe view",{timeout:60000},async()=>{
+ await withMomentumBrowser("<div id='feed'></div><script>"+bundle+"</script>",async({evaluate})=>{
+ const r=await evaluate(`(async()=>{let now=1795860000000;const db=await R.openDiscoveryRepository(indexedDB,{clock:()=>now});const raw={postId:"101",author:{userId:"20",handle:"alice",verificationType:"blue",isBlueVerified:true,observedAt:now},relationship:{ownerUserId:"10",authorUserId:"20",following:false,evidence:"explicit_viewer_relationship",observedAt:now},kind:"original",text:"<img src=x onerror=alert(1)>",createdAt:now-60000};const row=M.normalizeCandidate(raw,"10",now),result={ownerUserId:"10",pages:1,unknownOrRejected:0,reason:"source_exhausted",candidates:[row]};const a=await db.begin("10");await db.replace(a,result);const first=await db.read(a);V.renderDiscovery(document.querySelector("#feed"),{status:"ready",ownerUserId:"10",posts:first.posts},{now});const safe=!document.querySelector("#feed img")&&document.querySelector("#feed a").href==="https://x.com/alice/status/101";const b=await db.begin("11");let stale=false;try{await db.replace(a,result)}catch(e){stale=e.message==="stale_session"}const empty=await db.read(b);await db.end(a);await db.read(b);const c=await db.begin("10");const retained=await db.read(c);let rejected=false;try{await db.replace(c,{...result,candidates:[{...row,following:true}]})}catch(e){rejected=e.message==="invalid_candidate"}const unchanged=await db.read(c);now+=900001;const expired=await db.read(c);db.close();return {safe,stale,empty,retained:retained.posts.length,rejected,unchanged:unchanged.posts.length,expired};})()`);
+ assert.deepEqual(r,{safe:true,stale:true,empty:null,retained:1,rejected:true,unchanged:1,expired:null});
+ });
+});

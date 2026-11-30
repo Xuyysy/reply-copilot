@@ -385,6 +385,7 @@ $('diagnostic-export').addEventListener('click',()=>{
 });
 
 if(RUNTIME_CONFIG.channel==='staging'){
+  void import('../staging/discovery/toggle.js').then(({mountDiscoveryToggle})=>mountDiscoveryToggle()).catch(()=>{});
   void import('../staging/diagnostic-preview.js').then(({mountDiagnosticPreview})=>{
     mountDiagnosticPreview({
       start(){

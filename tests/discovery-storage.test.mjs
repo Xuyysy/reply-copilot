@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeCandidate,revalidateCandidate} from "../staging/discovery/model.js";
+import {snapshotFromResult,viewSnapshot} from "../staging/discovery/repository.js";
+import {collectDiscovery} from "../staging/discovery/collect.js";
+import {buildSearchPlan} from "../staging/discovery/query-plan.js";
+const now=1795860000000;
+const row=(id="101",overrides={})=>({postId:id,author:{userId:"20",handle:"alice",verificationType:"blue",isBlueVerified:true,observedAt:now},relationship:{ownerUserId:"10",authorUserId:"20",following:false,evidence:"explicit_viewer_relationship",observedAt:now},kind:"original",text:"hello",createdAt:now-60000,...overrides});
+test("cached candidate preserves owner and revalidates evidence",()=>{const c=normalizeCandidate(row(),"10",now);assert.ok(revalidateCandidate(c,"10",now));assert.equal(revalidateCandidate(c,"11",now),null);assert.equal(revalidateCandidate({...c,following:true},"10",now),null);assert.equal(revalidateCandidate(c,"10",now+900001),null);assert.throws(()=>normalizeCandidate(row(),"10",now,{evidenceTtlMs:900001}),/invalid_context/);});
+test("snapshot rejects cross-owner, duplicate and corrupted candidates; expires",()=>{const c=normalizeCandidate(row(),"10",now),r={ownerUserId:"10",pages:1,unknownOrRejected:0,reason:"source_exhausted",candidates:[c]};const snap=snapshotFromResult(r,"10",now);assert.equal(viewSnapshot(snap,"10",now).posts.length,1);assert.equal(viewSnapshot(snap,"11",now),null);assert.equal(viewSnapshot(snap,"10",now+900001),null);assert.throws(()=>snapshotFromResult({...r,candidates:[c,c]},"10",now),/invalid_candidate/);assert.throws(()=>snapshotFromResult({...r,candidates:[{...c,verificationType:"gold"}]},"10",now),/invalid_candidate/);});
+test("contradictory author evidence removes all of that author's candidates for this run",async()=>{let n=0;const plan=buildSearchPlan([["AI"]]);const provider={identify:async()=>"10",readPage:async a=>{n++;const bad=row("102",{relationship:{...row().relationship,following:true}});return {ownerUserId:"10",query:a.query,cursor:a.cursor,records:n===1?[row()]:[bad,row("103")],terminal:n===2,nextCursor:n===2?null:"next"};}};const out=await collectDiscovery({provider,ownerUserId:"10",plan,clock:()=>now});assert.deepEqual(out.candidates,[]);});

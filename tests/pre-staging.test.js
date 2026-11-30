@@ -43,6 +43,11 @@ test("staging extension package uses the staging origins and excludes developmen
   const manifest = JSON.parse(read("dist/staging/manifest.json"));
   const runtime = read("dist/staging/config/runtime.js");
   assert.deepEqual(manifest.host_permissions, ["https://api-staging.x-reply-helper.top/*"]);
+  assert.ok(manifest.content_scripts[0].js.includes("staging/discovery/bootstrap.js"));
+  const discoveryResources=manifest.web_accessible_resources.find(x=>x.resources.includes("staging/discovery/staging-entry.js"));
+  assert.deepEqual(discoveryResources.matches,["https://x.com/*","https://twitter.com/*"]);
+  for(const resource of discoveryResources.resources)assert.ok(existsSync(new URL("../dist/staging/"+resource,import.meta.url)),resource);
+  assert.doesNotMatch(read("manifest.json"),/staging\/discovery/);
   assert.match(runtime, /channel: "staging"/);
   assert.match(runtime, /https:\/\/staging\.x-reply-helper\.top/);
   assert.match(runtime, /https:\/\/api-staging\.x-reply-helper\.top/);
