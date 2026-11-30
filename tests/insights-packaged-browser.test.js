@@ -24,3 +24,37 @@ test("packaged Staging insights use restricted preferences and one inline badge 
   assert.ok(fixtureRequests.includes(url));assert.ok(!fixtureRequests.some(u=>u.includes("SearchTimeline")));
  },{extensionPath,fixtureUrl:url});
 });
+
+test("packaged hybrid insights annotate native timeline without follow buttons, preserve X responses and fence account switches",{timeout:90000},async()=>{
+ const root=fileURLToPath(new URL("../",import.meta.url)),extensionPath=fileURLToPath(new URL("../dist/staging",import.meta.url));
+ execFileSync(process.execPath,["scripts/build.js","staging"],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:"https://staging.x-reply-helper.top",REPLY_COPILOT_API_URL:"https://api-staging.x-reply-helper.top"},stdio:"pipe"});
+ const url="https://x.com/home",apiUrl="https://x.com/i/api/graphql/fixture/HomeTimeline";
+ const row=(name)=>'<article data-testid="tweet" id="'+name+'" style="width:600px"><div data-testid="User-Name" style="display:flex;align-items:center;height:24px;gap:4px"><a href="/'+name+'">@'+name+'</a></div><div data-testid="tweetText">native post</div></article>';
+ const person={__typename:"User",rest_id:"42",core:{screen_name:"alice",created_at:"Wed Nov 02 00:00:00 +0000 2022"},relationship_counts:{followers:12800,following:320},relationship_perspectives:{following:true,followed_by:true}};
+ const networkUser={__typename:"User",rest_id:"43",legacy:{screen_name:"bob",followers_count:6500,friends_count:100,following:false,followed_by:true}};
+ const payload={data:{home:{home_timeline_urt:{instructions:[{entries:[{content:{itemContent:{tweet_results:{result:{__typename:"Tweet",rest_id:"456",legacy:{id_str:"456"},core:{user_results:{result:networkUser}}}}}}}]}]}}}};
+ const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a>'+row("alice")+row("bob")+'</main><script>Object.defineProperty(document.getElementById("alice"),"__reactProps$fixture",{value:{user:'+JSON.stringify(person)+'}});window.originalHeights=Array.from(document.querySelectorAll("article"),x=>x.getBoundingClientRect().height);window.momentumReady=true</script>';
+ await withMomentumBrowser(html,async({evaluate,evaluateExtension,fixtureRequests,call})=>{
+  await call("Page.bringToFront");
+  const wait=async expr=>{for(let i=0;i<400;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Hybrid fixture state not reached: "+expr+"; labels="+JSON.stringify(await evaluate('Array.from(document.querySelectorAll(".xrh-insight-v1"),n=>({text:n.textContent,title:n.title}))')));};
+  await evaluateExtension('chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"}).then(()=>true)');
+  await wait('document.querySelector("#alice .xrh-insight-v1")?.title.includes("互相关注")');
+  assert.equal(await evaluate('document.querySelector("#alice .xrh-insight-v1").textContent.includes("↔")'),true);
+  assert.equal(await evaluate('document.querySelector("#alice .xrh-insight-v1").title.includes("12.8K 粉丝")'),true);
+  assert.equal(await evaluate('document.querySelector("#alice .xrh-insight-v1").title.includes("粉关比 40:1")'),true);
+  await wait('document.querySelector("#bob .xrh-insight-v1")?.textContent==="?"');
+  assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,0);
+  const network=await evaluate('fetch('+JSON.stringify(apiUrl)+').then(r=>r.json())');
+  assert.deepEqual(network,payload);
+  await wait('document.querySelector("#bob .xrh-insight-v1")?.title.includes("他关注我")');
+  assert.equal(await evaluate('document.querySelector("#bob .xrh-insight-v1").textContent.includes("←")'),true);
+  assert.equal(await evaluate('document.querySelector("#bob .xrh-insight-v1").title.includes("6.5K 粉丝")'),true);
+  assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,1);
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("article")).every((n,i)=>n.getBoundingClientRect().height<=window.originalHeights[i]+1&&n.querySelectorAll(".xrh-insight-v1").length===1)'),true);
+  await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
+  await wait('Array.from(document.querySelectorAll("article .xrh-insight-v1")).length===2&&Array.from(document.querySelectorAll("article .xrh-insight-v1")).every(n=>n.textContent==="?")');
+  await evaluateExtension('chrome.storage.local.set({"xrh.insights.settings.v1":{relationships:false,accounts:false,posts:false}}).then(()=>true)');
+  await wait('!document.querySelector(".xrh-insight-v1")');
+  assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,1);
+ },{extensionPath,fixtureUrl:url,fixtureResponses:{[apiUrl]:payload}});
+});

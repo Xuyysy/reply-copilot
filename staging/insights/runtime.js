@@ -1,4 +1,5 @@
 import {subscribeSettings} from "./preferences.js";
+import {createPageClient} from "./page-client.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
 import {parseCount,derivePostMetrics,countLabel,joinedLabel} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
@@ -36,8 +37,9 @@ function postFacts(article,now){
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
+ const page=createPageClient(win,()=>schedule(true));
  function report(value){try{onStatus(value);}catch{}}
- function clear(){for(const mark of marks.values())mark.node.remove();marks.clear();accounts.clear();samples.clear();}
+ function clear(){for(const mark of marks.values())mark.node.remove();marks.clear();accounts.clear();samples.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -56,16 +58,17 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const r=surface.getBoundingClientRect(),h=host.getBoundingClientRect();
   return [r.width,r.height,h.width,h.height,...[...host.children].filter(n=>!n.matches("."+MARK)).slice(0,24).flatMap(n=>{const b=n.getBoundingClientRect();return [b.width,b.height,b.top-h.top,b.left-h.left];})].map(x=>Math.round(x*2)/2).join(",");
  }
- function mark(key,name,surface,short,detail,live){
+ function mark(key,name,surface,short,detail,live,symbol=""){
   if(!detail||!short)return;
   live.add(key);let entry=marks.get(key);
-  if(entry&&entry.node.isConnected&&entry.short===short&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
+  if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
    if(entry.detail!==detail){entry.detail=detail;entry.node.title=detail;entry.node.setAttribute("aria-label",detail);}return;
   }
   entry?.node.remove();marks.delete(key);
   const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);node.setAttribute("role","note");
   node.style.cssText="display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:10px;line-height:1;max-width:96px;overflow:hidden;text-overflow:ellipsis;opacity:.78;margin-inline-start:3px;padding:0;border:0;cursor:help;";
-  const variants=[short,...(short.includes("⚡")?["⚡"]:[]),"⋯"].filter((x,i,all)=>all.indexOf(x)===i);
+  const color=symbol==="↔"?"#159947":symbol==="←"?"#1685d0":symbol==="→"?"#c27a11":"currentColor";node.style.color=color;
+  const variants=[short,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
    const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
    if(before.width<=0||hostBefore.width<=0)continue;
@@ -76,20 +79,25 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
     // If inserting the badge wraps text, expands its row/card, or steals
     // native child width, remove it and try a shorter representation.
     const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
-    if(safe){marks.set(key,{node,short,detail,surface,host,signature:layoutSignature(host,surface)});return;}
+    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signature:layoutSignature(host,surface)});return;}
     node.remove();
    }
   }
  }
  function shortRelation(r){
   const a=r.following,b=r.followsYou;
-  if(a===true&&b===true)return "互关";
-  if(a===false&&b===true)return "他关注我";
-  if(a===true&&b===false)return "我关注他";
-  if(a===false&&b===false)return "未互关";
-  if(a===true)return "已关注";if(b===true)return "关注我";
-  if(a===false)return "未关注";if(b===false)return "未关注我";
-  return "";
+  if(a===true&&b===true)return "↔";
+  if(a===false&&b===true)return "←";
+  if(a===true&&b===false)return "→";
+  if(a===false&&b===false)return "–";
+  if(a===true)return "→?";if(b===true)return "?←";
+  if(a===false)return "–?";if(b===false)return "?–";
+  return "?";
+ }
+ function exact(v){return Number.isSafeInteger(v)&&v>=0?{value:v,approx:false}:null;}
+ function mergePost(facts,loaded){if(!loaded)return facts;const out={...facts};
+  for(const k of ["views","replies","likes","reposts","bookmarks"]){const n=exact(loaded[k]);if(!n)continue;if(!out[k]||(out[k].approx&&Math.abs(out[k].value-n.value)<=Math.max(1,out[k].value*0.05)))out[k]=n;}
+  if(!Number.isFinite(out.createdAt)&&Number.isSafeInteger(loaded.createdAt))out.createdAt=loaded.createdAt;return out;
  }
  function postDisplay(facts,metric){
   const parts=[];if(metric.pace!==null)parts.push("平均 "+(facts.views.approx?"≈":"")+Math.round(metric.pace)+" 浏览/分钟");
@@ -97,8 +105,8 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
   if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.ratioApprox?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
   if(metric.opportunity)parts.push("⚡ 早期互动机会：浏览较快、回复较少（参考）");
-  const pace=metric.pace!==null?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
-  return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};
+  const pace=metric.pace!==null&&metric.pace>=10?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
+  return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -107,8 +115,8 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(!owner){clear();report("no_viewer");return;}
   const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map();
   trim(accounts,now);trim(samples,now);
-  const posts=new Map();
-  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const facts=postFacts(article,now);if(!facts)continue;const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
+  const posts=new Map(),postIds=[];
+  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const facts=mergePost(raw,page.post(raw.id));const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
     if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
     posts.set(article,postDisplay(facts,metric));
   }}
@@ -116,12 +124,16 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[];rows.push(readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile}));relations.set(s.handle,rows);}
     if(settings.accounts){const a=profileData(s,now);if(Object.keys(a).length)accounts.set(s.handle,{...accounts.get(s.handle),...a,at:now});}}
   }
+  page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
   for(const s of surfaces){
-   const r=mergeFacts(relations.get(s.handle)??[]),account=settings.accounts?accounts.get(s.handle):null;
+   const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
+   const account=settings.accounts?{...accounts.get(s.handle)}:null;
+   if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
-   const short=[settings.relationships?shortRelation(r):"",account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" · ");
+   const symbol=settings.relationships?shortRelation(r):"";
+   const short=[symbol,account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" ");
    const detail=[relation||"",data,post?.detail??""].filter(Boolean).join("\n");
-   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live);
+   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol);
   }
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
@@ -147,5 +159,5 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
  timer=win.setInterval(schedule,5000);schedule(true);});
  const onVisibility=()=>{if(doc.visibilityState==="visible"){cancelScheduled();schedule(true);}};doc.addEventListener("visibilitychange",onVisibility);
  win.addEventListener("popstate",schedule);win.addEventListener("resize",schedule);win.navigation?.addEventListener("currententrychange",schedule);
- return ()=>{disposed=true;stop();disconnect();doc.removeEventListener("visibilitychange",onVisibility);win.removeEventListener("popstate",schedule);win.removeEventListener("resize",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
+ return ()=>{disposed=true;stop();disconnect();page.dispose();doc.removeEventListener("visibilitychange",onVisibility);win.removeEventListener("popstate",schedule);win.removeEventListener("resize",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
 }
