@@ -11,7 +11,7 @@ export async function readSettings(api){return normalize((await api.storage.loca
 export async function writeSettings(api,value){const n=normalize(value);await api.storage.local.set({[KEY]:n});return n;}
 export function subscribeSettings(api,onChange){
  let alive=true,seq=0;const disabled={relationships:false,accounts:false,posts:false};
- const refresh=async()=>{const rev=++seq;let value=disabled;try{const r=await api.runtime.sendMessage({type:GET});if(r?.ok===true)value=normalize(r.settings);}catch{}if(alive&&rev===seq)onChange(value);};
+ const refresh=async()=>{const rev=++seq;let value=disabled,ok=false;try{const r=await api.runtime.sendMessage({type:GET});if(r?.ok===true){value=normalize(r.settings);ok=true;}}catch{}if(alive&&rev===seq)onChange(value,{ok});};
  const listener=(m,s)=>{if(m?.type===CHANGE&&s?.id===api.runtime.id&&!s.tab)void refresh();};
  api.runtime.onMessage.addListener(listener);void refresh();return ()=>{alive=false;seq++;api.runtime.onMessage.removeListener(listener);};
 }
