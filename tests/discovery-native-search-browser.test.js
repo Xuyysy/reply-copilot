@@ -18,7 +18,7 @@ test("native search shortcut is opt-in, tracks saved preferences and never reque
  const on=!root().hidden&&new URL(link.href).searchParams.get("f")==="live"&&link.target==="_blank"&&link.rel.includes("noopener")&&root().textContent.includes("不保证");
  await put("language","zh");await put("topics",[["AI"],["创业"]]);await tick();
  const changed=[...root().querySelectorAll("a")].map(a=>new URL(a.href).searchParams.get("q"));
- const language=changed.length===2&&changed.every(q=>q.endsWith("lang:zh"));
+ const language=changed.length===4&&changed.every(q=>q.includes("lang:zh"));
  await put("enabled",false);const disabled=root().hidden&&root().querySelectorAll("a").length===0;
  destroy();window.fetch=original;return {off,on,language,disabled,cleanup:!root()&&listeners.size===0,noRequests:requests===0};
  })()`);

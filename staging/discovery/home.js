@@ -1,12 +1,12 @@
 import {renderDiscovery} from "./view.js";
 import {normalizeDiscoveryLanguage} from "./preference.js";
-import {buildNativeSearchLinks} from "./native-search.js";
+import {buildNativeSearchLinks,buildNativeDiscoveryLinks} from "./native-search.js";
 // An injected native-home adapter owns route/layout evidence. Never guess a home
 // root from arbitrary articles. No registration until live provider acceptance.
-export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,onStatus=()=>{},locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}}){
+export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,nativeSearchOnly=false,onStatus=()=>{},locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}}){
  // Static readiness is supplied by the trusted extension composition root, not storage or page data.
  if(sourceReady!==true)return ()=>{};
- if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
+ if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,render,...(nativeSearchOnly?[]:[createController,getPlan])].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
  let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,topicsReady=!topicsPreference,topicsKey=null,topics=[],language="all";
  const hideClass="xrh-discovery-native-hidden-v1";
  const report=status=>{try{onStatus(status);}catch{}};
@@ -47,6 +47,11 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
   m.entry.setAttribute("aria-expanded","true");m.entry.style.borderBottomColor="currentColor";
   const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language,manualSearchLinks:buildNativeSearchLinks(topics,language)};m.run=run;
+  if(nativeSearchOnly){
+   const heading=doc.createElement("h2"),note=doc.createElement("p");heading.textContent="发现新人 · X 原生最新搜索";note.textContent="优先搜索未关注蓝 V；若结果少可手动切换兼容搜索或关键词探索。关注关系、认证类型和帖子类型无法确认时保留待确认标记。";content.append(heading,note);
+   for(const item of buildNativeDiscoveryLinks(topics,language)){const a=doc.createElement("a");a.href=item.url;a.textContent=item.label;a.style.cssText="display:block;padding:10px 0";a.dataset.xrhDiscoverySearch="true";content.append(a);}
+   const back=doc.createElement("button");back.type="button";back.textContent="返回原生时间线";back.addEventListener("click",()=>{close(m);m.entry.focus();});content.append(back);return;
+  }
   draw(m,run,{status:"loading",posts:[]});
   try{
    const controller=await createController(state=>{if(state?.status!=="idle")draw(m,run,state);});
