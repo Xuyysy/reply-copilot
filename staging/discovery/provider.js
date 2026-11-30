@@ -4,7 +4,7 @@ import {decodeSearchPage} from "./search-response.js";
 // This adapter consumes a trusted, separately authorized transport supplied by
 // the extension composition root. It does not acquire authorization, discover
 // endpoints, access credentials or implement any network request.
-const errors=new Set(["source_unavailable","owner_unverified","identity_changed","forbidden","unauthenticated","rate_limited","schema_changed","cancelled","time_limit","page_limit","invalid_context","response_mismatch","invalid_pagination","page_capacity","conflicting_post_identity","source_error"]);
+const errors=new Set(["source_unavailable","owner_unverified","identity_changed","forbidden","unauthenticated","rate_limited","schema_changed","cancelled","time_limit","page_limit","invalid_context","response_mismatch","invalid_pagination","page_capacity","conflicting_post_identity","source_error","operation_unavailable","service_unavailable","network_unavailable"]);
 const fail=code=>{throw Error(code)};
 const safeError=e=>Error(errors.has(e?.message)?e.message:"source_error");
 const validSession=v=>typeof v==="string"&&/^[a-zA-Z0-9._-]{1,128}$/.test(v);

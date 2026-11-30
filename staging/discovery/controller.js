@@ -29,7 +29,7 @@ export function createDiscoveryController({repository,identify,provider,provider
    const view=await repository.read(run.session,filterOptions);await check();
    emit(g,{status:"ready",ownerUserId:owner,posts:view?.posts??[],reason:result.reason,capturedAt:view?.capturedAt??null});return view;
   }catch(e){
-   const known=["source_unavailable","owner_unverified","identity_changed","forbidden","unauthenticated","rate_limited","schema_changed","cancelled","stale_session","invalid_pagination","time_limit","page_limit","response_mismatch","page_capacity","conflicting_post_identity"];
+   const known=["source_unavailable","owner_unverified","identity_changed","forbidden","unauthenticated","rate_limited","schema_changed","cancelled","stale_session","invalid_pagination","time_limit","page_limit","response_mismatch","page_capacity","conflicting_post_identity","operation_unavailable","service_unavailable","network_unavailable"];
    if(run.session)try{await repository.clear(run.session);}catch{}
    emit(g,{status:"blocked",posts:[],reason:known.includes(e?.message)?e.message:"source_error"});return null;
   }finally{try{run.provider?.close?.();}catch{}if(run.session)try{await repository.end(run.session);}catch{}if(active===run)active=null;}

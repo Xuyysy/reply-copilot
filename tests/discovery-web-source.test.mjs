@@ -36,7 +36,7 @@ test("denial, challenge and rate limit do not retry or open another session",asy
  for(const [response,error] of [[new Response("denied",{status:401}),"unauthenticated"],[new Response("denied",{status:403}),"forbidden"],[new Response("challenge",{headers:{"cf-mitigated":"challenge"}}),"forbidden"],[new Response("limited",{status:429,headers:{"retry-after":"120"}}),"rate_limited"]]){
   let calls=0;const f=setup(async()=>{calls++;return response});const c=await connect(f);
   await assert.rejects(()=>c.provider.readPage(args),new RegExp(error));c.close();
-  await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),/forbidden|rate_limited/);assert.equal(calls,1);
+  await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),/forbidden|unauthenticated|rate_limited/);assert.equal(calls,1);
  }
 });
 test("identity drift and wrong origin fence reads",async()=>{
@@ -59,4 +59,26 @@ test("identity event immediately closes old connection and fences late HTTP resu
  const c=await connect(f),pending=c.provider.readPage(args);await started;
  listener();const next=await f.source.connect({ownerUserId:"10"});release(json());
  await assert.rejects(pending,/cancelled/);assert.equal(calls,1);next.close();c.close();stop();
+});
+
+test("session client distinguishes unavailable operation, service, network and GraphQL limits without retry",async()=>{
+ for(const [make,error,locked] of [
+  [()=>new Response("missing",{status:404}),"operation_unavailable",true],
+  [()=>new Response("unavailable",{status:503}),"service_unavailable",false],
+  [()=>{throw Error("private network detail");},"network_unavailable",false],
+  [()=>json({errors:[{code:88,message:"private detail"}],data:body.data}),"rate_limited",true],
+  [()=>json({errors:[{code:999,message:"private detail"}],data:body.data}),"schema_changed",false]
+ ]){
+  let calls=0;const f=setup(async()=>{calls++;return make();});const c=await connect(f);
+  await assert.rejects(()=>c.provider.readPage(args),e=>e.message===error);c.close();
+  assert.equal(calls,1);
+  if(locked)await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),e=>e.message===error);
+  else{const next=await f.source.connect({ownerUserId:"10"});next.close();}
+  assert.equal(calls,1);
+ }
+});
+test("401 retains its original denial classification on reopen; denial body is never read",async()=>{
+ let calls=0;const f=setup(async()=>{calls++;return {status:401,headers:new Headers(),get body(){throw Error("must not read")}};});
+ const c=await connect(f);await assert.rejects(()=>c.provider.readPage(args),/unauthenticated/);c.close();
+ await assert.rejects(()=>f.source.connect({ownerUserId:"10"}),/unauthenticated/);assert.equal(calls,1);
 });
