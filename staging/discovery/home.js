@@ -1,12 +1,13 @@
 import {renderDiscovery} from "./view.js";
 import {normalizeDiscoveryLanguage} from "./preference.js";
+import {buildNativeSearchLinks} from "./native-search.js";
 // An injected native-home adapter owns route/layout evidence. Never guess a home
 // root from arbitrary articles. No registration until live provider acceptance.
 export function mountDiscoveryHome({document:doc,preference,languagePreference=null,topicsPreference=null,sourceReady=false,onStatus=()=>{},locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render=renderDiscovery,clock=Date.now,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}}){
  // Static readiness is supplied by the trusted extension composition root, not storage or page data.
  if(sourceReady!==true)return ()=>{};
  if(!doc||![locateHome,subscribeNavigation,subscribeIdentity,createController,getPlan,render].every(f=>typeof f==="function")||typeof preference?.subscribe!=="function")throw Error("invalid_home_contract");
- let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,topicsReady=!topicsPreference,topicsKey=null,language="all";
+ let enabled=false,disposed=false,mount=null,offNavigation=null,offIdentity=null,languageReady=!languagePreference,topicsReady=!topicsPreference,topicsKey=null,topics=[],language="all";
  const hideClass="xrh-discovery-native-hidden-v1";
  const report=status=>{try{onStatus(status);}catch{}};
  function close(m){
@@ -27,7 +28,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
  function draw(m,run,state){
   if(!active(m,run))return;
   if(run.timer!==null){timers.clear(run.timer);run.timer=null;}
-  const now=clock();run.state=state;render(run.content,state,{now,limit:run.visible,onRefresh:()=>{if(!active(m,run)||state?.status==="loading")return;close(m);void open(m);},onMore:()=>{if(active(m,run)){run.visible+=15;draw(m,run,run.state);}}});
+  const now=clock();run.state=state;render(run.content,state,{now,limit:run.visible,manualSearchLinks:run.manualSearchLinks,onClose:()=>{if(active(m,run)){close(m);m.entry.focus();}},onRefresh:()=>{if(!active(m,run)||state?.status==="loading")return;close(m);void open(m);},onMore:()=>{if(active(m,run)){run.visible+=15;draw(m,run,run.state);}}});
   if(state?.status==="ready"){
    const expiries=(state.posts??[]).map(p=>p?.eligibleUntil).filter(t=>Number.isSafeInteger(t)&&t>=now);
    if(expiries.length)run.timer=timers.set(()=>draw(m,run,state),Math.max(1,Math.min(...expiries)-now+1));
@@ -45,7 +46,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   style.textContent=".xrh-discovery-native-hidden-v1{display:none!important}.xrh-discovery-panel-v1{padding:12px;min-width:0;color:inherit}.xrh-discovery-panel-v1 section{padding:12px 0;border-bottom:1px solid currentColor}.xrh-discovery-panel-v1 p{overflow-wrap:anywhere}";
   panel.append(style,content);m.timeline.before(panel);m.timeline.classList.add(hideClass);
   m.entry.setAttribute("aria-expanded","true");m.entry.style.borderBottomColor="currentColor";
-  const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language};m.run=run;
+  const run={panel,content,controller:null,timer:null,state:null,visible:15,language:language==="all"?null:language,manualSearchLinks:buildNativeSearchLinks(topics,language)};m.run=run;
   draw(m,run,{status:"loading",posts:[]});
   try{
    const controller=await createController(state=>{if(state?.status!=="idle")draw(m,run,state);});
@@ -68,18 +69,18 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
   let target=null;try{target=locateHome()}catch{}
   const tabs=target?.tabs,timeline=target?.timeline;
   if(!tabs?.isConnected||!timeline?.isConnected||tabs.ownerDocument!==doc||timeline.ownerDocument!==doc||tabs===timeline||timeline.contains(tabs)||tabs.contains(timeline)){detach();report("waiting_home");return;}
-  if(mount?.tabs===tabs&&mount.timeline===timeline&&tabs.contains(mount.entry)&&(!mount.run||(mount.run.panel.parentElement===timeline.parentElement&&timeline.classList.contains(hideClass)))){if(mount.selection!==target.selection){close(mount);mount.selection=target.selection;}report("ready");return;}
+  if(mount?.tabs===tabs&&mount.timeline===timeline&&tabs.contains(mount.entry)&&(!mount.run||(mount.run.panel.parentElement===timeline.parentElement&&timeline.classList.contains(hideClass)))){if(mount.selection!==target.selection){close(mount);mount.selection=target.selection;}if(tabs.firstElementChild!==mount.entry)tabs.prepend(mount.entry);report("ready");return;}
   detach();
   const entry=doc.createElement("button");entry.type="button";entry.textContent="发现新人";entry.className="xrh-discovery-entry-v1";entry.setAttribute("aria-expanded","false");
   // Independent disclosure: do not spoof native ARIA tabs or mutate X selection.
-  entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;border-bottom:2px solid transparent;padding:8px 12px;min-height:44px;min-width:0;flex:0 1 auto;white-space:nowrap;cursor:pointer;align-self:stretch;";
+  entry.style.cssText="font:inherit;color:inherit;background:transparent;border:0;border-bottom:2px solid transparent;padding:8px 12px;min-height:44px;min-width:max-content;flex:0 0 auto;white-space:nowrap;cursor:pointer;align-self:stretch;";
   const style=target.selection&&doc.defaultView?.getComputedStyle(target.selection);if(style){entry.style.fontSize=style.fontSize;entry.style.fontWeight=style.fontWeight;}
   const m={tabs,timeline,selection:target.selection,entry,run:null,open:null,nativeClick:null,keydown:null};
   m.open=()=>{void open(m)};
   m.nativeClick=e=>{if(!entry.contains(e.target))close(m);};
   m.keydown=e=>{if(e.key==="Escape"&&m.run&&(entry.contains(e.target)||m.run.panel.contains(e.target))){e.preventDefault();close(m);entry.focus();}};
   entry.addEventListener("click",m.open);tabs.addEventListener("click",m.nativeClick,true);doc.addEventListener("keydown",m.keydown,true);
-  mount=m;tabs.append(entry);report("ready");
+  mount=m;tabs.prepend(entry);if(tabs.scrollWidth>tabs.clientWidth)tabs.scrollLeft=0;report("ready");
  }
  function disable(){
   enabled=false;detach();
@@ -87,7 +88,7 @@ export function mountDiscoveryHome({document:doc,preference,languagePreference=n
  }
  const offTopics=topicsPreference?.subscribe(value=>{
   if(disposed)return;
-  const key=JSON.stringify(value),changed=topicsKey!==null&&key!==topicsKey;topicsKey=key;topicsReady=true;
+  const key=JSON.stringify(value),changed=topicsKey!==null&&key!==topicsKey;topicsKey=key;topics=Array.isArray(value)?value:[];topicsReady=true;
   if(changed&&mount?.run){const m=mount;close(m);void open(m);}
   else sync();
  });

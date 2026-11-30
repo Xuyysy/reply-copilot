@@ -93,3 +93,20 @@ test("dual home adapters reject visible ambiguity and accept explicit hidden alt
  })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
  });
 });
+
+test("discovery precedes all native tabs without shrinking in a crowded horizontal bar and repairs ordering",{timeout:60000},async()=>{
+ await withMomentumBrowser("<main></main><script>"+bundle+"</script>",async({evaluate})=>{
+ const result=await evaluate(`(async()=>{
+ const main=document.querySelector("main"),url="https://x.com/home";
+ main.innerHTML='<header data-page-header><div role="tablist" style="display:flex;width:280px;overflow-x:auto"><button style="flex:none;width:100px" role="tab" data-pinned-timeline="for-you" aria-selected="true">For you</button><button style="flex:none;width:100px" role="tab" data-pinned-timeline="following">Following</button><button style="flex:none;width:100px" role="tab">Health</button><button style="flex:none;width:100px" role="tab">Finance</button><button style="flex:none;width:100px" role="tab">Politics</button></div></header><div id="urt:home:one">native</div>';
+ const win={document,location:{href:url},MutationObserver,queueMicrotask:window.queueMicrotask.bind(window),setInterval:window.setInterval.bind(window),clearInterval:window.clearInterval.bind(window),addEventListener:()=>{},removeEventListener:()=>{}};
+ const tabs=main.querySelector('[role="tablist"]'),native=[...tabs.children];tabs.scrollLeft=300;let pref,reads=0;
+ const destroy=mountDiscoveryHome({document,sourceReady:true,preference:{subscribe(f){pref=f;return ()=>{}}},locateHome:()=>N.locateNativeHome(document,url),subscribeNavigation:f=>N.subscribeNativeHome(win,f),subscribeIdentity:()=>()=>{},createController:()=>({async setEnabled(){},async refresh(){reads++}}),getPlan:()=>[{query:"AI",sort:"latest"}]});
+ pref(true);const entry=tabs.firstElementChild;
+ const first=entry.textContent==="发现新人"&&getComputedStyle(entry).flexShrink==="0"&&entry.clientWidth>=entry.scrollWidth&&tabs.scrollLeft===0;
+ tabs.append(entry);await new Promise(r=>setTimeout(r,30));const repaired=tabs.firstElementChild===entry&&tabs.querySelectorAll(".xrh-discovery-entry-v1").length===1;
+ const preserved=native.every((n,i)=>tabs.children[i+1]===n)&&native[0].getAttribute("aria-selected")==="true";
+ destroy();return {first,repaired,preserved,cleanup:tabs.children.length===native.length,noRead:reads===0};
+ })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ });
+});

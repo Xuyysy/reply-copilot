@@ -59,12 +59,15 @@ test("browser approved HTTP path: bounded pages preserve ready results, denial s
  const validLinks=links().every(a=>new URL(a.href).origin==="https://x.com");
  [...panel().querySelectorAll("button")].find(b=>b.textContent==="刷新").click();
  const denied=await wait(()=>panel()?.textContent.includes("访问被拒绝"),"denial");
- const cleared=links().length===0;
- [...panel().querySelectorAll("button")].find(b=>b.textContent==="重新加载").click();
+ const fallback=links().filter(a=>a.dataset.xrhDiscoveryFallback==="true");
+ const cleared=links().length===fallback.length&&fallback.length===1&&new URL(fallback[0].href).pathname==="/search"&&new URL(fallback[0].href).searchParams.get("f")==="live"&&!panel().querySelector("button:not([type])");
+ const noRetry=![...panel().querySelectorAll("button")].some(b=>b.textContent==="重新加载");
+ [...panel().querySelectorAll("button")].find(b=>b.textContent==="返回原生时间线").click();
+ const restored=!panel();entry().click();
  await wait(()=>panel()?.textContent.includes("访问被拒绝"),"denial lockout");
  const stopped=calls.length===3;
  await put("enabled",false);const off=!entry()&&!panel();await destroy();
- return {optIn,budget,exact,validLinks,denied,cleared,stopped,off,cleanup:!listeners.size&&!identities.size};
+ return {optIn,budget,exact,validLinks,denied,cleared,noRetry,restored,stopped,off,cleanup:!listeners.size&&!identities.size};
  })()`);
  assert.ok(Object.values(facts).every(Boolean),JSON.stringify(facts));
  });

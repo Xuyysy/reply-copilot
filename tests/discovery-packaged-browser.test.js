@@ -18,6 +18,7 @@ test("actual packaged Staging MV3 content script mounts and restores home entry 
   await set(false);await wait('!document.querySelector(".xrh-discovery-entry-v1")');
   await set(true);await wait('document.querySelectorAll(".xrh-discovery-entry-v1").length===1');
   assert.ok((await status()).includes("ready"));
+  assert.equal(await evaluate('document.querySelector("[role=tablist]").firstElementChild.matches(".xrh-discovery-entry-v1")'),true);
   await evaluate('document.querySelector(".xrh-discovery-entry-v1").remove();true');
   await wait('document.querySelectorAll(".xrh-discovery-entry-v1").length===1');
   assert.equal(await evaluate('document.querySelector("[data-pinned-timeline=for-you]").getAttribute("aria-selected")'),"true");
