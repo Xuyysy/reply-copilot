@@ -94,7 +94,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   const parts=[];if(metric.pace!==null)parts.push("平均 "+(facts.views.approx?"≈":"")+Math.round(metric.pace)+" 浏览/分钟");
   if(metric.recent!==null)parts.push("观察增速 "+Math.round(metric.recent)+"/分钟");
   if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
-  if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.approx?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
+  if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.ratioApprox?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
   if(metric.opportunity)parts.push("⚡ 早期互动机会：浏览较快、回复较少（参考）");
   const pace=metric.pace!==null?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};

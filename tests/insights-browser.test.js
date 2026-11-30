@@ -16,7 +16,7 @@ test("native account and post cards display only evidence, clean up and remain i
  const hover=document.createElement("div");hover.dataset.testid="HoverCard";hover.innerHTML='<div data-testid="User-Name"><a href="https://x.com/alice">@alice</a></div><a href="https://x.com/alice/followers">12,800 Followers</a><a href="https://x.com/alice/following">320 Following</a><span data-testid="UserJoinDate">Joined November 2022</span>';document.body.append(hover);
  const stop=mountInsights({win,api:{},subscribe:(_,f)=>{change=f;return ()=>{change=null}}});change({accounts:true,posts:true,relationships:true});await tick();
  const badge=()=>article.querySelector(".xrh-insight-v1"),text=()=>badge()?.textContent??"",detail=()=>badge()?.title??"";
- const out={account:detail().includes("12.8K 粉丝")&&detail().includes("粉关比 40:1")&&detail().includes("他关注我"),post:detail().includes("浏览/回复 2500")&&detail().includes("早期互动机会：浏览较快、回复较少"),tooltip:detail().includes("\\n")&&badge()?.getAttribute("aria-label")===detail()&&badge()?.getAttribute("role")==="note",native:!!article.querySelector('[data-testid="reply"]'),one:article.querySelectorAll(".xrh-insight-v1").length===1,compact:badge()?.getBoundingClientRect().width<=96&&article.getBoundingClientRect().height<=originalHeight+1};
+ const initialDetail=detail();const out={account:detail().includes("12.8K 粉丝")&&detail().includes("粉关比 40:1")&&detail().includes("他关注我"),post:detail().includes("浏览/回复 2500")&&detail().includes("早期互动机会：浏览较快、回复较少")&&detail().includes("可见互动率 0.6%"),tooltip:detail().includes("\\n")&&badge()?.getAttribute("aria-label")===detail()&&badge()?.getAttribute("role")==="note",native:!!article.querySelector('[data-testid="reply"]'),one:article.querySelectorAll(".xrh-insight-v1").length===1,compact:badge()?.getBoundingClientRect().width<=96&&article.getBoundingClientRect().height<=originalHeight+1};
  hover.remove();await tick();out.cache=detail().includes("12.8K");
  change({accounts:false,relationships:false,posts:true});await tick();out.independent=!detail().includes("粉丝")&&detail().includes("浏览/回复");
  // A narrow name row that has no spare width must not gain height or lose native label width.
@@ -26,7 +26,7 @@ test("native account and post cards display only evidence, clean up and remain i
  name.style.width="";name.style.flexWrap="";
  viewer.href="https://x.com/other";await tick();change({accounts:true,relationships:true,posts:false});await tick();out.noStale=!detail().includes("12.8K");
  change({accounts:false,relationships:false,posts:false});out.off=!document.querySelector(".xrh-insight-v1");stop();out.noRequests=requests===0&&change===null;
- return out;
- })()`);assert.ok(Object.values(result).every(Boolean),JSON.stringify(result));
+ return {out,initialDetail:initialDetail};
+ })()`);assert.ok(Object.values(result.out).every(Boolean),JSON.stringify(result));
  });
 });
