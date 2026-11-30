@@ -1,6 +1,6 @@
 import {buildNativeSearchLinks} from "./native-search.js";
 import {createDiscoveryPreference,createDiscoveryLanguagePreference,createDiscoveryTopicsPreference,parseDiscoveryTopics} from "./preference.js";
-// Staging only: preference preview, not a live provider.
+// Staging-only independent discovery pilot; native search remains manual fallback.
 export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi=globalThis.chrome}={}){
  const dashboard=doc.getElementById("dashboard");if(!dashboard||doc.getElementById("discovery-preference"))return ()=>{};
  const card=doc.createElement("section");card.id="discovery-preference";card.className="dashboard-card quick-settings";
@@ -26,11 +26,11 @@ export function mountDiscoveryToggle({document:doc=globalThis.document,chromeApi
   native.replaceChildren();native.hidden=true;
   if(!alive||!current||searchLanguage===null||searchTopics===null)return;
   let entries;try{entries=buildNativeSearchLinks(searchTopics,searchLanguage);}catch{return;}
-  const note=doc.createElement("p");note.className="muted-note";note.textContent="独立新人流暂未启用。可手动打开 X 最新搜索；搜索候选不保证全部为未关注蓝 V。";native.append(note);
+  const note=doc.createElement("p");note.className="muted-note";note.textContent="若新人流无法加载，可手动打开 X 最新搜索；搜索候选不保证全部为未关注蓝 V。";native.append(note);
   for(const entry of entries){const a=doc.createElement("a");a.href=entry.url;a.textContent=entry.label;a.target="_blank";a.rel="noopener noreferrer";a.style.display="block";native.append(a);}
   native.hidden=false;
  }
- const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已保存开启偏好；真实数据源尚未验收，时间线暂不启用。":"已关闭；不会启动新人时间线。";updateNative();};
+ const update=value=>{if(!alive)return;current=value;input.checked=value;input.disabled=saving;status.textContent=value?"已开启试用。打开 X 首页的「发现新人」开始读取；接口兼容性待实机验证。":"已关闭；不会启动新人时间线。";updateNative();};
  const unsubscribe=pref.subscribe(update);
  const change=async()=>{if(saving||!alive)return;saving=true;input.disabled=true;const requested=input.checked;try{await pref.write(requested);if(alive)update(await pref.read());}catch{if(alive){input.checked=current;status.textContent="设置保存失败，请重试。";}}finally{saving=false;if(alive)input.disabled=false;}};
  input.addEventListener("change",change);
