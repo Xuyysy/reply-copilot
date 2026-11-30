@@ -9,3 +9,6 @@ Base 2617531e2e4cd2546d1276bbb157c9d0b504e700 (Chrome 0.3.23 partner navigation 
 - x-account-location-device 7e93b046766f27898f7e322cc9aef9e3cca60d7e hovercard-tooltip.js: lifecycle teardown patterns only; no location/device data in V1.
  
 Settings-only, default-on three independent toggles. Content worker accepts only same-extension top-frame X sender and returns only three booleans; trusted storage restriction remains. Current tab only, no requests or storage of account/post information. Markers must restore on toggle, user account change, navigation. Modern visible coverage, localized count/registration labels, full performance and real X accuracy need real device acceptance. No store upload or deployment authorized.
+
+## Compact layout requirement
+One inline label per post/account surface, maximum 96 CSS px, no standalone metrics row or colored filled card. Default text prioritizes relationship, follower count and early-opportunity/pace; complete metrics remain in native hover title. Try shorter label then ellipsis; omit if even that would wrap, expand height or shrink native children. Unknown-only relationship without other evidence does not add visual noise. Native layout styles and reply controls untouched. Real legacy/modern narrow-layout acceptance still required; automated fixture checks cardinality, height, width and toggle cleanup.

@@ -2,7 +2,7 @@
 // relationship archive or changes to X. Inspired by Not Brother (MIT, 457cea8).
 const NAME='[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]';
 const CARD='article,[data-testid="UserCell"],[data-testid="HoverCard"],[data-base-ui-portal] [role="presentation"] > [data-base-ui-focusable][data-open]:not([role]):has(.x-avatar):has(a[href])';
-const SKIP='[data-slot="embedded-tweet-frame"],[data-post-avatar] [data-testid="UserDescription"],[data-testid="tweetText"],[data-testid="UserDescription"],[data-testid="quoteTweet"],[data-testid^="card."],[data-testid="birdwatch-pivot"],[data-testid="socialContext"],[role="menu"],[data-testid^="AccountSwitcher_"],.xrh-relationship-badge-v1';
+const SKIP='[data-slot="embedded-tweet-frame"],[data-post-avatar] [data-testid="UserDescription"],[data-testid="tweetText"],[data-testid="UserDescription"],[data-testid="quoteTweet"],[data-testid^="card."],[data-testid="birdwatch-pivot"],[data-testid="socialContext"],[role="menu"],[data-testid^="AccountSwitcher_"],.xrh-relationship-badge-v1,.xrh-insight-v1';
 const MARK="xrh-relationship-badge-v1";
 const norm=v=>(v??"").normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
 const reserved=new Set(["home","search","explore","notifications","messages","settings","compose","i","login","logout","signup","account","bookmarks","communities","premium","lists","jobs","grok","about","privacy","tos","help"]);

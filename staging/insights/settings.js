@@ -2,7 +2,7 @@ import {readSettings,writeSettings} from "./preferences.js";
 export function mountInsightSettings({doc,api,notify=()=>{}}){
  const anchor=doc.getElementById("save-behavior");if(!anchor||doc.getElementById("xrh-insights-settings"))return ()=>{};
  const section=doc.createElement("section");section.id="xrh-insights-settings";
- const heading=doc.createElement("h3");heading.textContent="账号与帖子洞察";section.append(heading);
+ const heading=doc.createElement("h3");heading.textContent="账号与帖子洞察";const intro=doc.createElement("p");intro.className="muted";intro.textContent="极简显示：每条帖子最多一个短标签，悬停看详细指标；空间不足自动缩短或隐藏。";section.append(heading,intro);
  const inputs={};let alive=true,busy=false,current=null;
  for(const [key,title,desc] of [["relationships","显示全站双向关注关系","缺少证据时显示未知；不自动访问账号。"],["accounts","显示账号基础洞察","粉丝数、关注数、粉关比、注册时间；只使用已打开页面资料。"],["posts","显示帖子流量洞察","平均流速、公开互动率、浏览回复比与早期互动机会；数据不足不评分。"]]){
   const row=doc.createElement("label");row.className="toggle-row";const text=doc.createElement("span"),strong=doc.createElement("strong"),note=doc.createElement("small"),input=doc.createElement("input");strong.textContent=title;note.textContent=desc;text.append(strong,note);input.type="checkbox";input.id="xrh-insight-"+key;input.checked=true;input.disabled=true;inputs[key]=input;row.append(text,input);section.append(row);

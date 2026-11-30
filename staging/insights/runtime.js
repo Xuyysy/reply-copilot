@@ -36,15 +36,62 @@ function postFacts(article,now){
 }
 export function mountInsights({win,api,subscribe=subscribeSettings}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null;
- function clear(){for(const mark of marks.values())mark.remove();marks.clear();accounts.clear();samples.clear();}
+ function clear(){for(const mark of marks.values())mark.node.remove();marks.clear();accounts.clear();samples.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
- function mark(anchor,kind,text,live){
-  const key=kind==="post"?anchor:anchor; // each anchor has at most one badge of each kind
-  const k=kind==="post"?key:key;let entry=marks.get(k);
-  if(!text)return;live.add(k);
-  if(!entry){entry=doc.createElement(kind==="post"?"div":"span");entry.className=MARK;entry.dataset.kind=kind;entry.style.cssText="font-size:11px;line-height:1.4;opacity:.82;margin:2px 4px;padding:2px 5px;border:1px solid currentColor;border-radius:4px;max-width:100%;overflow-wrap:anywhere;pointer-events:none;"+(kind==="post"?"display:block;":"display:inline-block;");marks.set(k,entry);}
-  if(entry.textContent!==text)entry.textContent=text;
-  if(entry.parentElement!==anchor)anchor.append(entry);
+ // One inline badge only, never a standalone metrics row. Use a horizontal
+ // native header row or name container; no mutation of native layout styles.
+ function hosts(name,surface){
+  if(!name||!surface)return [];
+  const list=[],add=n=>{if(n&&surface.contains(n)&&!n.matches('a,button,[role="button"]')&&!n.closest('a,button,[role="button"]')&&!list.includes(n))list.push(n);};
+  const link=[...name.querySelectorAll('a[href]')].find(x=>handleOf(x.getAttribute("href")));
+  for(let n=link?.parentElement??name.parentElement;n&&surface.contains(n)&&n!==surface;n=n.parentElement){
+   const style=win.getComputedStyle(n);if((style.display==="flex"||style.display==="inline-flex")&&style.flexDirection==="row")add(n);
+   if(n===name)break;
+  }
+  add(name);if(name.matches("a"))add(name.parentElement);
+  return list;
+ }
+ function mark(key,name,surface,short,detail,live){
+  if(!detail||!short)return;
+  live.add(key);let entry=marks.get(key);
+  if(entry&&entry.node.isConnected&&entry.short===short&&entry.detail===detail&&entry.surface===surface&&entry.width===surface.clientWidth)return;
+  entry?.node.remove();marks.delete(key);
+  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);
+  node.style.cssText="display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:10px;line-height:1;max-width:96px;overflow:hidden;text-overflow:ellipsis;opacity:.78;margin-inline-start:3px;padding:0;border:0;cursor:help;";
+  const variants=[short,...(short.includes("⚡")?["⚡"]:[]),"⋯"].filter((x,i,all)=>all.indexOf(x)===i);
+  for(const host of hosts(name,surface)){
+   const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
+   if(before.width<=0||hostBefore.width<=0)continue;
+   const children=[...host.children].filter(x=>!x.matches("."+MARK)).slice(0,24).map(x=>({node:x,rect:x.getBoundingClientRect()}));
+   for(const value of variants){
+    node.textContent=value;host.append(node);
+    const after=surface.getBoundingClientRect(),hostAfter=host.getBoundingClientRect(),badge=node.getBoundingClientRect();
+    // If inserting the badge wraps text, expands its row/card, or steals
+    // native child width, remove it and try a shorter representation.
+    const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
+    if(safe){marks.set(key,{node,short,detail,surface,width:surface.clientWidth});return;}
+    node.remove();
+   }
+  }
+ }
+ function shortRelation(r){
+  const a=r.following,b=r.followsYou;
+  if(a===true&&b===true)return "互关";
+  if(a===false&&b===true)return "他关注我";
+  if(a===true&&b===false)return "我关注他";
+  if(a===false&&b===false)return "未互关";
+  if(a===true)return "已关注";if(b===true)return "关注我";
+  if(a===false)return "未关注";if(b===false)return "未关注我";
+  return "";
+ }
+ function postDisplay(facts,metric){
+  const parts=[];if(metric.pace!==null)parts.push("平均 "+(facts.views.approx?"≈":"")+Math.round(metric.pace)+" 浏览/分钟");
+  if(metric.recent!==null)parts.push("观察增速 "+Math.round(metric.recent)+"/分钟");
+  if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
+  if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.approx?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
+  if(metric.opportunity)parts.push("早期互动机会（参考）");
+  const pace=metric.pace!==null?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
+  return {detail:parts.join("\\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")|| (parts.length?"流量":"")};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -53,28 +100,36 @@ export function mountInsights({win,api,subscribe=subscribeSettings}){
   if(!owner){clear();return;}
   const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map();
   trim(accounts,now);trim(samples,now);
+  const posts=new Map();
+  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const facts=postFacts(article,now);if(!facts)continue;const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
+    if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
+    posts.set(article,postDisplay(facts,metric));
+  }}
   if(settings.accounts||settings.relationships){
    for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[];rows.push(readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile}));relations.set(s.handle,rows);}
     if(settings.accounts){const a=profileData(s,now);if(Object.keys(a).length)accounts.set(s.handle,{...accounts.get(s.handle),...a,at:now});}}
-   for(const s of surfaces){const relation=settings.relationships?formatRelationship(mergeFacts(relations.get(s.handle)??[])):"";const data=settings.accounts?accountText(accounts.get(s.handle)):"";
-    const text=[relation,data].filter(Boolean).join(" · ");mark(s.name,"account",text,live);}
   }
-  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const facts=postFacts(article,now);if(!facts)continue;const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
-    if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
-    const parts=[];if(metric.pace!==null)parts.push("平均 "+(facts.views.approx?"≈":"")+Math.round(metric.pace)+" 浏览/分钟");
-    if(metric.recent!==null)parts.push("观察增速 "+Math.round(metric.recent)+"/分钟");
-    if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
-    if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.approx?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
-    if(metric.opportunity)parts.push("早期互动机会（参考）");
-    mark(article,"post",parts.join(" · "),live);
-  }}
-  for(const [key,node] of marks)if(!live.has(key)||!key.isConnected){node.remove();marks.delete(key);}
+  for(const s of surfaces){
+   const r=mergeFacts(relations.get(s.handle)??[]),account=settings.accounts?accounts.get(s.handle):null;
+   const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
+   const short=[settings.relationships?shortRelation(r):"",account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" · ");
+   const detail=[relation,data,post?.detail??""].filter(Boolean).join("\\n");
+   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live);
+  }
+  // Post-only display on recognized native name headers, including own posts.
+  // Never append a new row if a reliable existing header is not found.
+  for(const [article,post] of posts){
+   const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
+   if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live);
+  }
+  for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){entry.node.remove();marks.delete(key);}
+
  }
  function schedule(){if(disposed||scheduled||!Object.values(settings).some(Boolean))return;scheduled=true;win.queueMicrotask(()=>{scheduled=false;sync();});}
  function disconnect(){observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
  const stop=subscribe(api,v=>{settings=v;disconnect();if(!Object.values(v).some(Boolean))return;observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK)));}))schedule();});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
  timer=win.setInterval(schedule,5000);schedule();});
- win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
- return ()=>{disposed=true;stop();disconnect();win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
+ win.addEventListener("popstate",schedule);win.addEventListener("resize",schedule);win.navigation?.addEventListener("currententrychange",schedule);
+ return ()=>{disposed=true;stop();disconnect();win.removeEventListener("popstate",schedule);win.removeEventListener("resize",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
 }
