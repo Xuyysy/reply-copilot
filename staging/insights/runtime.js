@@ -112,10 +112,10 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(signals.propagation!==null)parts.push("传播倍数 "+(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(2)+"×（浏览量 ÷ 粉丝数）");
   for(const [name,value] of [["收藏率",signals.bookmarkRate],["转发率",signals.repostRate],["评论率",signals.replyRate]])if(value)parts.push(name+" "+(value.approx?"≈":"")+(value.value*100).toFixed(2)+"%");
   if(signals.hotKind==="relative")parts.push("🔥 相对爆款：浏览量达到本地可比中位数的 3 倍以上");
-  if(signals.hotKind==="breakout")parts.push("🔥 破圈高热：至少 3,000 浏览、浏览量达到粉丝数 2 倍且平均流速至少 20/分钟；不代表历史爆款倍数");
-  if(signals.hotKind==="reach")parts.push("🔥 高热帖子：至少 5 万浏览，平均流速至少 100/分钟；不代表历史爆款倍数");
-  if(signals.priority)parts.push("⚡ 优先考虑回复：较新、浏览较快且回复较少；仅供参考，不保证曝光");
-  const pace=metric.pace!==null&&metric.pace>=10?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
+  if(signals.hotKind==="breakout")parts.push("🔥 潜力热帖：至少 500 浏览、浏览量达到粉丝数且平均流速至少 5/分钟；不代表已确认爆款");
+  if(signals.hotKind==="reach")parts.push("🔥 高热帖子：至少 1 万浏览，平均流速至少 25/分钟；不代表历史爆款倍数");
+  if(signals.priority)parts.push("⚡ 优先考虑回复：6 小时内至少 100 浏览、流速至少 3/分钟、回复至多 150 条且浏览回复比至少 20:1（或明确 0 回复）；仅供参考，不保证曝光");
+  const pace=metric.pace!==null&&metric.pace>=3?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   const signal=[signals.hot?"🔥":"",signals.priority?"⚡":""].join("");
   const multiple=signals.hotKind==="relative"?baseline.multiple.toFixed(1)+"×":signals.hotKind==="breakout"?(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(1)+"×粉":"";
   return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal};

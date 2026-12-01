@@ -42,7 +42,7 @@ test("observed outlier baseline excludes current post, deduplicates and matches 
  const result=deriveReplySignals(facts,metrics,baseline,n(2000));assert.equal(result.hot,true);assert.equal(result.priority,true);assert.equal(result.propagation,5);assert.equal(result.bookmarkRate.value,.003);
  assert.equal(deriveReplySignals({...facts,replies:n(500)},derivePostMetrics({...facts,replies:n(500)}),baseline,n(0)).priority,false);
  assert.equal(deriveReplySignals({...facts,createdAt:now-600*60000},derivePostMetrics({...facts,createdAt:now-600*60000}),baseline,null).priority,false);
- assert.equal(deriveReplySignals(facts,metrics,{multiple:null,samples:0},null).hot,false);
+ assert.equal(deriveReplySignals(facts,metrics,{multiple:null,samples:0},null).hotKind,"reach");
  history.clear();assert.equal(history.compare(current).multiple,null);
 });
 
@@ -56,6 +56,22 @@ test("first-observation breakout and reply opportunity work without author histo
  assert.equal(signal(row(6000,200,90),n(2000)).priority,false);
  assert.equal(signal(row(6000,4,2000),n(2000)).hot,false);
  assert.equal(signal(row(6000,4,90),n(0)).hot,false);
- assert.equal(signal({...row(3000,40,60),views:{value:3000,approx:true}},n(1000)).hot,false);
+ assert.equal(signal({...row(500,4,60),views:{value:500,approx:true}},n(300)).hot,false);
  assert.equal(signal({...row(1200,0,60),replies:null},null).priority,false);
+});
+
+test("sensitive default flags useful first-observation posts at low volumes but rejects thin evidence",()=>{
+ const now=1800000000000,n=value=>({value,approx:false}),baseline={multiple:null,samples:0};
+ const s=(v,r,a,followers)=>{const f={now,createdAt:now-a*60000,views:n(v),replies:r===null?null:n(r)};return deriveReplySignals(f,derivePostMetrics(f),baseline,followers===null?null:n(followers));};
+ assert.equal(s(100,3,10,null).priority,true);
+ assert.equal(s(600,8,5,500).hotKind,"breakout");
+ assert.equal(s(600,8,5,500).priority,true);
+ assert.equal(s(10000,250,120,null).hotKind,"reach");
+ assert.equal(s(99,0,2,50).priority,false);
+ assert.equal(s(499,0,2,100).hot,false);
+ assert.equal(s(600,0,.5,100).hot,false);
+ assert.equal(s(100,10,10,null).priority,false);
+ assert.equal(s(600,0,5,10).hot,false);
+ assert.equal(s(600,null,5,500).priority,false);
+ assert.equal(s(600,1,361,500).priority,false);
 });
