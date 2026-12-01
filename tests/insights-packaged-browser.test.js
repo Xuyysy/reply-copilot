@@ -25,13 +25,14 @@ test("packaged Staging insights use restricted preferences and one inline badge 
   assert.equal(await evaluate('!document.querySelector(".xrh-discovery-entry-v1")'),true);
   assert.ok(fixtureRequests.includes(url));assert.ok(!fixtureRequests.some(u=>u.includes("SearchTimeline")));
   // A real CDP click, not a synthetic page event, opens a fixed internal route.
-  const target=await evaluate(\'(()=>{const n=document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]");const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()\');
-  await evaluate(\'window.nativeClicks=0;document.querySelector("article").addEventListener("click",()=>window.nativeClicks++);document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]").click();true\');
+  const target=await evaluate('(()=>{const n=document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]");const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await evaluate('window.nativeClicks=0;document.querySelector("article").addEventListener("click",()=>window.nativeClicks++);document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]").click();true');
   assert.equal(await evaluate("window.nativeClicks"),0);
+  assert.ok(!(await call("Target.getTargets")).result.targetInfos.some(t=>t.type==="page"&&t.url.includes("/options/options.html#xrh-insight-help-")),"synthetic click must not open settings");
   await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...target});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...target});
   let help=null;for(let i=0;i<150;i++){const targets=(await call("Target.getTargets")).result.targetInfos;help=targets.find(t=>t.type==="page"&&t.url.endsWith("/options/options.html#xrh-insight-help-incoming"));if(help)break;await new Promise(r=>setTimeout(r,25));}assert.ok(help,"settings help route missing");
   const sid=(await call("Target.attachToTarget",{targetId:help.targetId,flatten:true})).result.sessionId;
-  let ready=false;for(let i=0;i<150;i++){const r=await call("Runtime.evaluate",{expression:\'document.querySelector("#panel-behavior.active")!==null&&document.querySelector("#xrh-insight-help-incoming[data-help-highlight=true]")?.textContent.includes("他关注我")===true\',returnByValue:true},sid);if(r.result.result.value){ready=true;break;}await new Promise(r=>setTimeout(r,25));}assert.ok(ready,"settings did not select and highlight exact legend row");assert.equal(await evaluate("window.nativeClicks"),0);
+  let ready=false;for(let i=0;i<150;i++){const r=await call("Runtime.evaluate",{expression:'document.querySelector("#panel-behavior.active")!==null&&document.querySelector("#xrh-insight-help-incoming[data-help-highlight=true]")?.textContent.includes("他关注我")===true',returnByValue:true},sid);if(r.result.result.value){ready=true;break;}await new Promise(r=>setTimeout(r,25));}assert.ok(ready,"settings did not select and highlight exact legend row");assert.equal(await evaluate("window.nativeClicks"),0);
  },{extensionPath,fixtureUrl:url});
 });
 
