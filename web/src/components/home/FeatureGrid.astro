@@ -1,0 +1,9 @@
+---
+import {features} from "../../data/features";
+---
+<div class="toolkit-grid">
+ {features.map(feature=><a class:list={["toolkit-card",{"toolkit-wide":feature.wide}]} href={"/features/"+feature.slug+"/"} data-feature={feature.slug}>
+   <div class="toolkit-card-head"><span class="toolkit-icon" aria-hidden="true">{feature.icon}</span><span class="toolkit-category" data-zh={feature.categoryZh}>{feature.categoryEn}</span>{feature.since&&<span class="toolkit-version">v{feature.since}+</span>}</div>
+   <h3 data-zh={feature.nameZh}>{feature.nameEn}</h3><p data-zh={feature.summaryZh}>{feature.summaryEn}</p><div class="toolkit-example">{feature.example}</div><span class="toolkit-card-link" data-zh="了解功能 →">Explore feature →</span>
+ </a>)}
+</div>
