@@ -54,9 +54,17 @@ export function deriveReplySignals(facts,metrics,baseline,followers){
  const age=(facts.now-facts.createdAt)/60000,v=valid(facts.views)?facts.views.value:null,r=valid(facts.replies)?facts.replies.value:null;
  const propagation=v!==null&&valid(followers)&&followers.value>0?v/followers.value:null;
  const rate=n=>v!==null&&v>=100&&valid(n)?{value:n.value/v,approx:Boolean(n.approx||facts.views.approx)}:null;
- const hot=Number.isFinite(age)&&age>=5&&age<=1440&&exactCount(facts.views)&&v>=1000&&baseline?.samples>=5&&Number.isFinite(baseline.multiple)&&baseline.multiple>=3;
- const lowCompetition=r!==null&&exactCount(facts.replies)&&r<=30&&(r===0||v/r>=100);
- const moving=metrics.recent!==null?metrics.recent>=50:metrics.pace!==null&&metrics.pace>=50;
- const priority=Boolean(metrics.opportunity||(hot&&age<=180&&lowCompetition&&moving));
- return {hot:Boolean(hot),priority,propagation,propagationApprox:Boolean(facts.views?.approx||followers?.approx),bookmarkRate:rate(facts.bookmarks),repostRate:rate(facts.reposts),replyRate:rate(facts.replies)};
+ const ageOK=Number.isFinite(age)&&age>=5&&age<=1440;
+ const relative=ageOK&&exactCount(facts.views)&&v>=1000&&baseline?.samples>=5&&Number.isFinite(baseline.multiple)&&baseline.multiple>=3;
+ // Rounded counts need a safety margin. These are heuristic signals, not an algorithm score.
+ const lowerV=v===null?null:v*(facts.views.approx?.9:1),upperR=r===null?null:r*(facts.replies.approx?1.1:1);
+ const lowerP=propagation===null?null:propagation*(facts.views.approx?.9:1)/(followers?.approx?1.1:1);
+ const lowerPace=metrics.pace===null?null:metrics.pace*(facts.views?.approx?.9:1);
+ const breakout=ageOK&&lowerV!==null&&lowerV>=3000&&valid(followers)&&followers.value>=100&&lowerP>=2&&lowerPace>=20;
+ const highReach=ageOK&&lowerV!==null&&lowerV>=50000&&lowerPace>=100;
+ const hot=Boolean(relative||breakout||highReach),hotKind=relative?"relative":breakout?"breakout":highReach?"reach":null;
+ const lowCompetition=upperR!==null&&upperR<=100&&lowerV!==null&&(upperR===0||lowerV/upperR>=50);
+ const moving=metrics.recent!==null?metrics.recent>=10:lowerPace!==null&&lowerPace>=10;
+ const priority=Boolean(Number.isFinite(age)&&age>=1&&age<=180&&lowerV!==null&&lowerV>=300&&lowCompetition&&moving);
+ return {hot,hotKind,priority,propagation,propagationApprox:Boolean(facts.views?.approx||followers?.approx),bookmarkRate:rate(facts.bookmarks),repostRate:rate(facts.reposts),replyRate:rate(facts.replies)};
 }

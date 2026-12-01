@@ -38,10 +38,10 @@ function postFacts(article,now){
  return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a')),bookmarks:get("bookmark","bookmark"),createdAt,now};
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
- const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
+ const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
  const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline();
  function report(value){try{onStatus(value);}catch{}}
- function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();history.clear();page.clear();}
+ function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -69,7 +69,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(entry)tooltip.detach(entry.node);marks.delete(key);
   const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.setAttribute("aria-label",detail);node.setAttribute("role","note");tooltip.attach(node);
   node.style.cssText=badgeStyle(symbol);if(signal)node.style.boxShadow="inset 0 0 0 1px #b85c12";
-  const variants=[short,[symbol,signal].filter(Boolean).join(" "),symbol,signal,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
+  const variants=[short,[symbol,signal].filter(Boolean).join(" "),signal,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
    const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
    if(before.width<=0||hostBefore.width<=0)continue;
@@ -111,11 +111,13 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   else parts.push("相对爆款倍数：可比样本不足或基准不可用（至少 5 条其他帖子）");
   if(signals.propagation!==null)parts.push("传播倍数 "+(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(2)+"×（浏览量 ÷ 粉丝数）");
   for(const [name,value] of [["收藏率",signals.bookmarkRate],["转发率",signals.repostRate],["评论率",signals.replyRate]])if(value)parts.push(name+" "+(value.approx?"≈":"")+(value.value*100).toFixed(2)+"%");
-  if(signals.hot)parts.push("🔥 相对爆款：浏览量达到本地可比中位数的 3 倍以上");
+  if(signals.hotKind==="relative")parts.push("🔥 相对爆款：浏览量达到本地可比中位数的 3 倍以上");
+  if(signals.hotKind==="breakout")parts.push("🔥 破圈高热：至少 3,000 浏览、浏览量达到粉丝数 2 倍且平均流速至少 20/分钟；不代表历史爆款倍数");
+  if(signals.hotKind==="reach")parts.push("🔥 高热帖子：至少 5 万浏览，平均流速至少 100/分钟；不代表历史爆款倍数");
   if(signals.priority)parts.push("⚡ 优先考虑回复：较新、浏览较快且回复较少；仅供参考，不保证曝光");
   const pace=metric.pace!==null&&metric.pace>=10?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   const signal=[signals.hot?"🔥":"",signals.priority?"⚡":""].join("");
-  const multiple=signals.hot?baseline.multiple.toFixed(1)+"×":"";
+  const multiple=signals.hotKind==="relative"?baseline.multiple.toFixed(1)+"×":signals.hotKind==="breakout"?(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(1)+"×粉":"";
   return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal};
  }
  function sync(){
@@ -123,20 +125,23 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   href=win.location.href;const owner=visibleViewerHandle(doc);
   if(owner!==viewer){clear();viewer=owner;}
   if(!owner){clear();report("no_viewer");return;}
-  const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map();
-  trim(accounts,now);trim(samples,now);
+  const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map(),changes=new Map(),nextSurfaces=new WeakMap();
+  trim(accounts,now);trim(samples,now);for(const [h,r] of nativeRelations)if(now-r.at>120000)nativeRelations.delete(h);while(nativeRelations.size>500)nativeRelations.delete(nativeRelations.keys().next().value);
   const posts=new Map(),postIds=[];
   if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const facts=mergePost(raw,page.post(raw.id));const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
     if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
     history.observe(facts);posts.set(article,{facts,metric});
   }}
   if(settings.accounts||settings.relationships){
-   for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[];rows.push(readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile}));relations.set(s.handle,rows);}
+   for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[],fact=readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile});rows.push(fact);relations.set(s.handle,rows);const prior=priorSurfaces.get(s.surface);nextSurfaces.set(s.surface,{handle:s.handle,...fact});if(prior?.handle===s.handle&&typeof prior.following==="boolean"&&typeof fact.following==="boolean"&&prior.following!==fact.following){const c=changes.get(s.handle)??new Set();c.add(fact.following);changes.set(s.handle,c);}}
     if(settings.accounts){const a=profileData(s,now);if(Object.keys(a).length)accounts.set(s.handle,{...accounts.get(s.handle),...a,at:now});}}
   }
+  // Native committed control transitions take precedence over stale timeline data, even after a hover card closes.
+  for(const [h,rows] of relations){const dom=mergeFacts(rows),changed=changes.get(h),old=nativeRelations.get(h);if(changed?.size===1)nativeRelations.set(h,{following:[...changed][0],at:now});else if(changed?.size>1)nativeRelations.delete(h);else if(!old&&typeof dom.following==="boolean")nativeRelations.set(h,{following:dom.following,at:now});}
+  priorSurfaces=nextSurfaces;
   page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
   for(const s of surfaces){
-   const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
+   const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
    const account=settings.accounts?{...accounts.get(s.handle)}:null;
    if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);
@@ -159,14 +164,14 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
  }
  function cancelScheduled(){epoch++;scheduled=false;if(frame!==null)win.cancelAnimationFrame?.(frame);if(deadline!==null)win.clearTimeout(deadline);frame=deadline=null;}
  function schedule(immediate=false){
-  if(disposed||scheduled||!Object.values(settings).some(Boolean))return;scheduled=true;const g=epoch;
+  if(disposed||!Object.values(settings).some(Boolean))return;if(scheduled&&immediate===true)cancelScheduled();if(scheduled)return;scheduled=true;const g=epoch;
   const run=()=>{if(g!==epoch||!scheduled)return;cancelScheduled();try{sync();}catch{clear();report("render_failed");}};
   // Initial settings/visibility work must not depend on paused RAF.
   if(immediate===true||typeof win.requestAnimationFrame!=="function"){win.queueMicrotask(run);return;}
   frame=win.requestAnimationFrame(run);if(typeof win.setTimeout==="function")deadline=win.setTimeout(run,120);
  }
  function disconnect(){cancelScheduled();observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
- const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS)));}))schedule();});
+ const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{const relevant=records.filter(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS)));});if(!relevant.length)return;const controls='button[data-testid$="-follow"],button[data-testid$="-unfollow"],button[data-testid="follow"],button[data-testid="unfollow"],button[data-slot="xds-button"],button[aria-label*="@"]';const urgent=settings.relationships&&relevant.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !!n?.closest(controls)||(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(x=>x.nodeType===1&&(x.matches(controls)||x.querySelector(controls))));});schedule(urgent);});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
  timer=win.setInterval(schedule,5000);schedule(true);});
  const onVisibility=()=>{if(doc.visibilityState==="visible"){cancelScheduled();schedule(true);}};doc.addEventListener("visibilitychange",onVisibility);

@@ -45,3 +45,17 @@ test("observed outlier baseline excludes current post, deduplicates and matches 
  assert.equal(deriveReplySignals(facts,metrics,{multiple:null,samples:0},null).hot,false);
  history.clear();assert.equal(history.compare(current).multiple,null);
 });
+
+test("first-observation breakout and reply opportunity work without author history",()=>{
+ const now=1800000000000,n=value=>({value,approx:false}),no={multiple:null,samples:0};
+ const row=(views,replies,age)=>({now,createdAt:now-age*60000,views:n(views),replies:n(replies)});
+ const signal=(f,followers)=>deriveReplySignals(f,derivePostMetrics(f),no,followers);
+ let s=signal(row(6000,40,90),n(2000));assert.equal(s.hotKind,"breakout");assert.equal(s.priority,true);
+ s=signal(row(60000,600,240),null);assert.equal(s.hotKind,"reach");assert.equal(s.priority,false);
+ s=signal(row(1200,20,60),null);assert.equal(s.priority,true);assert.equal(s.hot,false);
+ assert.equal(signal(row(6000,200,90),n(2000)).priority,false);
+ assert.equal(signal(row(6000,4,2000),n(2000)).hot,false);
+ assert.equal(signal(row(6000,4,90),n(0)).hot,false);
+ assert.equal(signal({...row(3000,40,60),views:{value:3000,approx:true}},n(1000)).hot,false);
+ assert.equal(signal({...row(1200,0,60),replies:null},null).priority,false);
+});
