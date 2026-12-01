@@ -26,19 +26,41 @@
   const seen=new Set(),stack=[[root,0]];
   while(stack.length&&limit-->0){const [v,d]=stack.pop();if(!v||typeof v!=="object"||d>30||seen.has(v))continue;seen.add(v);
    if(Array.isArray(v)){for(let i=Math.min(v.length,1500)-1;i>=0;i--)stack.push([v[i],d+1]);continue;}
-   const u=user(v,null,local),p=tweet(v);if(u)addU(u);if(p)addP(p);
+   const u=user(v,null,local);if(u){addU(u);continue;}const p=tweet(v);if(p)addP(p);
    for(const k of keys)if(Object.hasOwn(v,k)&&v[k]&&typeof v[k]==="object")stack.push([v[k],d+1]);
   }
  }
  function viewer(){const h=new Set();for(const a of document.querySelectorAll('[data-testid="AppTabBar_Profile_Link"][href]')){try{const u=new URL(a.getAttribute("href"),location.origin);if(u.origin===location.origin&&/^\/[a-z0-9_]{1,15}\/?$/i.test(u.pathname))h.add(handle(u.pathname.split("/")[1]));}catch{}}if(h.size===1)return [...h][0];if(h.size>1)return null;
   const labels=new Set(["profile","个人资料","個人資料","プロフィール"]);for(const a of document.querySelectorAll('nav a[aria-label][href]')){if(!labels.has((a.getAttribute("aria-label")??"").normalize("NFKC").trim().toLowerCase())||a.closest('[hidden],[aria-hidden="true"],[inert]'))continue;try{const u=new URL(a.getAttribute("href"),location.origin);if(u.origin===location.origin&&/^\/[a-z0-9_]{1,15}\/?$/i.test(u.pathname))h.add(handle(u.pathname.split("/")[1]));}catch{}}return h.size===1?[...h][0]:null;}
- let active=false,owner=null,initialOwner=null,generation=0,lastQuery=0,mode={},users=new Map(),posts=new Map(),hooks=null,xhrMeta=new WeakMap();
+ let active=false,owner=null,initialOwner=null,ownerChanged=false,generation=0,lastQuery=0,mode={},users=new Map(),posts=new Map(),hooks=null,xhrMeta=new WeakMap();
  function clear(next){generation++;users.clear();posts.clear();owner=next;}
- function checkOwner(){const v=viewer();if(v!==owner){clear(v);if(initialOwner===null&&v)initialOwner=v;}return v;}
+ function checkOwner(){const v=viewer();if(v!==owner){clear(v);if(initialOwner===null&&v)initialOwner=v;else if(v&&v!==initialOwner)ownerChanged=true;}return v;}
  function trim(map){const now=Date.now();for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>LIMIT)map.delete(map.keys().next().value);}
  function put(map,key,row){map.delete(key);map.set(key,{...row,at:Date.now()});trim(map);}
  function valid(g,who){return active&&who!==null&&who===checkOwner()&&g===generation;}
- function ingest(value,g,who){if(!valid(g,who))return;harvest(value,r=>{if(mode.accounts||mode.relationships)put(users,r.handle,r);},r=>{if(mode.posts)put(posts,r.id,r);});}
+ // Merge fragments only within one observation. Explicit false/zero are facts.
+ // A conflicting stable identity invalidates the handle; a conflicting field
+ // remains unknown for the rest of the snapshot, even after another fragment.
+ const userFields=["following","followsYou","followers","followingCount","createdAt"],postFields=["createdAt","views","replies","likes","reposts","bookmarks"];
+ function collector(fields,keyOf){
+  const rows=new Map(),conflicts=new Map(),invalid=new Set();
+  return {add(row){
+   const key=keyOf(row);if(invalid.has(key))return;
+   const old=rows.get(key);
+   if(!old){rows.set(key,{...row});return;}
+   if(old.id&&row.id&&old.id!==row.id){rows.delete(key);invalid.add(key);return;}
+   if(!old.id&&row.id)old.id=row.id;
+   const bad=conflicts.get(key)??new Set();conflicts.set(key,bad);
+   for(const k of fields){if(bad.has(k)||row[k]==null)continue;if(old[k]==null)old[k]=row[k];else if(old[k]!==row[k]){old[k]=null;bad.add(k);}}
+  },rows,invalid};
+ }
+ function ingest(value,g,who){
+  if(!valid(g,who))return;const u=collector(userFields,r=>r.handle),p=collector(postFields,r=>r.id);
+  harvest(value,r=>{if(mode.accounts||mode.relationships)u.add(r);},r=>{if(mode.posts)p.add(r);});
+  for(const key of u.invalid)users.delete(key);
+  for(const [key,row] of u.rows)put(users,key,row);
+  for(const [key,row] of p.rows)put(posts,key,row);
+ }
  function match(input){try{const raw=typeof input==="string"?input:input instanceof URL?input.href:input instanceof Request?input.url:null;if(!raw)return false;const u=new URL(raw,location.origin);return u.origin===location.origin&&/^\/i\/api\/graphql\/[^/]+\/[^/]+$/.test(u.pathname)&&allowed.has(u.pathname.split("/").pop());}catch{return false;}}
  async function readResponse(res,g,who){
   if(!valid(g,who)||!res.ok||!res.headers.get("content-type")?.includes("json")||Number(res.headers.get("content-length")||0)>MAX_BYTES)return;
@@ -58,8 +80,8 @@
  // subscribe, export the store, or scan private-message/session objects.
  const property=(v,p)=>{if(!v)return null;const k=Object.getOwnPropertyNames(v).find(k=>k.startsWith(p));return k?Object.getOwnPropertyDescriptor(v,k)?.value:null;};
  function pageRows(wanted,postIds){
-  const u=new Map(),p=new Map(),seen=new Set(),sources=new Set();let nodes=900,records=2500;
-  const addU=r=>{if(wanted.has(r.handle))u.set(r.handle,r);},addP=r=>{if(postIds.has(r.id))p.set(r.id,r);};
+  const u=collector(userFields,r=>r.handle),p=collector(postFields,r=>r.id),seen=new Set(),sources=new Set();let nodes=900,records=2500;
+  const addU=r=>{if(wanted.has(r.handle))u.add(r);},addP=r=>{if(postIds.has(r.id))p.add(r);};
   const inspect=v=>harvest(v,addU,addP,120,true);
   function relay(env){if(!rec(env)||typeof env.getStore!=="function"||records<=0)return;try{const src=env.getStore()?.getSource?.();if(!src||sources.has(src))return;sources.add(src);const ids=src.getRecordIDs?.();if(!Array.isArray(ids))return;const linked=v=>rec(v)&&typeof v.__ref==="string"?src.get(v.__ref):v;
    for(const key of ids){if(records--<=0)break;if(typeof key!=="string")continue;const r=src.get(key);if(r?.__typename!=="User")continue;const row=user({__typename:"User",rest_id:r.rest_id,id_str:r.id_str,core:linked(r.core),legacy:linked(r.legacy),relationship_counts:linked(r.relationship_counts),relationship_perspectives:linked(r.relationship_perspectives)},key.match(/^(?:user:)?(\d+)$/i)?.[1]??null,true);if(row)addU(row);}
@@ -71,16 +93,16 @@
   }
   // Legacy Redux: inspect only entities.users, not the entire state.
   try{const root=document.querySelector("#react-root")?.firstElementChild;let v=property(root,"__reactProps$");for(let i=0;i<8&&rec(v);i++){if(typeof v.store?.getState==="function"){const bag=v.store.getState()?.entities?.users;const rows=bag?.entities??bag;if(rec(rows))for(const k of Object.keys(rows).slice(0,2500)){const row=user(rows[k],k.match(/^\d+$/)?.[0]??null,true);if(row)addU(row);}break;}v=v.props??v.children;}}catch{}
-  return {u,p};
+  return {u:u.rows,p:p.rows,invalid:u.invalid};
  }
  const select=(map,keys)=>[...keys].map(k=>map.get(k)).filter(Boolean);
  function publish(m){const who=checkOwner();if(!who||m.owner!==who)return;
   const now=Date.now();if(now-lastQuery<500)return;lastQuery=now;trim(users);trim(posts);
   const wanted=new Set(m.handles.slice(0,150).map(handle).filter(Boolean)),ids=new Set(m.ids.slice(0,150).map(id).filter(Boolean));
   // After account switch, ignore potentially stale component store for this page.
-  const page=who===initialOwner?pageRows(wanted,ids):{u:new Map(),p:new Map()};
+  const page=!ownerChanged&&who===initialOwner?pageRows(wanted,ids):{u:new Map(),p:new Map(),invalid:new Set()};
   const merge=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{}))if(v!==null&&v!==undefined)out[k]=v;return out;};
-  const u=[...wanted].map(k=>{const cached=users.get(k),local=page.u.get(k);if(!cached&&!local)return null;if(cached&&local&&cached.id&&local.id&&cached.id!==local.id)return null;return merge(local,cached);}).filter(Boolean);
+  const u=[...wanted].map(k=>{const cached=users.get(k),local=page.u.get(k);if(page.invalid.has(k)||(!cached&&!local))return null;if(cached&&local&&cached.id&&local.id&&cached.id!==local.id)return null;return merge(local,cached);}).filter(Boolean);
   const p=[...ids].map(k=>{const cached=posts.get(k),local=page.p.get(k);return cached||local?merge(local,cached):null;}).filter(Boolean);
   // Only enabled fields, only requested visible identities. Not a privileged channel.
   window.postMessage({tag:TAG,type:"result",nonce:m.nonce,owner:who,users:u.map(r=>({handle:r.handle,id:r.id,...(mode.relationships?{following:r.following??null,followsYou:r.followsYou??null}:{}),...(mode.accounts?{followers:r.followers??null,followingCount:r.followingCount??null,createdAt:r.createdAt??null}:{})})),posts:mode.posts?p.map(({at,...r})=>r):[]},location.origin);

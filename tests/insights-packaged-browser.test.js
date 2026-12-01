@@ -34,7 +34,7 @@ test("packaged hybrid insights annotate native timeline without follow buttons, 
  const networkUser={__typename:"User",rest_id:"43",legacy:{screen_name:"bob",followers_count:6500,friends_count:100,following:false,followed_by:true}};
  const payload={data:{home:{home_timeline_urt:{instructions:[{entries:[{content:{itemContent:{tweet_results:{result:{__typename:"Tweet",rest_id:"456",legacy:{id_str:"456"},core:{user_results:{result:networkUser}}}}}}}]}]}}}};
  const modern='<div role="link" data-href="/carol/status/789"><article id="carol" style="width:600px"><div style="display:flex;align-items:center;height:24px;gap:4px"><a href="/carol">Carol</a><a href="/carol">@carol</a></div><div dir="auto" class="whitespace-pre-wrap">native modern post</div></article></div>';
- const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a>'+row("alice")+row("bob")+modern+'</main><script>Object.defineProperty(document.getElementById("alice"),"__reactProps$fixture",{value:{user:'+JSON.stringify(person)+'}});const records=new Map([["user:44",{__typename:"User",core:{__ref:"core:44"},relationship_counts:{__ref:"counts:44"},relationship_perspectives:{__ref:"rel:44"}}],["core:44",{screen_name:"carol"}],["counts:44",{followers:4200,following:200}],["rel:44",{following:true,followed_by:false}]]);const environment={getStore:()=>({getSource:()=>({getRecordIDs:()=>Array.from(records.keys()),get:k=>records.get(k)})})};Object.defineProperty(document.getElementById("carol"),"__reactFiber$fixture",{value:{memoizedState:{memoizedState:{environment,snapshot:{data:{__id:"tweet:789"}}}}}});window.originalHeights=Array.from(document.querySelectorAll("article"),x=>x.getBoundingClientRect().height);window.momentumReady=true</script>';
+ const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a>'+row("alice")+row("bob")+row("dave")+modern+'</main><script>Object.defineProperty(document.getElementById("alice"),"__reactProps$fixture",{value:{user:'+JSON.stringify(person)+'}});const records=new Map([["user:44",{__typename:"User",core:{__ref:"core:44"},relationship_counts:{__ref:"counts:44"},relationship_perspectives:{__ref:"rel:44"}}],["core:44",{screen_name:"carol"}],["counts:44",{followers:4200,following:200}],["rel:44",{following:true,followed_by:false}]]);const environment={getStore:()=>({getSource:()=>({getRecordIDs:()=>Array.from(records.keys()),get:k=>records.get(k)})})};Object.defineProperty(document.getElementById("carol"),"__reactFiber$fixture",{value:{memoizedState:{memoizedState:{environment,snapshot:{data:{__id:"tweet:789"}}}}}});Object.defineProperty(document.getElementById("dave"),"__reactProps$fixture",{value:{items:[{user:{__typename:"User",rest_id:"45",core:{screen_name:"dave"},relationship_perspectives:{following:false,followed_by:false}}},{user:{__typename:"User",rest_id:"45",core:{screen_name:"dave"},relationship_counts:{followers:0,following:12}}}]}});window.originalHeights=Array.from(document.querySelectorAll("article"),x=>x.getBoundingClientRect().height);window.momentumReady=true</script>';
  await withMomentumBrowser(html,async({evaluate,evaluateExtension,fixtureRequests,call})=>{
   await call("Page.bringToFront");
   const wait=async expr=>{for(let i=0;i<400;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Hybrid fixture state not reached: "+expr+"; labels="+JSON.stringify(await evaluate('Array.from(document.querySelectorAll(".xrh-insight-v1"),n=>({text:n.textContent,title:n.title}))')));};
@@ -46,6 +46,8 @@ test("packaged hybrid insights annotate native timeline without follow buttons, 
   await wait('document.querySelector("#bob .xrh-insight-v1")?.textContent==="?"');
   await wait('document.querySelector("#carol .xrh-insight-v1")?.title.includes("我关注他")');
   assert.equal(await evaluate('document.querySelector("#carol .xrh-insight-v1").textContent.includes("→")&&document.querySelector("#carol .xrh-insight-v1").title.includes("4.2K 粉丝")'),true);
+  await wait('document.querySelector("#dave .xrh-insight-v1")?.title.includes("双方未关注")');
+  assert.equal(await evaluate('document.querySelector("#dave .xrh-insight-v1").textContent.includes("–")&&document.querySelector("#dave .xrh-insight-v1").title.includes("0 粉丝")'),true);
   assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,0);
   const network=await evaluate('fetch('+JSON.stringify(apiUrl)+').then(r=>r.json())');
   assert.deepEqual(network,payload);
@@ -55,7 +57,10 @@ test("packaged hybrid insights annotate native timeline without follow buttons, 
   assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,1);
   assert.equal(await evaluate('Array.from(document.querySelectorAll("article")).every((n,i)=>n.getBoundingClientRect().height<=window.originalHeights[i]+1&&n.querySelectorAll(".xrh-insight-v1").length===1)'),true);
   await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
-  await wait('Array.from(document.querySelectorAll("article .xrh-insight-v1")).length===3&&Array.from(document.querySelectorAll("article .xrh-insight-v1")).every(n=>n.textContent==="?")');
+  await wait('Array.from(document.querySelectorAll("article .xrh-insight-v1")).length===4&&Array.from(document.querySelectorAll("article .xrh-insight-v1")).every(n=>n.textContent==="?")');
+  await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/viewer";true');
+  await new Promise(r=>setTimeout(r,5500));
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("article .xrh-insight-v1")).length===4&&Array.from(document.querySelectorAll("article .xrh-insight-v1")).every(n=>n.textContent==="?")'),true);
   await evaluateExtension('chrome.storage.local.set({"xrh.insights.settings.v1":{relationships:false,accounts:false,posts:false}}).then(()=>true)');
   await wait('!document.querySelector(".xrh-insight-v1")');
   assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,1);
