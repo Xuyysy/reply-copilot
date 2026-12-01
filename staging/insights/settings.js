@@ -1,4 +1,5 @@
 import {readSettings,writeSettings} from "./preferences.js";
+import {RELATION_LEGEND,METRIC_LEGEND,badgeStyle} from "./presentation.js";
 export function mountInsightSettings({doc,api,notify=()=>{}}){
  const anchor=doc.getElementById("save-behavior");if(!anchor||doc.getElementById("xrh-insights-settings"))return ()=>{};
  const section=doc.createElement("section");section.id="xrh-insights-settings";
@@ -8,6 +9,8 @@ export function mountInsightSettings({doc,api,notify=()=>{}}){
   const row=doc.createElement("label");row.className="toggle-row";const text=doc.createElement("span"),strong=doc.createElement("strong"),note=doc.createElement("small"),input=doc.createElement("input");strong.textContent=title;note.textContent=desc;text.append(strong,note);input.type="checkbox";input.id="xrh-insight-"+key;input.checked=true;input.disabled=true;inputs[key]=input;row.append(text,input);section.append(row);
   input.addEventListener("change",async()=>{if(!alive||busy||!current)return;busy=true;lock(true);try{current=await writeSettings(api,{...current,[key]:input.checked});notify("洞察设置已保存。");}catch{notify("洞察设置保存失败。",true);}finally{if(alive){render();lock(false);}busy=false;}});
  }
+ const legend=doc.createElement("details");legend.id="xrh-insight-legend";legend.open=true;const summary=doc.createElement("summary");summary.textContent="标记与指标说明";summary.style.cssText="font-weight:650;cursor:pointer;margin:14px 0 8px;";legend.append(summary);
+ for(const [heading,rows] of [["关注关系",RELATION_LEGEND],["账号与帖子数据",METRIC_LEGEND]]){const h=doc.createElement("h4");h.textContent=heading;legend.append(h);for(const [symbol,title,desc] of rows){const line=doc.createElement("div"),badge=doc.createElement("span"),copy=doc.createElement("span");line.style.cssText="display:flex;align-items:baseline;gap:8px;margin:6px 0;font-size:13px;line-height:1.5;";badge.style.cssText=badgeStyle(symbol);badge.textContent=symbol;copy.textContent=title+"："+desc;line.append(badge,copy);legend.append(line);}}section.append(legend);
  const lock=v=>Object.values(inputs).forEach(i=>i.disabled=v),render=()=>Object.keys(inputs).forEach(k=>inputs[k].checked=current[k]);
  anchor.before(section);void readSettings(api).then(v=>{if(alive){current=v;render();lock(false);}},()=>notify("无法读取洞察设置。",true));
  return ()=>{alive=false;section.remove();};

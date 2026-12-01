@@ -1,0 +1,64 @@
+// Shared vocabulary for timeline, instant tooltip and settings.
+export const RELATION_LEGEND=Object.freeze([
+ ["↔","互相关注","你关注了对方，对方也关注了你。","#125c32","#d5f3df"],
+ ["←","他关注我","对方关注了你，但你没有关注对方。","#124c91","#dbeaff"],
+ ["→","我关注他","你关注了对方，但对方没有关注你。","#85420b","#ffebcd"],
+ ["–","双方未关注","你没有关注对方，对方也没有关注你。","#475569","#e5e7eb"],
+ ["?","关系未知","当前页面证据不足，不能判断双方是否关注。","#475569","#e5e7eb"],
+ ["→?","我已关注，反向未知","你关注了对方，但无法判断对方是否关注你。","#85420b","#ffebcd"],
+ ["?←","对方已关注，正向未知","对方关注了你，但无法判断你是否关注对方。","#124c91","#dbeaff"],
+ ["–?","我未关注，反向未知","你没有关注对方，但无法判断对方是否关注你。","#475569","#e5e7eb"],
+ ["?–","对方未关注，正向未知","对方没有关注你，但无法判断你是否关注对方。","#475569","#e5e7eb"]
+]);
+export const METRIC_LEGEND=Object.freeze([
+ ["14.7K","粉丝数","K 表示千，M 表示百万；例如 14.7K 约为 1.47 万粉丝。"],
+ ["24/m","平均浏览流速","自发布以来平均每分钟浏览 24 次，不是实时增速。"],
+ ["⚡","早期互动机会","较新的帖子浏览较快、回复较少；仅供参考，不保证曝光。"],
+ ["≈","近似值","原始数据有舍入或采用估算时使用。"],
+ ["⋯","更多信息","空间不足时缩为此符号；悬停查看实际关系及指标。"],
+ ["资料","账号资料","有注册时间或关注数等信息，但没有可展示的粉丝数。"],
+ ["粉关比","粉丝关注比","粉丝数量 ÷ 关注数量。"],
+ ["可见互动率","可见互动率","回复、点赞、转发、书签总数 ÷ 浏览量；不含引用。"],
+ ["浏览/回复","浏览回复比","浏览量 ÷ 回复数；0 回复时不计算比例。"],
+ ["观察增速","近期观察增速","两次有效观察的浏览增量 ÷ 间隔分钟数。"]
+]);
+export function relationStyle(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return {color:row?.[3]??"#475569",background:row?.[4]??"#e5e7eb"};}
+export function relationIntroduction(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return row?row[0]+" "+row[1]+"\n"+row[2]:"";}
+export function badgeStyle(symbol){const colors=relationStyle(symbol);return "display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:12px;font-weight:650;line-height:1.1;max-width:96px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin-inline-start:3px;padding:1px 4px;border:0;border-radius:5px;cursor:help;color:"+colors.color+";background-color:"+colors.background+";";}
+export const TOOLTIP_CLASS="xrh-insight-tooltip-v2";
+export function createInstantTooltip(win){
+ const doc=win.document;let current=null,tip=null;
+ const id="xrh-insight-tooltip-"+Math.random().toString(36).slice(2);
+ function hide(){if(current)current.removeAttribute("aria-describedby");current=null;tip?.remove();tip=null;}
+ function show(node){
+  if(!node.isConnected||!doc.body)return;
+  const detail=node.getAttribute("aria-label");if(!detail)return;
+  if(current!==node||!tip?.isConnected){
+   hide();current=node;tip=doc.createElement("div");tip.id=id;tip.className=TOOLTIP_CLASS;tip.setAttribute("role","tooltip");
+   tip.style.cssText="position:fixed;z-index:2147483646;pointer-events:none;box-sizing:border-box;white-space:pre-line;overflow-wrap:anywhere;font:12px/1.5 system-ui,sans-serif;font-weight:400;text-align:start;color:#f8fafc;background:#202936;border:1px solid #64748b;border-radius:8px;padding:8px 10px;box-shadow:0 3px 12px #0003;overflow:hidden;transition:none;animation:none;left:0;top:0;";
+   doc.body.append(tip);node.setAttribute("aria-describedby",id);
+  }
+  if(tip.textContent!==detail)tip.textContent=detail;
+  const w=doc.documentElement.clientWidth,h=doc.documentElement.clientHeight;
+  if(w<30||h<30){hide();return;}
+  tip.style.maxWidth=Math.min(320,w-16)+"px";tip.style.maxHeight=(h-16)+"px";
+  const anchor=node.getBoundingClientRect(),box=tip.getBoundingClientRect();
+  const left=Math.max(8,Math.min(anchor.left,w-box.width-8));
+  const below=anchor.bottom+6,above=anchor.top-box.height-6;
+  const top=Math.max(8,Math.min(below+box.height<=h-8?below:above>=8?above:below,h-box.height-8));
+  tip.style.left=left+"px";tip.style.top=top+"px";
+ }
+ function attach(node){
+  node.tabIndex=0;
+  node.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch")show(node);});
+  node.addEventListener("pointerleave",()=>{if(current===node&&doc.activeElement!==node)hide();});
+  node.addEventListener("focus",()=>show(node));
+  node.addEventListener("blur",()=>{if(current===node)hide();});
+ }
+ function refresh(node){if(current===node)show(node);}
+ function detach(node){if(current===node)hide();node.remove();}
+ function key(e){if(e.key==="Escape")hide();}
+ doc.addEventListener("keydown",key);doc.addEventListener("scroll",hide,true);doc.addEventListener("visibilitychange",hide);
+ win.addEventListener("resize",hide);win.addEventListener("popstate",hide);win.navigation?.addEventListener("currententrychange",hide);
+ return {attach,refresh,detach,hide,dispose(){hide();doc.removeEventListener("keydown",key);doc.removeEventListener("scroll",hide,true);doc.removeEventListener("visibilitychange",hide);win.removeEventListener("resize",hide);win.removeEventListener("popstate",hide);win.navigation?.removeEventListener("currententrychange",hide);}};
+}

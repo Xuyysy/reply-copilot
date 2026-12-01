@@ -1,5 +1,6 @@
 import {subscribeSettings} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
+import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
 import {parseCount,derivePostMetrics,countLabel,joinedLabel} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
@@ -37,9 +38,9 @@ function postFacts(article,now){
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
- const page=createPageClient(win,()=>schedule(true));
+ const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win);
  function report(value){try{onStatus(value);}catch{}}
- function clear(){for(const mark of marks.values())mark.node.remove();marks.clear();accounts.clear();samples.clear();page.clear();}
+ function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -62,12 +63,11 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(!detail||!short)return;
   live.add(key);let entry=marks.get(key);
   if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
-   if(entry.detail!==detail){entry.detail=detail;entry.node.title=detail;entry.node.setAttribute("aria-label",detail);}return;
+   if(entry.detail!==detail){entry.detail=detail;entry.node.setAttribute("aria-label",detail);tooltip.refresh(entry.node);}return;
   }
-  entry?.node.remove();marks.delete(key);
-  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.title=detail;node.setAttribute("aria-label",detail);node.setAttribute("role","note");
-  node.style.cssText="display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:10px;line-height:1;max-width:96px;overflow:hidden;text-overflow:ellipsis;opacity:.78;margin-inline-start:3px;padding:0;border:0;cursor:help;";
-  const color=symbol==="↔"?"#159947":symbol==="←"?"#1685d0":symbol==="→"?"#c27a11":"currentColor";node.style.color=color;
+  if(entry)tooltip.detach(entry.node);marks.delete(key);
+  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.setAttribute("aria-label",detail);node.setAttribute("role","note");tooltip.attach(node);
+  node.style.cssText=badgeStyle(symbol);
   const variants=[short,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
    const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
@@ -132,7 +132,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
    const symbol=settings.relationships?shortRelation(r):"";
    const short=[symbol,account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" ");
-   const detail=[relation||"",data,post?.detail??""].filter(Boolean).join("\n");
+   const detail=[relationIntroduction(symbol)||relation,data,post?.detail??""].filter(Boolean).join("\n");
    mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol);
   }
   // Post-only display on recognized native name headers, including own posts.
@@ -141,7 +141,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
    if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live);
   }
-  for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){entry.node.remove();marks.delete(key);}
+  for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){tooltip.detach(entry.node);marks.delete(key);}
   report(marks.size?"ready":live.size?"no_fit":surfaces.length?"no_evidence":"no_surfaces");
 
  }
@@ -154,10 +154,10 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   frame=win.requestAnimationFrame(run);if(typeof win.setTimeout==="function")deadline=win.setTimeout(run,120);
  }
  function disconnect(){cancelScheduled();observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
- const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK)));}))schedule();});
+ const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS)));}))schedule();});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
  timer=win.setInterval(schedule,5000);schedule(true);});
  const onVisibility=()=>{if(doc.visibilityState==="visible"){cancelScheduled();schedule(true);}};doc.addEventListener("visibilitychange",onVisibility);
  win.addEventListener("popstate",schedule);win.addEventListener("resize",schedule);win.navigation?.addEventListener("currententrychange",schedule);
- return ()=>{disposed=true;stop();disconnect();page.dispose();doc.removeEventListener("visibilitychange",onVisibility);win.removeEventListener("popstate",schedule);win.removeEventListener("resize",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
+ return ()=>{disposed=true;stop();disconnect();tooltip.dispose();page.dispose();doc.removeEventListener("visibilitychange",onVisibility);win.removeEventListener("popstate",schedule);win.removeEventListener("resize",schedule);win.navigation?.removeEventListener("currententrychange",schedule);};
 }
