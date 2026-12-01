@@ -1,4 +1,5 @@
 // Shared vocabulary for timeline, instant tooltip and settings.
+import {RELATION_TOPICS} from "./preferences.js";
 export const RELATION_LEGEND=Object.freeze([
  ["↔","互相关注","你关注了对方，对方也关注了你。","#125c32","#d5f3df"],
  ["←","他关注我","对方关注了你，但你没有关注对方。","#124c91","#dbeaff"],
@@ -29,7 +30,19 @@ export const METRIC_LEGEND=Object.freeze([
 ]);
 export function relationStyle(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return {color:row?.[3]??"#475569",background:row?.[4]??"#e5e7eb"};}
 export function relationIntroduction(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return row?row[0]+" "+row[1]+"\n"+row[2]:"";}
-export function badgeStyle(symbol){const colors=relationStyle(symbol);return "display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:12px;font-weight:650;line-height:1.1;max-width:96px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin-inline-start:3px;padding:1px 4px;border:0;border-radius:5px;cursor:help;color:"+colors.color+";background-color:"+colors.background+";";}
+export function badgeStyle(symbol){const colors=relationStyle(symbol);return "display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:12px;font-weight:650;line-height:1.1;max-width:96px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin-inline-start:3px;padding:1px 4px;border:0;border-radius:5px;cursor:pointer;color:"+colors.color+";background-color:"+colors.background+";";}
+// Render independent hit regions, preserving the exact original text/width.
+export function renderHelpParts(doc,node,value,symbol,hotKind){
+ node.replaceChildren();
+ const append=(text,topic)=>{const part=doc.createElement("span");part.textContent=text;part.dataset.helpTopic=topic;node.append(part);};
+ for(const [i,word] of value.split(" ").entries()){
+  if(i)node.append(doc.createTextNode(" "));
+  if(word===symbol&&Object.hasOwn(RELATION_TOPICS,word)){append(word,RELATION_TOPICS[word]);continue;}
+  if(word==="🔥⚡"||word==="🔥"||word==="⚡"){for(const emoji of word.match(/🔥|⚡/gu)??[])append(emoji,emoji==="⚡"?"priority":hotKind||"overview");continue;}
+  const topic=word.endsWith("×粉")?"breakout":word.endsWith("×")?"relative":word.endsWith("/m")?"pace":word==="⋯"?"overview":word==="资料"?"account":/^(?:≈)?\d+(?:\.\d+)?[KM]?$/.test(word)?"followers":"overview";
+  append(word,topic);
+ }
+}
 export const TOOLTIP_CLASS="xrh-insight-tooltip-v2";
 export function createInstantTooltip(win){
  const doc=win.document;let current=null,tip=null;

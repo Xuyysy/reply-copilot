@@ -1,6 +1,6 @@
-import {subscribeSettings} from "./preferences.js";
+import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
-import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS} from "./presentation.js";
+import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
 import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
@@ -60,14 +60,18 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const r=surface.getBoundingClientRect(),h=host.getBoundingClientRect();
   return [r.width,r.height,h.width,h.height,...[...host.children].filter(n=>!n.matches("."+MARK)).slice(0,24).flatMap(n=>{const b=n.getBoundingClientRect();return [b.width,b.height,b.top-h.top,b.left-h.left];})].map(x=>Math.round(x*2)/2).join(",");
  }
- function mark(key,name,surface,short,detail,live,symbol="",signal=""){
+ function mark(key,name,surface,short,detail,live,symbol="",signal="",hotKind=null){
   if(!detail||!short)return;
+  detail+="\n点击相应标记，查看设置中的详细解释。";
   live.add(key);let entry=marks.get(key);
-  if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.signal===signal&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
+  if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.signal===signal&&entry.hotKind===hotKind&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
    if(entry.detail!==detail){entry.detail=detail;entry.node.setAttribute("aria-label",detail);tooltip.refresh(entry.node);}return;
   }
   if(entry)tooltip.detach(entry.node);marks.delete(key);
-  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.setAttribute("aria-label",detail);node.setAttribute("role","note");tooltip.attach(node);
+  const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.setAttribute("aria-label",detail);node.setAttribute("role","link");tooltip.attach(node);
+  const activate=(e,topic)=>{e.preventDefault();e.stopPropagation();if(!e.isTrusted)return;tooltip.hide();openInsightHelp(api,validHelpTopic(topic)?topic:"overview");};
+  node.addEventListener("click",e=>activate(e,e.target?.closest?.("[data-help-topic]")?.dataset.helpTopic));
+  node.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&!e.repeat)activate(e,"overview");});
   node.style.cssText=badgeStyle(symbol);if(signal)node.style.boxShadow="inset 0 0 0 1px #b85c12";
   const variants=[short,[symbol,signal].filter(Boolean).join(" "),signal,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
@@ -75,12 +79,12 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    if(before.width<=0||hostBefore.width<=0)continue;
    const children=[...host.children].filter(x=>!x.matches("."+MARK)).slice(0,24).map(x=>({node:x,rect:x.getBoundingClientRect()}));
    for(const value of variants){
-    node.textContent=value;host.append(node);
+    renderHelpParts(doc,node,value,symbol,hotKind);host.append(node);
     const after=surface.getBoundingClientRect(),hostAfter=host.getBoundingClientRect(),badge=node.getBoundingClientRect();
     // If inserting the badge wraps text, expands its row/card, or steals
     // native child width, remove it and try a shorter representation.
     const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
-    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signal,signature:layoutSignature(host,surface)});return;}
+    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signal,hotKind,signature:layoutSignature(host,surface)});return;}
     node.remove();
    }
   }
@@ -118,7 +122,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const pace=metric.pace!==null&&metric.pace>=3?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   const signal=[signals.hot?"🔥":"",signals.priority?"⚡":""].join("");
   const multiple=signals.hotKind==="relative"?baseline.multiple.toFixed(1)+"×":signals.hotKind==="breakout"?(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(1)+"×粉":"";
-  return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal};
+  return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal,hotKind:signals.hotKind};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -149,14 +153,14 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const symbol=settings.relationships?shortRelation(r):"";
    const short=[symbol,post?.signal?post.short:"",account?.followers?countLabel(account.followers):"",post?.signal?"":post?.short??""].filter(Boolean).join(" ");
    const detail=[relationIntroduction(symbol)||relation,data,post?.detail??""].filter(Boolean).join("\n");
-   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol,post?.signal??"");
+   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol,post?.signal??"",post?.hotKind??null);
   }
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
   for(const [article,observed] of posts){
    const post=postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
-   if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal);
+   if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal,post.hotKind);
   }
   for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){tooltip.detach(entry.node);marks.delete(key);}
   report(marks.size?"ready":live.size?"no_fit":surfaces.length?"no_evidence":"no_surfaces");
