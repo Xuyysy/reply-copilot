@@ -36,7 +36,6 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
       <div class="container header-inner">
         <a class="brand" href="/" aria-label="x-Reply-Helper home"><img class="brand-mark" src="/favicon.svg" alt="" />x-Reply-Helper</a>
         <nav data-site-navigation class="nav" aria-label="Main navigation">
-          {!isAdminPage && <a class="toolkit-nav" href="/features/" aria-current={Astro.url.pathname.startsWith("/features")?"page":undefined}><span data-zh="产品功能">Features</span></a>}
           <a data-nav-id="x" data-site-link="xProfileUrl" aria-disabled="true"><span data-zh="我的 X">My X</span></a>
           <a data-nav-id="install" data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install</span></a>
           <a data-nav-id="guide" href="/guide" data-astro-prefetch="hover"><span data-zh="使用指南">Guide</span></a>
@@ -58,7 +57,6 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
             </summary>
             <nav class="mobile-nav-list" aria-label="Mobile navigation">
               <a href="/" data-zh="首页">Home</a>
-              <a href="/features/" data-zh="产品功能">Features</a>
               <a href="/changelog/" data-zh="更新日志">Changelog</a>
               <a href="/partners" data-zh="推广合伙人" aria-current={/^\/partners\/?$/.test(Astro.url.pathname)?"page":undefined}>Partners</a>
               <a href="/momentum-terminal" data-zh="势能分析">Momentum Analytics</a>

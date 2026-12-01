@@ -14,5 +14,10 @@ test("creator toolkit shares bilingual registry and updates across routes",()=>{
  assert.match(read("pages/faq.astro"),/洞察功能常见问题/);
  assert.match(read("pages/privacy.astro"),/不将这些洞察数据上传至服务器/);
  assert.ok(read("pages/pricing.astro").includes('href="/features/"'));
- assert.ok(read("layouts/Base.astro").includes('!isAdminPage && <a class="toolkit-nav"'));
+ const layout=read("layouts/Base.astro");
+ const header=layout.slice(layout.indexOf('<header class="site-header">'),layout.indexOf("</header>"));
+ const footer=layout.slice(layout.indexOf('<footer class="footer">'),layout.indexOf("</footer>"));
+ assert.ok(!header.includes('href="/features/"'),"Features must not crowd either navigation");
+ assert.ok(footer.includes('href="/features/"'),"Footer retains feature discovery");
+ assert.ok(read("pages/index.astro").includes('href="/features/"'),"Home retains feature discovery");
 });

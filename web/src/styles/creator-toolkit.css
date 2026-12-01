@@ -24,8 +24,6 @@
 .public-refresh .toolkit-update time {font-size:12px;color:var(--xrh-muted);}
 .public-refresh .toolkit-context {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:22px 0;font-size:13px;color:var(--xrh-muted);}
 .public-refresh .toolkit-context a {color:var(--xrh-brand-text);font-weight:700;}
-.public-refresh .toolkit-nav {font-weight:750;color:var(--xrh-brand-text);order:-1;}
-.public-refresh .toolkit-nav[aria-current="page"] {text-decoration:underline;text-underline-offset:5px;}
 .public-refresh .toolkit-hero-device {min-height:0;padding:14px;display:block;}
 .public-refresh .momentum-v2-copy h1 {font-size:clamp(2.6rem,4.4vw,4.2rem);overflow-wrap:anywhere;}
 .public-refresh .toolkit-demo {display:grid;gap:10px;min-width:0;padding:16px;border:1px solid #26395b;border-radius:18px;background:#101b32;color:#edf3ff;text-align:start;box-shadow:0 20px 45px #17233c20;}
@@ -42,6 +40,5 @@
 .public-refresh .toolkit-data b {font-size:17px;color:#b3d6ff;}
 .public-refresh .toolkit-draft {background:#252f50;}
 .public-refresh .toolkit-tones {margin-top:8px;color:#c0ccff;}
-@media(min-width:821px) and (max-width:1390px){.public-refresh .header-inner{flex-wrap:wrap;gap:10px;padding-block:10px;}.public-refresh .header-inner > .nav{order:3;width:100%;justify-content:center;flex-wrap:wrap;gap:18px;}.public-refresh .header-actions{margin-left:auto;}}
 @media(max-width:820px){.public-refresh .toolkit-detail{grid-template-columns:minmax(0,1fr);gap:22px;}.public-refresh .toolkit-guide-grid,.public-refresh .toolkit-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.public-refresh .toolkit-wide{grid-column:span 2;}}
 @media(max-width:520px){.public-refresh .toolkit-grid,.public-refresh .toolkit-guide-grid,.public-refresh .toolkit-update{grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-wide{grid-column:auto;}.public-refresh .toolkit-demo{padding:10px;}.public-refresh .toolkit-post,.public-refresh .toolkit-insight,.public-refresh .toolkit-draft{padding:10px;}.public-refresh .toolkit-hero-device{padding:8px;}.public-refresh .toolkit-data b{font-size:14px;}.public-refresh .momentum-v2-copy h1{font-size:clamp(2.15rem,8.8vw,3.1rem);}}
