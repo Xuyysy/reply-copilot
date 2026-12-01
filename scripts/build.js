@@ -43,6 +43,9 @@ if (packagedChannel) {
   if (channel === "staging") {
     manifest.background.service_worker = "staging/service-worker.js";
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
+    manifest.content_scripts[0].js.push("staging/insights/bootstrap.js");
+    manifest.content_scripts.push({matches:["https://x.com/*","https://twitter.com/*"],js:["staging/insights/page-source.js"],run_at:"document_start",world:"MAIN"});
+    manifest.web_accessible_resources.push({resources:["staging/insights/runtime.js","staging/insights/relationships.js","staging/insights/metrics.js","staging/insights/preferences.js","staging/insights/page-client.js","staging/insights/presentation.js"],matches:["https://x.com/*","https://twitter.com/*"]});
   }
   const bindingOrigin = channel === "production" ? "https://app.x-reply-helper.top" : "https://staging.x-reply-helper.top";
   if (websiteUrl === bindingOrigin) manifest.externally_connectable = {matches:[`${bindingOrigin}/*`]};
