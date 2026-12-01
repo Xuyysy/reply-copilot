@@ -3,6 +3,7 @@ import Base from "../layouts/Base.astro";
 import ProductDemo from "../components/home/ProductDemo.astro";
 import FeatureGrid from "../components/home/FeatureGrid.astro";
 import LatestUpdates from "../components/home/LatestUpdates.astro";
+import {updates} from "../data/features";
 ---
 <Base title="X 创作者智能增长工具箱" titleEn="Intelligent toolkit for X creators" description="发现值得回复的帖子、了解账号、生成 AI 回复，并探索互动势能。">
   <!-- First fold: product value; founder research remains a dedicated section. -->
@@ -11,7 +12,7 @@ import LatestUpdates from "../components/home/LatestUpdates.astro";
       <div class="momentum-v2-eyebrow">
         <span class="momentum-v2-pulse" aria-hidden="true"></span>
         <span>X REPLY HELPER / CREATOR TOOLKIT</span>
-        <a class="momentum-v2-pro" href="/changelog/">v0.3.25</a>
+        <a class="momentum-v2-pro" href="/changelog/">v{updates[0].version}</a>
       </div>
       <div class="momentum-v2-grid">
         <div class="momentum-v2-copy">
