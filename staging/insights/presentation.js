@@ -21,7 +21,7 @@ export const METRIC_LEGEND=Object.freeze([
  ["传播倍数","传播倍数","浏览量 ÷ 作者粉丝数；不是非粉丝浏览比例。"],
  ["收藏率 / 转发率 / 评论率","细分互动率","对应公开互动次数 ÷ 浏览量；缺少数据不计算。"],
  ["≈","近似值","原始数据有舍入或采用估算时使用。"],
- ["⋯","更多信息","空间不足时缩为此符号；悬停查看实际关系及指标。"],
+ ["完整标签","完整显示","关系、热度信号、流速、倍数和粉丝数按可用数据完整显示；空间不足时紧凑或换行，悬停查看详情。"],
  ["资料","账号资料","有注册时间或关注数等信息，但没有可展示的粉丝数。"],
  ["粉关比","粉丝关注比","粉丝数量 ÷ 关注数量。"],
  ["可见互动率","可见互动率","回复、点赞、转发、书签总数 ÷ 浏览量；不含引用。"],
@@ -30,11 +30,16 @@ export const METRIC_LEGEND=Object.freeze([
 ]);
 export function relationStyle(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return {color:row?.[3]??"#475569",background:row?.[4]??"#e5e7eb"};}
 export function relationIntroduction(symbol){const row=RELATION_LEGEND.find(r=>r[0]===symbol);return row?row[0]+" "+row[1]+"\n"+row[2]:"";}
-export function badgeStyle(symbol){const colors=relationStyle(symbol);return "display:inline-block;vertical-align:middle;flex:0 0 auto;white-space:nowrap;font-size:12px;font-weight:650;line-height:1.1;max-width:96px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin-inline-start:3px;padding:1px 4px;border:0;border-radius:5px;cursor:pointer;color:"+colors.color+";background-color:"+colors.background+";";}
+export function badgeStyle(symbol,mode="inline"){const colors=relationStyle(symbol);
+ const common="vertical-align:middle;flex:0 0 auto;font-weight:650;line-height:1.2;box-sizing:border-box;overflow:visible;text-overflow:clip;border:0;border-radius:5px;cursor:pointer;color:"+colors.color+";background-color:"+colors.background+";";
+ if(mode==="row")return common+"display:block;width:max-content;max-width:100%;white-space:normal;align-self:flex-start;font-size:12px;margin:2px 0;padding:2px 4px;";
+ if(mode==="compact")return common+"display:inline-block;white-space:nowrap;font-size:11px;max-width:none;margin-inline-start:2px;padding:1px 2px;";
+ return common+"display:inline-block;white-space:nowrap;font-size:12px;max-width:none;margin-inline-start:3px;padding:1px 4px;";
+}
 // Render independent hit regions, preserving the exact original text/width.
 export function renderHelpParts(doc,node,value,symbol,hotKind){
  node.replaceChildren();
- const append=(text,topic)=>{const part=doc.createElement("span");part.textContent=text;part.dataset.helpTopic=topic;node.append(part);};
+ const append=(text,topic)=>{const part=doc.createElement("span");part.textContent=text;part.dataset.helpTopic=topic;part.style.cssText="display:inline-block;white-space:nowrap;vertical-align:baseline;";node.append(part);};
  for(const [i,word] of value.split(" ").entries()){
   if(i)node.append(doc.createTextNode(" "));
   if(word===symbol&&Object.hasOwn(RELATION_TOPICS,word)){append(word,RELATION_TOPICS[word]);continue;}

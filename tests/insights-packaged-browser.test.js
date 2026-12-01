@@ -18,7 +18,7 @@ test("packaged Staging insights use restricted preferences and one inline badge 
   assert.ok((await status()).includes("ready"));
   const hover=await evaluate('(()=>{const n=document.querySelector(".xrh-insight-v1");n.dispatchEvent(new PointerEvent("pointerenter",{pointerType:"mouse"}));const t=document.querySelector(".xrh-insight-tooltip-v2");const r=t?.getBoundingClientRect();return !!t&&!n.hasAttribute("title")&&t.textContent.includes("对方关注了你，但你没有关注对方")&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()');assert.equal(hover,true);
   await evaluate('document.querySelector(".xrh-insight-v1").dispatchEvent(new PointerEvent("pointerleave",{pointerType:"mouse"}));true');assert.equal(await evaluate('!document.querySelector(".xrh-insight-tooltip-v2")'),true);
-  assert.equal(await evaluate('document.querySelector(".xrh-insight-v1").getBoundingClientRect().width<=96'),true);
+  assert.equal(await evaluate('(()=>{const n=document.querySelector(".xrh-insight-v1");return n.scrollWidth<=n.clientWidth+1&&getComputedStyle(n).textOverflow==="clip"})()'),true);
   const set=enabled=>evaluateExtension('chrome.storage.local.set({"xrh.insights.settings.v1":{relationships:'+enabled+',accounts:false,posts:false}}).then(()=>true)');
   await set(false);await wait('!document.querySelector(".xrh-insight-v1")');
   await set(true);await wait('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label").includes("他关注我")');

@@ -72,21 +72,39 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const activate=(e,topic)=>{e.preventDefault();e.stopPropagation();if(!e.isTrusted)return;tooltip.hide();openInsightHelp(api,validHelpTopic(topic)?topic:"overview");};
   node.addEventListener("click",e=>activate(e,e.target?.closest?.("[data-help-topic]")?.dataset.helpTopic));
   node.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&!e.repeat)activate(e,"overview");});
-  node.style.cssText=badgeStyle(symbol);if(signal)node.style.boxShadow="inset 0 0 0 1px #b85c12";
-  const variants=[short,[symbol,signal].filter(Boolean).join(" "),signal,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
-  for(const host of hosts(name,surface)){
+  renderHelpParts(doc,node,short,symbol,hotKind);
+  const style=mode=>{node.dataset.kind=mode;node.style.cssText=badgeStyle(symbol,mode);if(signal)node.style.boxShadow="inset 0 0 0 1px #b85c12";};
+  const commit=host=>{marks.set(key,{node,short,detail,surface,host,symbol,signal,hotKind,signature:layoutSignature(host,surface)});};
+  const within=(r,b)=>r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1;
+  const complete=(limit)=>{
+   const b=node.getBoundingClientRect();
+   if(b.width<=0||b.height<=0||!within(b,limit)||node.scrollWidth>node.clientWidth+1||node.scrollHeight>node.clientHeight+1)return false;
+   if(![...node.children].every(n=>within(n.getBoundingClientRect(),b)))return false;
+   for(let n=node.parentElement;n&&surface.contains(n);n=n.parentElement){const cs=win.getComputedStyle(n),r=n.getBoundingClientRect();if(/hidden|clip|auto|scroll/.test(cs.overflowX)&&(b.left<r.left-1||b.right>r.right+1))return false;if(/hidden|clip|auto|scroll/.test(cs.overflowY)&&(b.top<r.top-1||b.bottom>r.bottom+1))return false;}
+   return true;
+  };
+  const candidates=hosts(name,surface);
+  for(const mode of ["inline","compact"])for(const host of candidates){
    const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
    if(before.width<=0||hostBefore.width<=0)continue;
    const children=[...host.children].filter(x=>!x.matches("."+MARK)).slice(0,24).map(x=>({node:x,rect:x.getBoundingClientRect()}));
-   for(const value of variants){
-    renderHelpParts(doc,node,value,symbol,hotKind);host.append(node);
-    const after=surface.getBoundingClientRect(),hostAfter=host.getBoundingClientRect(),badge=node.getBoundingClientRect();
-    // If inserting the badge wraps text, expands its row/card, or steals
-    // native child width, remove it and try a shorter representation.
-    const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
-    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signal,hotKind,signature:layoutSignature(host,surface)});return;}
-    node.remove();
-   }
+   style(mode);host.append(node);
+   const after=surface.getBoundingClientRect(),hostAfter=host.getBoundingClientRect(),badge=node.getBoundingClientRect();
+   const safe=complete(before)&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1&&(r.right<=badge.left+1||r.left>=badge.right-1||r.bottom<=badge.top+1||r.top>=badge.bottom-1);});
+   if(safe){commit(host);return;}node.remove();
+  }
+  // Only insert into a real vertical flow, without modifying native styles.
+  for(let header=name;header&&header!==surface;header=header.parentElement){
+   const host=header.parentElement;if(!host||!surface.contains(host)||host.closest('a,button,[role="button"]'))continue;
+   const cs=win.getComputedStyle(host),hs=win.getComputedStyle(header);
+   if(!(cs.display==="block"||cs.display==="flow-root"||((cs.display==="flex"||cs.display==="inline-flex")&&cs.flexDirection==="column"))||hs.position==="absolute"||hs.position==="fixed")continue;
+   const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect(),headBefore=header.getBoundingClientRect();
+   if(before.width<=0||hostBefore.width<=0||headBefore.width<=0)continue;
+   const children=[...host.children].filter(x=>!x.matches("."+MARK)).slice(0,24).map(x=>({node:x,rect:x.getBoundingClientRect()}));
+   style("row");header.after(node);
+   const after=surface.getBoundingClientRect(),hostAfter=host.getBoundingClientRect(),badge=node.getBoundingClientRect(),headAfter=header.getBoundingClientRect();
+   const safe=complete(after)&&within(badge,hostAfter)&&after.width<=before.width+1&&hostAfter.width<=hostBefore.width+1&&badge.top>=headAfter.bottom-1&&after.height>=before.height-1&&after.height<=before.height+badge.height+32&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&(r.right<=badge.left+1||r.left>=badge.right-1||r.bottom<=badge.top+1||r.top>=badge.bottom-1);});
+   if(safe){commit(host);return;}node.remove();
   }
  }
  function shortRelation(r){
@@ -122,7 +140,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const pace=metric.pace!==null&&metric.pace>=3?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
   const signal=[signals.hot?"🔥":"",signals.priority?"⚡":""].join("");
   const multiple=signals.hotKind==="relative"?baseline.multiple.toFixed(1)+"×":signals.hotKind==="breakout"?(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(1)+"×粉":"";
-  return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal,hotKind:signals.hotKind};
+  return {detail:parts.join("\n"),short:[signal,pace,multiple].filter(Boolean).join(" "),signal,hotKind:signals.hotKind};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -151,7 +169,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);
    const post=observed?postDisplay(observed.facts,observed.metric,history.compare(observed.facts),observed.facts.author===s.handle?account?.followers:null):null;
    const symbol=settings.relationships?shortRelation(r):"";
-   const short=[symbol,post?.signal?post.short:"",account?.followers?countLabel(account.followers):"",post?.signal?"":post?.short??""].filter(Boolean).join(" ");
+   const short=[symbol,post?.short??"",account?.followers?countLabel(account.followers):""].filter(Boolean).join(" ");
    const detail=[relationIntroduction(symbol)||relation,data,post?.detail??""].filter(Boolean).join("\n");
    mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol,post?.signal??"",post?.hotKind??null);
   }
