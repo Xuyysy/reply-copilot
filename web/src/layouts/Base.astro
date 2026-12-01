@@ -1,6 +1,7 @@
 ---
 import "../styles/global.css";
-const { title = "x-Reply-Helper", titleEn = title, description = "x-Reply-Helper 让每条 X 回复更像你自己。" } = Astro.props;
+import "../styles/creator-toolkit.css";
+const { title = "x-Reply-Helper", titleEn = title, description = "x-Reply-Helper · 专为 X 创作者打造的智能增长工具箱。" } = Astro.props;
 const pageTitle = `${title} · x-Reply-Helper`;
 const isAdminPage = Astro.url.pathname.startsWith("/admin");
 const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
@@ -35,6 +36,7 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
       <div class="container header-inner">
         <a class="brand" href="/" aria-label="x-Reply-Helper home"><img class="brand-mark" src="/favicon.svg" alt="" />x-Reply-Helper</a>
         <nav data-site-navigation class="nav" aria-label="Main navigation">
+          {!isAdminPage && <a class="toolkit-nav" href="/features/" aria-current={Astro.url.pathname.startsWith("/features")?"page":undefined}><span data-zh="产品功能">Features</span></a>}
           <a data-nav-id="x" data-site-link="xProfileUrl" aria-disabled="true"><span data-zh="我的 X">My X</span></a>
           <a data-nav-id="install" data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install</span></a>
           <a data-nav-id="guide" href="/guide" data-astro-prefetch="hover"><span data-zh="使用指南">Guide</span></a>
@@ -56,6 +58,8 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
             </summary>
             <nav class="mobile-nav-list" aria-label="Mobile navigation">
               <a href="/" data-zh="首页">Home</a>
+              <a href="/features/" data-zh="产品功能">Features</a>
+              <a href="/changelog/" data-zh="更新日志">Changelog</a>
               <a href="/partners" data-zh="推广合伙人" aria-current={/^\/partners\/?$/.test(Astro.url.pathname)?"page":undefined}>Partners</a>
               <a href="/momentum-terminal" data-zh="势能分析">Momentum Analytics</a>
               <a data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install extension</span></a>
@@ -76,8 +80,10 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
     <main id="site-main"><slot /></main>
     <footer class="footer">
       <div class="container footer-inner">
-        <span>© {new Date().getFullYear()} x-Reply-Helper · <span data-site-text="footerText" data-zh="AI 回复草稿，由你决定是否发送">AI drafts. You decide what to send.</span></span>
+        <span>© {new Date().getFullYear()} x-Reply-Helper · <span data-site-text="footerText" data-zh="X 创作者工具箱 · 由你决定如何互动">Creator toolkit for X · You decide how to engage.</span></span>
         <div class="footer-links">
+          {!isAdminPage && <a href="/features/" data-zh="产品功能">Features</a>}
+          {!isAdminPage && <a href="/changelog/" data-zh="更新日志">Changelog</a>}
           <a href="/privacy"><span data-zh="隐私">Privacy</span></a>
           <a href="/terms"><span data-zh="条款">Terms</span></a>
           <a href="/refunds"><span data-zh="退款">Refunds</span></a>

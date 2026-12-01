@@ -23,7 +23,7 @@ function staticFixture(route) {
     + safeBody + '<script>window.momentumReady=true</script></html>';
 }
 
-const routes = ["index", "guide", "login", "account", "faq", "feedback", "pricing", "checkout", "privacy", "terms", "refunds", "partners"];
+const routes = ["index", "guide", "login", "account", "faq", "feedback", "pricing", "checkout", "privacy", "terms", "refunds", "partners", "features", "features/ai-reply", "features/account-insights", "features/post-insights", "features/creator-momentum", "changelog"];
 
 test("real built user pages fit phone, tablet and desktop viewports", { timeout: 180_000 }, async () => {
   for (const route of routes) {
@@ -45,7 +45,8 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
         assert.equal(await evaluate('document.querySelector(".partner-nav-entry").getAttribute("aria-current")'), "page");
       }
       if (route === "index") {
-        assert.equal(await evaluate('Boolean(document.querySelector("#creator-momentum .momentum-v2-chart"))'), true);
+        assert.equal(await evaluate('Boolean(document.querySelector("#creator-momentum .toolkit-demo") && document.querySelector("#momentum-framework .momentum-curve"))'), true);
+        assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),4);
         assert.match(await evaluate('document.querySelector(".momentum-signature").dataset.zh'), /互动是蓄势/);
       }
       if (route === "faq") {

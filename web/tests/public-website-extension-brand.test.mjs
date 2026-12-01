@@ -52,35 +52,27 @@ test("home preserves dynamic account, package, CMS and bilingual momentum story"
   assert.match(home, /role="img"/);
 });
 
-test("momentum-first first-fold replaces generic reply hero while retaining CMS and pricing", () => {
+test("toolkit-first homepage preserves founder research, account CTA, pricing and feature registry", () => {
   const firstFold = home.indexOf('<section id="creator-momentum" class="momentum-v2-landing"');
-  const replySection = home.indexOf('id="reply-assistant"');
-  const formerGenericHero = home.indexOf('class="container hero home-hero"');
+  const features = home.indexOf('id="product-features"');
+  const reply = home.indexOf('id="reply-assistant"');
   const research = home.indexOf('id="momentum-framework"');
-  assert.ok(firstFold > 0 && firstFold < replySection, "Founder framework should lead the homepage");
-  assert.ok(replySection < formerGenericHero && formerGenericHero < research, "Reply assistant becomes a secondary product showcase");
-  assert.equal((home.match(/id="creator-momentum"/g) || []).length, 1);
-  assert.match(home, /id="momentum-v2-title"/);
-  assert.match(home, /momentum-v2-chart/);
-  // Both core capabilities need to be present in the FIRST visual workspace,
-  // not one full-screen promotional hero followed by the other.
-  const firstFoldEnd = home.indexOf('id="reply-assistant"');
-  const firstFoldSource = home.slice(firstFold, firstFoldEnd);
-  assert.match(firstFoldSource, /momentum-v2-reply-module/);
-  assert.match(firstFoldSource, /AI REPLY ASSISTANT/);
-  assert.match(firstFoldSource, /data-zh="示意草稿 · 由你确认发送"/);
-  assert.match(firstFoldSource, /data-zh="AI 回复助手 · 实用功能"/);
-  assert.match(firstFoldSource, /href="\/account\/" data-reply-assistant-cta class="button momentum-v2-primary"/);
-  assert.doesNotMatch(firstFoldSource, /href="\/login\?mode=register" class="button momentum-v2-primary"/);
-  assert.match(firstFoldSource, /href="#momentum-framework" class="button secondary momentum-v2-secondary"/);
-
-  assert.match(home, /数据/); // research copy is retained with the narrative below
-  assert.match(home, /data-site-text="homeTitle"/);
+  assert.ok(firstFold>0&&firstFold<features&&features<reply&&reply<research);
+  assert.ok(home.slice(firstFold,features).includes("<ProductDemo/>"));
+  assert.match(home.slice(firstFold,features), /data-reply-assistant-cta/);
+  assert.match(home.slice(firstFold,features), /href="#product-features"/);
+  assert.ok(home.includes("<FeatureGrid/>"));
+  assert.ok(home.includes("<LatestUpdates limit={2}/>"));
   assert.match(home, /data-account-cta/);
   assert.match(home, /renderFeaturedPackages/);
-  assert.match(home, /\/v1\/packages/);
-  const layout = read("web/src/layouts/Base.astro");
-  assert.match(layout, /!isAdminPage && <a data-nav-id="momentum-terminal" class="momentum-terminal-entry"/);
-  assert.match(site, /\.public-refresh \.momentum-v2-landing/);
-  assert.match(site, /\.public-refresh \.momentum-v2-device/);
+  assert.ok(home.includes("/v1/packages"));
+  assert.match(home, /互动是蓄势，临界是信号，原创是释放。/);
+  assert.ok(layout.includes('data-nav-id="momentum-terminal"'));
+  assert.ok(layout.includes('href="/features/"'));
+  assert.ok(layout.includes('href="/changelog/"'));
+  const demo=read("web/src/components/home/ProductDemo.astro");
+  assert.match(demo,/虚构示例/);
+  assert.ok(demo.includes("↔ 🔥⚡ 216/m"));
+  assert.match(demo,/由你确认发送/);
+  assert.ok(read("web/src/styles/creator-toolkit.css").includes(".public-refresh .toolkit-grid"));
 });
