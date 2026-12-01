@@ -5,7 +5,7 @@ export function mountInsightSettings({doc,api,notify=()=>{}}){
  const section=doc.createElement("section");section.id="xrh-insights-settings";
  const heading=doc.createElement("h3");heading.textContent="账号与帖子洞察";const intro=doc.createElement("p");intro.className="muted";intro.textContent="极简显示：每条帖子最多一个短标签，悬停查看详情。开启功能时，仅在当前标签页读取 X 已显示及已加载的相关用户/帖子字段（包括正常网页响应的本地副本），不额外请求 X、不上传、不持久保存，关闭全部开关即停止。";section.append(heading,intro);
  const inputs={};let alive=true,busy=false,current=null;
- for(const [key,title,desc] of [["relationships","显示全站双向关注关系","缺少证据时显示未知；不自动访问账号。"],["accounts","显示账号基础洞察","粉丝数、关注数、粉关比、注册时间；仅使用当前 X 页面已加载资料。"],["posts","显示帖子流量洞察","平均流速、公开互动率、浏览回复比与早期互动机会；数据不足不评分。"]]){
+ for(const [key,title,desc] of [["relationships","显示全站双向关注关系","缺少证据时显示未知；不自动访问账号。"],["accounts","显示账号基础洞察","粉丝数、关注数、粉关比、注册时间；仅使用当前 X 页面已加载资料。"],["posts","显示帖子流量洞察","平均流速、互动率、传播倍数、相对爆款及优先回复提示；仅在当前标签页积累可比观察样本，数据不足不评分。"]]){
   const row=doc.createElement("label");row.className="toggle-row";const text=doc.createElement("span"),strong=doc.createElement("strong"),note=doc.createElement("small"),input=doc.createElement("input");strong.textContent=title;note.textContent=desc;text.append(strong,note);input.type="checkbox";input.id="xrh-insight-"+key;input.checked=true;input.disabled=true;inputs[key]=input;row.append(text,input);section.append(row);
   input.addEventListener("change",async()=>{if(!alive||busy||!current)return;busy=true;lock(true);try{current=await writeSettings(api,{...current,[key]:input.checked});notify("洞察设置已保存。");}catch{notify("洞察设置保存失败。",true);}finally{if(alive){render();lock(false);}busy=false;}});
  }

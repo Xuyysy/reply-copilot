@@ -28,3 +28,35 @@ export function joinedLabel(raw,now=Date.now()){
  if(en){const names=["january","february","march","april","may","june","july","august","september","october","november","december"];m=names.findIndex(x=>x===en[1].toLowerCase()||x.slice(0,3)===en[1].toLowerCase())+1;y=Number(en[2]);}else if(zh){y=Number(zh[1]);m=Number(zh[2]);}
  if(!(y>=2006&&m>=1&&m<=12))return null;const date=Date.UTC(y,m-1,1);if(date>now)return null;return {year:y,month:m};
 }
+
+const HISTORY_TTL=2*60*60*1000;
+const exactCount=n=>valid(n)&&!n.approx;
+function comparableAge(a,b){return a>=5&&b>=5&&a<=1440&&b<=1440&&a/b>=0.8&&a/b<=1.25;}
+// Only observations already made in this tab, never an account-wide claim.
+export function createObservedBaseline(){
+ const rows=new Map();
+ return {clear(){rows.clear();},observe(facts){
+  const {id,author,views,createdAt,now}=facts,age=(now-createdAt)/60000;
+  if(typeof id!=="string"||!/^\d{1,25}$/.test(id)||typeof author!=="string"||!Number.isFinite(now)||!Number.isFinite(createdAt)||!exactCount(views)||!comparableAge(age,age))return;
+  for(const [k,v] of rows)if(now-v.at>HISTORY_TTL||now<v.at)rows.delete(k);
+  rows.delete(id);rows.set(id,{id,author,views:views.value,age,at:now});
+  while(rows.size>500)rows.delete(rows.keys().next().value);
+ },compare(facts){
+  const {id,author,views,createdAt,now}=facts,age=(now-createdAt)/60000;
+  if(!author||!exactCount(views)||!Number.isFinite(now)||!Number.isFinite(createdAt)||!comparableAge(age,age))return {multiple:null,median:null,samples:0};
+  const counts=[...rows.values()].filter(r=>r.id!==id&&r.author===author&&now-r.at>=0&&now-r.at<=HISTORY_TTL&&comparableAge(age,r.age)).map(r=>r.views).sort((a,b)=>a-b);
+  const n=counts.length;if(n<5)return {multiple:null,median:null,samples:n};
+  const m=Math.floor(n/2),median=n%2?counts[m]:(counts[m-1]+counts[m])/2;
+  return {multiple:median>=100?views.value/median:null,median,samples:n};
+ }};
+}
+export function deriveReplySignals(facts,metrics,baseline,followers){
+ const age=(facts.now-facts.createdAt)/60000,v=valid(facts.views)?facts.views.value:null,r=valid(facts.replies)?facts.replies.value:null;
+ const propagation=v!==null&&valid(followers)&&followers.value>0?v/followers.value:null;
+ const rate=n=>v!==null&&v>=100&&valid(n)?{value:n.value/v,approx:Boolean(n.approx||facts.views.approx)}:null;
+ const hot=Number.isFinite(age)&&age>=5&&age<=1440&&exactCount(facts.views)&&v>=1000&&baseline?.samples>=5&&Number.isFinite(baseline.multiple)&&baseline.multiple>=3;
+ const lowCompetition=r!==null&&exactCount(facts.replies)&&r<=30&&(r===0||v/r>=100);
+ const moving=metrics.recent!==null?metrics.recent>=50:metrics.pace!==null&&metrics.pace>=50;
+ const priority=Boolean(metrics.opportunity||(hot&&age<=180&&lowCompetition&&moving));
+ return {hot:Boolean(hot),priority,propagation,propagationApprox:Boolean(facts.views?.approx||followers?.approx),bookmarkRate:rate(facts.bookmarks),repostRate:rate(facts.reposts),replyRate:rate(facts.replies)};
+}

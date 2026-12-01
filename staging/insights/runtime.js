@@ -2,7 +2,7 @@ import {subscribeSettings} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
-import {parseCount,derivePostMetrics,countLabel,joinedLabel} from "./metrics.js";
+import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
 const blocked='[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."],[data-testid="UserDescription"]';
 const owned=(node,article)=>node.closest("article")===article&&!node.closest(blocked)&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(node,article);
@@ -34,13 +34,14 @@ function postFacts(article,now){
  const views=oneCount(own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'));
  const times=own("time[datetime]").filter(n=>{const a=n.closest("a[href]");try{return new URL(a.href).pathname.endsWith("/status/"+identity.statusId);}catch{return false;}});
  const createdAt=times.length===1?Date.parse(times[0].getAttribute("datetime")):NaN;
- return {id:identity.statusId,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a')),bookmarks:get("bookmark","bookmark"),createdAt,now};
+ let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
+ return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a')),bookmarks:get("bookmark","bookmark"),createdAt,now};
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
- const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win);
+ const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline();
  function report(value){try{onStatus(value);}catch{}}
- function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();page.clear();}
+ function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();history.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -59,16 +60,16 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const r=surface.getBoundingClientRect(),h=host.getBoundingClientRect();
   return [r.width,r.height,h.width,h.height,...[...host.children].filter(n=>!n.matches("."+MARK)).slice(0,24).flatMap(n=>{const b=n.getBoundingClientRect();return [b.width,b.height,b.top-h.top,b.left-h.left];})].map(x=>Math.round(x*2)/2).join(",");
  }
- function mark(key,name,surface,short,detail,live,symbol=""){
+ function mark(key,name,surface,short,detail,live,symbol="",signal=""){
   if(!detail||!short)return;
   live.add(key);let entry=marks.get(key);
-  if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
+  if(entry&&entry.node.isConnected&&entry.short===short&&entry.symbol===symbol&&entry.signal===signal&&entry.surface===surface&&entry.node.parentElement===entry.host&&entry.signature===layoutSignature(entry.host,surface)){
    if(entry.detail!==detail){entry.detail=detail;entry.node.setAttribute("aria-label",detail);tooltip.refresh(entry.node);}return;
   }
   if(entry)tooltip.detach(entry.node);marks.delete(key);
   const node=doc.createElement("span");node.className=MARK;node.dataset.kind="compact";node.setAttribute("aria-label",detail);node.setAttribute("role","note");tooltip.attach(node);
-  node.style.cssText=badgeStyle(symbol);
-  const variants=[short,symbol,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
+  node.style.cssText=badgeStyle(symbol);if(signal)node.style.boxShadow="inset 0 0 0 1px #b85c12";
+  const variants=[short,[symbol,signal].filter(Boolean).join(" "),symbol,signal,"⋯"].filter(Boolean).filter((x,i,all)=>all.indexOf(x)===i);
   for(const host of hosts(name,surface)){
    const before=surface.getBoundingClientRect(),hostBefore=host.getBoundingClientRect();
    if(before.width<=0||hostBefore.width<=0)continue;
@@ -79,7 +80,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
     // If inserting the badge wraps text, expands its row/card, or steals
     // native child width, remove it and try a shorter representation.
     const safe=badge.width>0&&badge.height>0&&after.height<=before.height+1&&after.width<=before.width+1&&hostAfter.height<=hostBefore.height+1&&badge.right<=before.right+1&&badge.bottom<=before.bottom+1&&children.every(({node,rect})=>{const r=node.getBoundingClientRect();return r.width>=rect.width-1&&r.height<=rect.height+1&&Math.abs(r.top-rect.top)<=1;});
-    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signature:layoutSignature(host,surface)});return;}
+    if(safe){marks.set(key,{node,short,detail,surface,host,symbol,signal,signature:layoutSignature(host,surface)});return;}
     node.remove();
    }
   }
@@ -99,14 +100,23 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   for(const k of ["views","replies","likes","reposts","bookmarks"]){const n=exact(loaded[k]);if(!n)continue;if(!out[k]||(out[k].approx&&Math.abs(out[k].value-n.value)<=Math.max(1,out[k].value*0.05)))out[k]=n;}
   if(!Number.isFinite(out.createdAt)&&Number.isSafeInteger(loaded.createdAt))out.createdAt=loaded.createdAt;return out;
  }
- function postDisplay(facts,metric){
+ function postDisplay(facts,metric,baseline,followers){
+  const signals=deriveReplySignals(facts,metric,baseline,followers);
   const parts=[];if(metric.pace!==null)parts.push("平均 "+(facts.views.approx?"≈":"")+Math.round(metric.pace)+" 浏览/分钟");
   if(metric.recent!==null)parts.push("观察增速 "+Math.round(metric.recent)+"/分钟");
   if(metric.rate!==null)parts.push("可见互动率 "+(metric.approx?"≈":"")+(metric.rate*100).toFixed(1)+"%");
   if(metric.ratio!==null)parts.push("浏览/回复 "+(metric.ratioApprox?"≈":"")+Math.round(metric.ratio));else if(facts.replies?.value===0&&facts.views)parts.push("0 回复");
   if(metric.opportunity)parts.push("⚡ 早期互动机会：浏览较快、回复较少（参考）");
+  if(baseline.multiple!==null)parts.push("相对爆款倍数 "+baseline.multiple.toFixed(1)+"×（同作者、相近发布时长的 "+baseline.samples+" 条本地观察帖子；中位数 "+baseline.median+" 浏览）");
+  else parts.push("相对爆款倍数：可比样本不足或基准不可用（至少 5 条其他帖子）");
+  if(signals.propagation!==null)parts.push("传播倍数 "+(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(2)+"×（浏览量 ÷ 粉丝数）");
+  for(const [name,value] of [["收藏率",signals.bookmarkRate],["转发率",signals.repostRate],["评论率",signals.replyRate]])if(value)parts.push(name+" "+(value.approx?"≈":"")+(value.value*100).toFixed(2)+"%");
+  if(signals.hot)parts.push("🔥 相对爆款：浏览量达到本地可比中位数的 3 倍以上");
+  if(signals.priority)parts.push("⚡ 优先考虑回复：较新、浏览较快且回复较少；仅供参考，不保证曝光");
   const pace=metric.pace!==null&&metric.pace>=10?countLabel({value:Math.round(metric.pace),approx:Boolean(facts.views?.approx)})+"/m":"";
-  return {detail:parts.join("\n"),short:[metric.opportunity?"⚡":"",pace].filter(Boolean).join(" ")};
+  const signal=[signals.hot?"🔥":"",signals.priority?"⚡":""].join("");
+  const multiple=signals.hot?baseline.multiple.toFixed(1)+"×":"";
+  return {detail:parts.join("\n"),short:[signal,multiple||pace].filter(Boolean).join(" "),signal};
  }
  function sync(){
   if(disposed||!Object.values(settings).some(Boolean))return;
@@ -118,7 +128,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const posts=new Map(),postIds=[];
   if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const facts=mergePost(raw,page.post(raw.id));const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
     if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
-    posts.set(article,postDisplay(facts,metric));
+    history.observe(facts);posts.set(article,{facts,metric});
   }}
   if(settings.accounts||settings.relationships){
    for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[];rows.push(readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile}));relations.set(s.handle,rows);}
@@ -129,17 +139,19 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
    const account=settings.accounts?{...accounts.get(s.handle)}:null;
    if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
-   const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),post=posts.get(s.surface);posts.delete(s.surface);
+   const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);
+   const post=observed?postDisplay(observed.facts,observed.metric,history.compare(observed.facts),observed.facts.author===s.handle?account?.followers:null):null;
    const symbol=settings.relationships?shortRelation(r):"";
-   const short=[symbol,account?.followers?countLabel(account.followers):"",post?.short??""].filter(Boolean).join(" ");
+   const short=[symbol,post?.signal?post.short:"",account?.followers?countLabel(account.followers):"",post?.signal?"":post?.short??""].filter(Boolean).join(" ");
    const detail=[relationIntroduction(symbol)||relation,data,post?.detail??""].filter(Boolean).join("\n");
-   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol);
+   mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol,post?.signal??"");
   }
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
-  for(const [article,post] of posts){
+  for(const [article,observed] of posts){
+   const post=postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
-   if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live);
+   if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal);
   }
   for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){tooltip.detach(entry.node);marks.delete(key);}
   report(marks.size?"ready":live.size?"no_fit":surfaces.length?"no_evidence":"no_surfaces");

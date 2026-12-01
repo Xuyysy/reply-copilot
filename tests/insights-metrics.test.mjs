@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseCount,derivePostMetrics,joinedLabel,countLabel} from "../staging/insights/metrics.js";
+import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals} from "../staging/insights/metrics.js";
 test("count parsing preserves rounded estimates and refuses ambiguity",()=>{
  assert.deepEqual(parseCount("12,800 Followers"),{value:12800,approx:false});
  assert.deepEqual(parseCount("1.2万 粉丝"),{value:12000,approx:true});
@@ -26,4 +26,22 @@ test("average, interval, public interaction ratio and opportunity are distinct",
  const approximateLikes=derivePostMetrics({...v,likes:{value:100,approx:true}});assert.equal(approximateLikes.approx,true);assert.equal(approximateLikes.ratioApprox,false);
  const approximateReplies=derivePostMetrics({...v,replies:{value:8,approx:true}});assert.equal(approximateReplies.ratioApprox,true);
  assert.equal(derivePostMetrics({...v,createdAt:NaN}).pace,null);
+});
+
+test("observed outlier baseline excludes current post, deduplicates and matches age and author",()=>{
+ const history=createObservedBaseline(),now=1800000000000,n=value=>({value,approx:false});
+ const row=(id,views,age=10,author="alice")=>({id:String(id),author,views:n(views),createdAt:now-age*60000,now});
+ const current=row(99,10000);
+ for(let i=1;i<=4;i++)history.observe(row(i,1000));
+ history.observe(row(99,10000));history.observe(row(1,1000));history.observe(row(6,999999,10,"bob"));history.observe(row(7,999999,60));
+ assert.equal(history.compare(current).multiple,null);assert.equal(history.compare(current).samples,4);
+ history.observe(row(5,2000));const baseline=history.compare(current);assert.deepEqual(baseline,{multiple:10,median:1000,samples:5});
+ assert.equal(history.compare({...current,views:{value:10000,approx:true}}).multiple,null);
+ assert.equal(history.compare({...current,now:now+3*3600000}).multiple,null);
+ const facts={...current,replies:n(4),likes:n(10),reposts:n(20),bookmarks:n(30)},metrics=derivePostMetrics(facts);
+ const result=deriveReplySignals(facts,metrics,baseline,n(2000));assert.equal(result.hot,true);assert.equal(result.priority,true);assert.equal(result.propagation,5);assert.equal(result.bookmarkRate.value,.003);
+ assert.equal(deriveReplySignals({...facts,replies:n(500)},derivePostMetrics({...facts,replies:n(500)}),baseline,n(0)).priority,false);
+ assert.equal(deriveReplySignals({...facts,createdAt:now-600*60000},derivePostMetrics({...facts,createdAt:now-600*60000}),baseline,null).priority,false);
+ assert.equal(deriveReplySignals(facts,metrics,{multiple:null,samples:0},null).hot,false);
+ history.clear();assert.equal(history.compare(current).multiple,null);
 });
