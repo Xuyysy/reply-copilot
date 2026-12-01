@@ -77,3 +77,23 @@ test("packaged hybrid insights annotate native timeline without follow buttons, 
   assert.equal(fixtureRequests.filter(u=>u===apiUrl).length,1);
  },{extensionPath,fixtureUrl:url,fixtureResponses:{[apiUrl]:payload}});
 });
+
+test("official Production package defaults to insights and supports exact help navigation and opt-out",{timeout:90000},async()=>{
+ const root=fileURLToPath(new URL("../",import.meta.url)),extensionPath=fileURLToPath(new URL("../dist/production",import.meta.url));
+ execFileSync(process.execPath,["scripts/build.js","production"],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:"https://app.x-reply-helper.top",REPLY_COPILOT_API_URL:"https://api.x-reply-helper.top"},stdio:"pipe"});
+ const url="https://x.com/home",html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><article data-testid="tweet" style="width:600px"><div data-testid="User-Name" style="display:flex;align-items:center;height:24px;gap:4px"><a href="/alice">@alice</a><button aria-label="Follow @alice">Follow</button><span data-testid="userFollowIndicator">Follows you</span></div><div data-testid="tweetText">native post</div></article></main><script>window.momentumReady=true</script>';
+ await withMomentumBrowser(html,async({evaluate,evaluateExtension,call,fixtureRequests})=>{
+  await call("Page.bringToFront");
+  const wait=async check=>{for(let i=0;i<200;i++){if(await check())return;await new Promise(r=>setTimeout(r,25));}throw Error("Production insight fixture did not reach expected state");};
+  assert.equal(await evaluateExtension("chrome.runtime.id"),"fgfjajofkapebgphfidblngcjomkbdaj");
+  await wait(()=>evaluate('document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]")!==null'));
+  const target=await evaluate('(()=>{const r=document.querySelector(".xrh-insight-v1 [data-help-topic=incoming]").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...target});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...target});
+  let help;await wait(async()=>{help=(await call("Target.getTargets")).result.targetInfos.find(t=>t.type==="page"&&t.url==="chrome-extension://fgfjajofkapebgphfidblngcjomkbdaj/options/options.html#xrh-insight-help-incoming");return !!help;});
+  const sid=(await call("Target.attachToTarget",{targetId:help.targetId,flatten:true})).result.sessionId;
+  await wait(async()=>{const r=await call("Runtime.evaluate",{expression:'document.querySelector("#panel-behavior.active")!==null&&document.querySelector("#xrh-insight-help-incoming[data-help-highlight=true]")!==null',returnByValue:true},sid);return r.result.result.value===true;});
+  await evaluateExtension('chrome.storage.local.set({"xrh.insights.settings.v1":{relationships:false,accounts:false,posts:false}}).then(()=>true)');
+  await wait(()=>evaluate('!document.querySelector(".xrh-insight-v1")'));
+  assert.ok(!fixtureRequests.some(u=>u.includes("/i/api/graphql/")));
+ },{extensionPath,fixtureUrl:url});
+});

@@ -23,6 +23,13 @@ rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 for (const name of ["background", "config", "content", "domain", "icons", "onboarding", "options", "prompts", "services", "sidepanel", "utils", "manifest.json", "privacy.html"]) cpSync(path.join(root, name), path.join(output, name), { recursive: true });
 if (channel === "staging") cpSync(path.join(root, "staging"), path.join(output, "staging"), {recursive:true});
+// Promote only the accepted insights modules, never the other Staging experiments.
+if (channel === "production") {
+  cpSync(path.join(root,"staging/insights"),path.join(output,"insights"),{recursive:true});
+  const boot=path.join(output,"insights/bootstrap.js"),worker=path.join(output,"background/service-worker.js");
+  writeFileSync(boot,readFileSync(boot,"utf8").replace("staging/insights/runtime.js","insights/runtime.js"));
+  writeFileSync(worker,readFileSync(worker,"utf8")+'\nimport {registerInsightsPreferences} from "../insights/preferences.js";\nregisterInsightsPreferences(chrome);\n');
+}
 if (packagedChannel) {
   const configPath = path.join(output, "config", "runtime.js");
   writeFileSync(configPath, `export const RUNTIME_CONFIG = Object.freeze({ channel: ${JSON.stringify(channel)}, websiteUrl: ${JSON.stringify(websiteUrl)}, hostedApiUrl: ${JSON.stringify(hostedApiUrl)}, allowedHttpHosts: [], requestTimeoutMs: 30000 });\n`);
@@ -43,10 +50,11 @@ if (packagedChannel) {
   if (channel === "staging") {
     manifest.background.service_worker = "staging/service-worker.js";
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
-    manifest.content_scripts[0].js.push("staging/insights/bootstrap.js");
-    manifest.content_scripts.push({matches:["https://x.com/*","https://twitter.com/*"],js:["staging/insights/page-source.js"],run_at:"document_start",world:"MAIN"});
-    manifest.web_accessible_resources.push({resources:["staging/insights/runtime.js","staging/insights/relationships.js","staging/insights/metrics.js","staging/insights/preferences.js","staging/insights/page-client.js","staging/insights/presentation.js"],matches:["https://x.com/*","https://twitter.com/*"]});
   }
+  const insightsDir=channel==="staging"?"staging/insights":"insights";
+  manifest.content_scripts[0].js.push(insightsDir+"/bootstrap.js");
+  manifest.content_scripts.push({matches:["https://x.com/*","https://twitter.com/*"],js:[insightsDir+"/page-source.js"],run_at:"document_start",world:"MAIN"});
+  manifest.web_accessible_resources.push({resources:["runtime.js","relationships.js","metrics.js","preferences.js","page-client.js","presentation.js"].map(name=>insightsDir+"/"+name),matches:["https://x.com/*","https://twitter.com/*"]});
   const bindingOrigin = channel === "production" ? "https://app.x-reply-helper.top" : "https://staging.x-reply-helper.top";
   if (websiteUrl === bindingOrigin) manifest.externally_connectable = {matches:[`${bindingOrigin}/*`]};
   manifest.host_permissions = [`${hostedApiUrl}/*`];
