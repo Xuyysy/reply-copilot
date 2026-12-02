@@ -22,6 +22,7 @@ let diagnosticCapture=null,diagnosticCaptureTimer=null;
 function clearCapture(){const capture=diagnosticCapture;diagnosticCapture=null;clearTimeout(diagnosticCaptureTimer);$('diagnostic-arm').disabled=false;$('diagnostic-finish').disabled=true;$('diagnostic-cancel').disabled=true;return capture;}
 let recoveredReplies=null;
 let pendingListEpoch=0;
+let recoveryEpoch=0,recoveredDisplay=null;
 
 const momentumControl=globalThis.ReplyCopilotMomentumPresenter.connect(
   $('momentum-control'),message=>chrome.runtime.sendMessage(message),action=>{
@@ -37,7 +38,7 @@ function openMomentumDetails(){momentumControl.expand();void chrome.storage.sess
 chrome.storage.onChanged.addListener((changes,area)=>{
   if(area==='session'&&changes.openMomentumDetails?.newValue===true)openMomentumDetails();
   if(area==='local'&&changes.replyCopilotAccountToken){
-    pendingListEpoch++;
+    pendingListEpoch++;recoveryEpoch++;recoveredDisplay=null;
     recoveredReplies=null;$('pending-replies-drafts').replaceChildren();
     $('pending-replies-status').textContent='';
   }
@@ -81,6 +82,24 @@ function showRecoveredReplies(replies){
   }
   root.classList.toggle('hidden',Object.keys(recoveredReplies).length===0);
 }
+async function confirmRecoveredDisplay(display){
+  const current=()=>recoveredDisplay===display&&display.epoch===recoveryEpoch;
+  if(!current()||display.pending||display.confirmed)return;
+  display.pending=true;
+  try{
+    const visible=await globalThis.ReplyCopilotVisibleReply.afterPaint(()=>current()&&display.nodes.some(node=>node.textContent.trim()&&globalThis.ReplyCopilotVisibleReply.visible(node)));
+    if(!current())return;
+    if(!visible){
+      void chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId:display.requestId,eventType:'not_displayed',reason:'panel_hidden',surface:'none'}).catch(()=>{});
+      $('pending-replies-status').textContent='旧草稿已恢复，等待可见展示确认。';return;
+    }
+    const receipt=await chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId:display.requestId,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'}).catch(()=>null);
+    display.confirmed=receipt?.ok===true;
+    if(current())$('pending-replies-status').textContent=display.confirmed?'旧草稿已恢复。仅可复制；不会填入当前 X 编辑框。':'草稿已展示，额度确认暂未完成。可再次恢复，不会重复扣次。';
+  }finally{display.pending=false;}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&recoveredDisplay)void confirmRecoveredDisplay(recoveredDisplay);});
+window.addEventListener('focus',()=>{if(recoveredDisplay)void confirmRecoveredDisplay(recoveredDisplay);});
 async function refreshDashboard(){
   const [account,summary,behavior,profile]=await Promise.all([
     chrome.runtime.sendMessage({type:'REPLY_COPILOT_ACCOUNT_STATE'}).catch(()=>null),usage.getSummary(),storage.getBehaviorPreferences(),profiles.get()
@@ -160,29 +179,26 @@ document.addEventListener('click',async event=>{
     return;
   }
   if(button.dataset.recoverRequestId){
-    const requestId=button.dataset.recoverRequestId;
+    if(!event.isTrusted)return;
+    const requestId=button.dataset.recoverRequestId,epoch=++recoveryEpoch;
+    // Clear the old rendering before any new response. List refreshes are
+    // independent; they may not invalidate a genuinely displayed draft.
+    recoveredDisplay=null;recoveredReplies=null;
+    $('pending-replies-drafts').replaceChildren();
     button.disabled=true;$('pending-replies-status').textContent='正在恢复原请求…';
-    const epoch=pendingListEpoch;
     try{
       const result=await chrome.runtime.sendMessage({type:'REPLY_COPILOT_RECOVER_GENERATION',abandon:false,requestId});
-      if(epoch!==pendingListEpoch)return;
+      if(epoch!==recoveryEpoch)return;
       if(!result?.ok)throw new Error(result?.error||'旧请求尚未就绪，请稍后重试。');
       if(result.state==='ready'&&result.requestId===requestId&&result.result?.replies){
         showRecoveredReplies(result.result.replies);
         $('pending-replies').classList.remove('hidden');
-        const visible=await globalThis.ReplyCopilotVisibleReply.afterPaint(()=>epoch===pendingListEpoch&&Array.from($('pending-replies-drafts').querySelectorAll('p')).some(node=>node.textContent.trim()&&globalThis.ReplyCopilotVisibleReply.visible(node)));
-        if(epoch!==pendingListEpoch)return;
-        if(visible){
-          const receipt=await chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'}).catch(()=>null);
-          if(epoch!==pendingListEpoch)return;
-          $('pending-replies-status').textContent=receipt?.ok?'旧草稿已恢复。仅可复制；不会填入当前 X 编辑框。':'草稿已展示，额度确认暂未完成。可再次恢复，不会重复扣次。';
-        }else{
-          void chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType:'not_displayed',reason:'panel_hidden',surface:'none'}).catch(()=>{});
-          $('pending-replies-status').textContent='旧草稿已恢复，等待可见展示确认。';
-        }
+        const display={requestId,epoch,nodes:Array.from($('pending-replies-drafts').querySelectorAll('p')),pending:false,confirmed:false};
+        recoveredDisplay=display;
+        void confirmRecoveredDisplay(display);
       }else $('pending-replies-status').textContent='原请求已结束，未恢复到可用草稿。';
       void refreshPendingReplies();
-    }catch(error){$('pending-replies-status').textContent=error?.message||'恢复失败，请稍后再试。';}
+    }catch(error){if(epoch===recoveryEpoch)$('pending-replies-status').textContent=error?.message||'恢复失败，请稍后再试。';}
     finally{button.disabled=false;}
     return;
   }
