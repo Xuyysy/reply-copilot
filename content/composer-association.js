@@ -171,7 +171,7 @@
     // render that same card as a plain article without a frame/permalink.
     // Capture only a single explicit immediate quote with its own identity.
     let modernCaptionQuote=null;
-    if(post.modernLayout&&post.replyRouteVerified&&post.article){
+    if(post.modernLayout&&(post.replyRouteVerified||post.modernButtonReply)&&post.article){
       const frames=[...post.article.querySelectorAll(MODERN_FRAME)];
       if(frames.length===1){
         const frame=frames[0],articles=[...frame.querySelectorAll('article')];
@@ -565,7 +565,15 @@
     const editors=[...nodes].map(node=>{
       const dialog=node.closest('[role="dialog"]');
       const modernContext=post.modernLayout===true||Boolean(post.replyRouteVerified&&hybridNativeEditor(node));
-      const routeId=modernContext&&post.replyRouteVerified?api.replyDetector.replyRouteId(currentUrl,initialUrl):null;
+      // A native button has no pre-click href. Only a fresh same-origin
+      // exact reply route plus the native XDS form can supply route proof.
+      // The existing activation/baseline/preview fences still apply.
+      const buttonRouteId=post.modernButtonReply&&modernContext&&initialUrl!==currentUrl&&
+        hybridNativeEditor(node)&&dialog.closest('[data-base-ui-portal]')?
+        api.replyDetector.replyRouteId(currentUrl,initialUrl):null;
+      const buttonRouteVerified=buttonRouteId===post.statusId;
+      const routeId=modernContext&&post.replyRouteVerified?
+        api.replyDetector.replyRouteId(currentUrl,initialUrl):buttonRouteVerified?buttonRouteId:null;
       const articles=[...dialog.querySelectorAll('article')].filter(a=>visible(a)&&!a.contains(node)
         && !inQuotedCard(a) &&
         (!modernContext||!a.closest?.('[data-slot="embedded-tweet-frame"]')));
@@ -599,7 +607,7 @@
       // extra articles. Require the trusted native route, exact two texts,
       // distinct captured quote ID, no conflicting canonical identity and
       // caption-before-quote ordering. Keep all ordinary/legacy rules intact.
-      const routeQuote=post.modernLayout&&post.replyRouteVerified&&!post.quoteOnly&&post.modernCaptionQuote;
+      const routeQuote=post.modernLayout&&(post.replyRouteVerified||buttonRouteVerified)&&!post.quoteOnly&&post.modernCaptionQuote;
       const matchesCapturedQuote=(candidate,evidence)=>{
         const article=candidate?.article;
         if(!article||!evidence||normalized(candidate.text)!==evidence.text||
@@ -681,7 +689,7 @@
         routeQuoteText===normalized(post.quotedText)&&!quarantinedPosts.some(old=>old?.statusId!==post.statusId&&sameContext(old,routeQuoteText));
       const ownRoutePreview=modernContext&&!post.quoteOnly&&candidates.length===1&&primary?.article===null&&
         primary?.id===null&&sameContext(post,primary.text);
-      const linkless=modernContext&&post.replyRouteVerified&&routeId===post.statusId&&
+      const linkless=modernContext&&(post.replyRouteVerified||buttonRouteVerified)&&routeId===post.statusId&&
         !routeConflict&&!quarantinedContextMatch&&(ownRoutePreview||quoteRoutePreview);
       const modernMatch=!modernContext?null:
         editorUnsafe||routeConflict||outOfOrderArticle||candidates.some(c=>c.id&&c.id!==post.statusId)||candidates.length>1?false:
@@ -757,7 +765,7 @@
       }:null;
       const contextDetail=routeConflict?"route_preview_conflict":
         linkless&&contextMatches===true?"verified_route_preview":
-        modernContext&&post.replyRouteVerified&&contextMatches===null?"awaiting_route_preview":
+        modernContext&&(post.replyRouteVerified||post.modernButtonReply)&&contextMatches===null?"awaiting_route_preview":
         contextMatches===true?"verified_context"
         :matching.length>1?"duplicate_parent_identity"
         :matching.length===1&&post.quoteOnly&&quotePreview.seen&&!quotedPreviewMatches?"quote_preview_mismatch"

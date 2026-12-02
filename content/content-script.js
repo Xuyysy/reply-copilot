@@ -1123,6 +1123,11 @@
         traceAssociation('capture_failed','post-context-incomplete');pendingActivation=null;return;
       }
       post.replyRouteVerified=true;
+    } else if(post.modernLayout&&!location.pathname.startsWith('/compose/')&&
+              api.replyDetector.isModernNativeReplyButton(control)){
+      // A button has no href: freeze its click evidence without claiming
+      // that the reply route is already verified.
+      post.modernButtonReply=true;
     }
     traceAssociation('capture','reply_control_recognized');
     let timelinePreview=null;
@@ -1154,7 +1159,9 @@
     }
     const live=api.postExtractor.extractPost(control.closest('article'));
     if (!live.ok || live.statusId!==activation.post.statusId ||
-        (activation.post.replyRouteVerified&&api.replyDetector.replyTargetId(control)!==activation.post.statusId)) {
+        (activation.post.replyRouteVerified&&api.replyDetector.replyTargetId(control)!==activation.post.statusId)||
+        (activation.post.modernButtonReply&&
+          (control!==activation.control||!live.modernLayout||!api.replyDetector.isModernNativeReplyButton(control)))) {
       traceAssociation("click_failed",!live.ok?(live.reason||"unverified_post"):"source_id_changed");
       return;
     }

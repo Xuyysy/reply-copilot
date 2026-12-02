@@ -68,6 +68,19 @@
     }
     return false;
   }
+  // The rebuilt X may use a native button with no href. This is only
+  // click evidence, not a verified reply route. The association layer
+  // must independently check the resulting route and the new composer.
+  function isModernNativeReplyButton(control) {
+    if(control?.localName!=='button'||control.disabled||control.form||
+       control.closest('[inert],[hidden],[aria-hidden="true"],[data-slot="embedded-tweet-frame"],[data-testid="quoteTweet"],[data-testid="card.wrapper"]'))return false;
+    const article=control.closest('article'),owner=control.closest('[data-engagement-action]');
+    return Boolean(article&&owner&&owner.getAttribute('data-engagement-action')==='reply'&&
+      owner.closest('article')===article&&
+      !article.parentElement?.closest('article,[data-slot="embedded-tweet-frame"]')&&
+      globalThis.ZaneReplyCopilotContent?.postExtractor?.isModernPost?.(article)===true&&
+      !globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent?.(control,article));
+  }
   function findReplyControl(target, event) {
     // Preserve the original element API for existing callers. Only when the
     // event target is retargeted by translation/shadow wrappers, inspect the
@@ -82,5 +95,5 @@
     return null;
   }
   globalThis.ZaneReplyCopilotContent ||= {};
-  globalThis.ZaneReplyCopilotContent.replyDetector = { isReplyControl, findReplyControl, replyTargetId, replyRouteId };
+  globalThis.ZaneReplyCopilotContent.replyDetector = { isReplyControl, findReplyControl, replyTargetId, replyRouteId, isModernNativeReplyButton };
 })();
