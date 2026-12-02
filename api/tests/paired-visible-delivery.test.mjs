@@ -16,7 +16,7 @@ const SERVER_SHA='b088c62ec2b79376cade06e06974715b378c4e87';
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const makeInput=n=>({requestId:randomUUID(),sourceText:'Synthetic public post '+n,sourceUrl:'https://x.com/example/status/'+n});
 const receipt=(id,eventType='displayed')=>({requestId:id,eventType,reason:eventType==='displayed'?'visible_candidate':'reply_closed',surface:eventType==='displayed'?'inline':'none'});
-async function setup(t,credits=1){
+async function setup(t,credits=1,{schemaReady=true}={}){
  const dir=mkdtempSync(path.join(tmpdir(),'xrh-paired-local-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const archive=execFileSync('git',['archive',CLIENT_SHA],{maxBuffer:64*1024*1024});
@@ -25,14 +25,16 @@ async function setup(t,credits=1){
  const [{AccountClient},{AccountStateService},{HostedAIClient},{DeliveryCoordinator},{AIProviderRouter}]=await Promise.all(['services/account-client.js','services/account-state-service.js','services/hosted-ai-client.js','services/delivery-coordinator.js','services/ai-provider-router.js'].map(imp));
  const f=fixture();
  t.after(()=>f.sql.close());
- f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
- f.env.AI_VISIBLE_DELIVERY_SCHEMA_READY='1';
+ if(schemaReady){
+  f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
+  f.env.AI_VISIBLE_DELIVERY_SCHEMA_READY='1';
+ }
  f.sql.prepare("UPDATE credit_accounts SET free_balance=? WHERE user_id='test-user'").run(credits);
  f.sql.prepare("UPDATE credit_batches SET grant_credits=?,remaining_credits=? WHERE user_id='test-user'").run(credits,credits);
  f.sql.exec("UPDATE sessions SET kind='extension'");
  const data={replyCopilotAccountToken:'b'.repeat(64)},calls=[];
  const storage={get:async keys=>Object.fromEntries((typeof keys==='string'?[keys]:keys??Object.keys(data)).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
- const config={channel:'development',hostedApiUrl:f.env.API_ORIGIN,requestTimeoutMs:5000};
+ const config={channel:'staging',hostedApiUrl:f.env.API_ORIGIN,requestTimeoutMs:5000};
  let intercept=null;
  const fetchImpl=async(url,init)=>{
   const u=new URL(url);assert.equal(u.origin,f.env.API_ORIGIN,'no external transport permitted');
@@ -51,11 +53,12 @@ async function setup(t,credits=1){
  const row=id=>f.sql.prepare('SELECT status,consumed FROM ai_requests WHERE request_id=?').get(id);
  const balance=()=>({...f.sql.prepare('SELECT free_balance,free_generation_reserved FROM credit_accounts').get()});
  const debitCount=()=>f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n;
- return {f,states,router,coordinator,calls,row,balance,debitCount,setIntercept:fn=>intercept=fn, switchToken:token=>{data.replyCopilotAccountToken=token;states.invalidate();}};
+ return {f,states,router,coordinator,calls,row,balance,debitCount,legacyClient:new HostedAIClient({config,accountClient:client,visibleDelivery:false}),setIntercept:fn=>intercept=fn, switchToken:token=>{data.replyCopilotAccountToken=token;states.invalidate();}};
 }
 test('pinned Chrome + Worker: last credit, lost A terminal HTTP, B handoff and idempotent visible debit',async t=>{
  const x=await setup(t),a=makeInput(101),b=makeInput(102);
  assert.equal(typeof await x.router.generateReplies(a),'string');
+ assert.ok(x.calls.some(c=>c.path==='/v1/extension/bootstrap'),'exercise packaged Staging account path');
  assert.deepEqual(x.balance(),{free_balance:1,free_generation_reserved:1});
  assert.equal(x.debitCount(),0);
  assert.equal((await x.states.getState({force:true})).status,'credits_exhausted');
@@ -165,4 +168,19 @@ test('pinned Chrome + Worker: new account recovery is independent of late old ac
  }finally{held.resolve();}
  assert.equal((await stale).code,'AUTH_REQUIRED');
  assert.equal(x.debitCount(),1);
+});
+
+for(const schemaReady of [false,true])test('pinned Chrome legacy wire compatibility; schema ready='+schemaReady,async t=>{
+ const x=await setup(t,2,{schemaReady}),a=makeInput(601),b=makeInput(602);
+ if(!schemaReady){
+  await assert.rejects(x.router.generateReplies(b),e=>e.code==='VISIBLE_DELIVERY_NOT_READY');
+  assert.equal(x.row(b.requestId),undefined);
+  assert.equal(x.debitCount(),0);
+  assert.deepEqual(x.balance(),{free_balance:2,free_generation_reserved:0});
+ }
+ assert.equal(typeof await x.legacyClient.generateReplies(a),'string');
+ assert.equal(x.row(a.requestId).consumed,1);
+ assert.equal(x.debitCount(),1);
+ assert.ok(x.calls.some(c=>c.path==='/v1/ai/requests/'+a.requestId+'/delivered'));
+ assert.deepEqual(x.balance(),{free_balance:1,free_generation_reserved:0});
 });
