@@ -47,3 +47,15 @@ test("AI reply and Creator Momentum are core; account and post insights are supp
  assert.ok(demo.includes('const insights=mode==="account-insights"||mode==="post-insights"'));
  assert.ok(read("pages/features/[slug].astro").includes('<ProductDemo mode={feature.slug}/>'));
 });
+
+test("feature pages foreground benefits; floating preview reflects published controls and CMI copy is preserved",()=>{
+ const data=read("data/features.ts"), detail=read("pages/features/[slug].astro"), preview=read("components/home/FloatingReplyPreview.astro");
+ assert.equal((data.match(/taglineZh:/g)||[]).length,4);
+ assert.doesNotMatch(data,/空间不足|自动换行|when they wrap|safe wrapping/);
+ assert.ok(detail.includes("feature.highlights.map")&&detail.includes("founderNarrative.map"));
+ assert.ok(detail.indexOf("toolkit-highlight-list")<detail.indexOf("toolkit-actions"));
+ assert.ok(read("data/momentum-intro.ts").includes("CMI 互动势能指数"));
+ for(const label of ["自动生成建议","换一个 ↻","复制","自然","幽默","观点","打开侧边栏","⚙　−　×","悬浮窗界面示意"])assert.ok(preview.includes(label),label);
+ assert.ok(read("pages/index.astro").includes("<FloatingReplyPreview/>"));
+ assert.ok(read("components/home/ProductDemo.astro").includes('<FloatingReplyPreview compact={mode==="core"}/>'));
+});

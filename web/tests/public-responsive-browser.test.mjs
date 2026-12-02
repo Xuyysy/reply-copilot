@@ -52,6 +52,8 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
         assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),2);
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-core]").length'),2);
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-support]").length'),0);
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-floating-window]").length'),1);
+        assert.equal(await evaluate('document.querySelectorAll(".home-hero [data-floating-window]").length'),1);
         assert.equal(await evaluate('document.querySelector("#momentum-framework").compareDocumentPosition(document.querySelector("#product-features")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
         assert.match(await evaluate('document.querySelector(".momentum-signature").dataset.zh'), /互动是蓄势/);
       }
@@ -62,6 +64,11 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       }
       if (route.startsWith("features/")) {
         assert.equal(await evaluate('document.querySelector(".toolkit-demo").dataset.demoMode'),route.split("/")[1]);
+        assert.equal(await evaluate('document.querySelectorAll(".toolkit-detail .toolkit-highlight").length'),3);
+        assert.equal(await evaluate('document.querySelector(".toolkit-highlight-list").compareDocumentPosition(document.querySelector(".toolkit-detail .toolkit-actions")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
+        assert.equal(await evaluate('document.querySelectorAll(".toolkit-detail [data-floating-window]").length'),route==="features/ai-reply"?1:0);
+        if(route==="features/creator-momentum")assert.equal(await evaluate('document.querySelectorAll(".toolkit-founder p").length'),7);
+
       }
       if (route === "faq") {
         assert.equal(await evaluate("document.querySelectorAll('.public-faq-item').length"), 4);

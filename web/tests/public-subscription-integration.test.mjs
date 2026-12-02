@@ -16,7 +16,7 @@ test("AI reply and Momentum lead the homepage; supporting tools and pricing foll
     assert.ok(home.slice(a,b).includes(token), token);
   }
   const demo = read("web/src/components/home/ProductDemo.astro");
-  for (const token of ["toolkit-ai-panel","toolkit-momentum-panel","toolkit-draft","虚构示例","由你确认发送"]) {
+  for (const token of ["toolkit-ai-panel","toolkit-momentum-panel","FloatingReplyPreview","虚构示例","由你确认发送"]) {
     assert.ok(demo.includes(token), token);
   }
   for (const token of ['<FeatureGrid tier="support"/>',"momentum-curve",'data-site-text="homeTitle"',"data-account-cta"]) {

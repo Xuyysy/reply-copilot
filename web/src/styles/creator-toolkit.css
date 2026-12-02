@@ -61,3 +61,69 @@
 .public-refresh .toolkit-momentum-panel small,.public-refresh .toolkit-insight small {color:#aab9d7;font-size:11px;}
 .public-refresh .toolkit-insight {display:grid;gap:12px;}
 @media(max-width:520px){.public-refresh .toolkit-core-value {grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-core-value > a{padding:14px 17px;}.public-refresh .toolkit-core-value > a+a{border-inline-start:0;border-top:1px solid #e4eaf7;}.public-refresh .toolkit-feature-group .toolkit-grid{grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-ai-panel,.public-refresh .toolkit-momentum-panel{padding:10px;}}
+
+/* Benefit-led feature landing pages and source-based floating assistant illustration. */
+.public-refresh .toolkit-detail {align-items:start;gap:clamp(22px,4vw,52px);padding-block:clamp(22px,3vw,42px);}
+.public-refresh .toolkit-detail-copy {min-width:0;}
+.public-refresh .toolkit-detail .lead {margin-bottom:12px;line-height:1.65;}
+.public-refresh .toolkit-feature-promise {font-size:16px;font-weight:750;color:var(--xrh-brand-text);line-height:1.5;margin:8px 0 16px;}
+.public-refresh .toolkit-highlight-list {display:grid;gap:10px;margin:12px 0 0;}
+.public-refresh .toolkit-highlight {display:flex;align-items:flex-start;gap:12px;padding:13px 15px;background:#fff;border:1px solid var(--xrh-pro-line);border-radius:13px;min-width:0;}
+.public-refresh .toolkit-highlight>div {min-width:0;}
+.public-refresh .toolkit-highlight-number {display:grid;place-items:center;flex:0 0 30px;height:30px;border-radius:8px;background:var(--xrh-pro-surface);color:var(--xrh-brand-text);font:750 12px system-ui;}
+.public-refresh .toolkit-highlight h2 {font-size:16px;line-height:1.4;margin:0 0 5px;color:var(--xrh-ink);}
+.public-refresh .toolkit-highlight p {font-size:14px;line-height:1.65;color:#4d5b71;margin:0;}
+.public-refresh .toolkit-detail-core .toolkit-highlight {border-color:#b9cdf9;}
+.public-refresh .toolkit-detail-info {padding-block:16px 48px;}
+.public-refresh .toolkit-usage-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-block:18px;}
+.public-refresh .toolkit-usage-card {border:1px solid var(--xrh-line);background:#fff;border-radius:14px;padding:20px;min-width:0;}
+.public-refresh .toolkit-usage-card span {font-size:12px;color:var(--xrh-brand-text);font-weight:750;}
+.public-refresh .toolkit-usage-card p {font-size:14px;line-height:1.75;color:#4d5b71;margin:10px 0 0;}
+.public-refresh .toolkit-founder {margin-block:8px 24px;padding:clamp(22px,4vw,44px);background:#14213b;border:1px solid #2c4368;border-radius:18px;color:#d9e5f7;line-height:1.85;}
+.public-refresh .toolkit-founder .eyebrow {color:#a8c4ff;}
+.public-refresh .toolkit-founder h2 {color:#fff;margin:10px 0 20px;}
+.public-refresh .toolkit-founder p {max-width:88ch;}
+.public-refresh .toolkit-founder-lead {font-weight:700;color:#fff;font-size:clamp(17px,2.2vw,22px);}
+.public-refresh .toolkit-founder-signature {font-weight:750;color:#a8c4ff;font-size:17px;}
+.public-refresh .floating-demo {position:relative;min-width:0;overflow:hidden;border:1px solid #dce5f3;border-radius:14px;background:#f6f8fc;color:#17233c;text-align:start;box-shadow:0 8px 24px #142c5418;}
+.public-refresh .floating-browser {display:flex;align-items:center;gap:14px;padding:11px 13px;border-bottom:1px solid #e1e8f3;background:#fff;font-size:12px;}
+.public-refresh .floating-browser>span {font-size:19px;color:#17233c;}
+.public-refresh .floating-browser small {margin-inline-start:auto;color:#68758b;font-size:11px;}
+.public-refresh .floating-feed {padding:14px 15px 0;min-width:0;background:#fff;}
+.public-refresh .floating-post-author {display:flex;align-items:center;gap:8px;font-size:12px;}
+.public-refresh .floating-post-author>div {min-width:0;flex:1;}
+.public-refresh .floating-post-author small {display:block;color:#68758b;font-size:10px;}
+.public-refresh .floating-avatar {display:grid;place-items:center;flex:0 0 29px;height:29px;border-radius:50%;background:#dbe6fa;color:#315be8;font-weight:800;}
+.public-refresh .floating-feed p,.public-refresh .toolkit-demo .floating-feed p {font-size:13px;line-height:1.6;color:#17233c;margin:8px 0;}
+.public-refresh .floating-post-stats {color:#68758b;font-size:11px;padding-block:8px;border-bottom:1px solid #e1e8f3;}
+.public-refresh .floating-compose {display:flex;align-items:center;gap:8px;padding:12px 0 36px;color:#68758b;font-size:12px;}
+.public-refresh .floating-window {position:relative;z-index:1;margin:-24px 9px 12px auto;width:calc(100% - 23px);max-width:560px;border:1px solid #e1e8f3;border-radius:16px;background:#fff;color:#17233c;box-shadow:0 14px 42px #142c542b,0 2px 8px #142c5415;overflow:hidden;}
+.public-refresh .floating-window-top {display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 11px;background:#fff;border-bottom:1px solid #e1e8f3;font-size:12px;}
+.public-refresh .floating-window-top strong {color:#17233c;font-size:12px;letter-spacing:-.025em;}
+.public-refresh .floating-grip {color:#68758b;letter-spacing:-3px;}
+.public-refresh .floating-draft-tag {margin-inline-start:auto;padding:3px 5px;border:1px solid #e1e8f3;border-radius:6px;background:#f3f6fc;color:#68758b;font-size:9px;}
+.public-refresh .floating-window-controls {font-size:14px;color:#68758b;white-space:nowrap;}
+.public-refresh .floating-window-body {display:grid;gap:9px;padding:11px 12px 12px;min-width:0;}
+.public-refresh .floating-status {font-size:11px;color:#68758b;}
+.public-refresh .floating-reply {padding:11px 12px;border:1px solid #e1e8f3;border-radius:12px;background:#f3f6fc;color:#17233c;font-size:13px;line-height:1.65;}
+.public-refresh .floating-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.public-refresh .floating-tabs,.public-refresh .floating-action-row {display:flex;flex-wrap:wrap;gap:3px;align-items:center;}
+.public-refresh .floating-tabs {padding:3px;background:#f3f6fc;border:1px solid #e1e8f3;border-radius:10px;}
+.public-refresh .floating-tabs span,.public-refresh .floating-action-row span {padding:6px 8px;border-radius:7px;font-size:11px;line-height:1.35;font-weight:650;color:#68758b;}
+.public-refresh .floating-action-row {margin-inline-start:auto;gap:5px;}
+.public-refresh .floating-action-row span {background:#f3f6fc;border:1px solid #e1e8f3;color:#17233c;}
+.public-refresh .floating-tabs .floating-selected,.public-refresh .floating-action-row .floating-primary {background:#315be8;color:#fff;}
+.public-refresh .floating-feedback {display:flex;flex-wrap:wrap;align-items:center;gap:5px;color:#68758b;font-size:10px;}
+.public-refresh .floating-feedback span+span {border:1px solid #e1e8f3;border-radius:7px;padding:4px 6px;background:#f3f6fc;color:#17233c;}
+.public-refresh .floating-quick {display:flex;justify-content:space-between;align-items:center;gap:6px;padding-top:9px;border-top:1px solid #e1e8f3;color:#68758b;font-size:11px;font-weight:600;}
+.public-refresh .floating-switch {width:32px;height:19px;flex:none;border-radius:20px;background:#315be8;position:relative;}
+.public-refresh .floating-switch:after {content:"";position:absolute;width:13px;height:13px;border-radius:50%;background:#fff;right:3px;top:3px;}
+.public-refresh .floating-sidepanel {color:#315be8;font-size:11px;font-weight:650;}
+.public-refresh .floating-caption {color:#65758e;font-size:10px;line-height:1.5;padding:0 12px 11px;}
+.public-refresh .floating-home-preview {min-width:0;padding:0!important;}
+.public-refresh .floating-home-preview .floating-demo {border:0;box-shadow:none;}
+.public-refresh .floating-demo-compact .floating-feedback {display:none;}
+.public-refresh .floating-demo-compact .floating-compose {padding-bottom:24px;}
+.public-refresh .toolkit-ai-panel .floating-demo {box-shadow:none;}
+@media(max-width:820px){.public-refresh .toolkit-usage-grid {grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-detail{gap:22px;}}
+@media(max-width:520px){.public-refresh .floating-window {width:calc(100% - 12px);margin-inline:6px;}.public-refresh .floating-window-top{padding:8px;}.public-refresh .floating-window-body {padding:9px;}.public-refresh .floating-action-row {margin-inline-start:0;}.public-refresh .floating-window-controls{font-size:12px;}.public-refresh .toolkit-highlight {padding:10px;}.public-refresh .toolkit-highlight p{font-size:13px;}}
