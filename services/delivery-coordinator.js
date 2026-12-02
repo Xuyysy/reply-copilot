@@ -78,10 +78,16 @@ export class DeliveryCoordinator {
   }
   async run(input,signal,performanceTrace,canStart=()=>true){
     if(signal?.aborted)throw fail('REQUEST_CANCELLED','本次回复操作已结束。');
-    const expectedToken=this.visibleDelivery&&this.getSessionToken?await this.getSessionToken():undefined;
-    const [ownerId,stored]=await Promise.all([
-      performanceTrace ? performanceTrace.measure("owner_check",()=>this.getAccountId()) : this.getAccountId(),
-      performanceTrace ? performanceTrace.measure("delivery_storage",()=>this.storage.get([PENDING,COMPLETED,...(this.fastPostSwitch?[PENDING_INDEX]:[])])) : this.storage.get([PENDING,COMPLETED,...(this.fastPostSwitch?[PENDING_INDEX]:[])]),
+    // Read independent local recovery data and auth identity in parallel.
+    // Reuse only this freshly read token inside the owner lookup; the
+    // post-lookup live-token check and AccountClient transport fence stay.
+    const tokenPromise=this.visibleDelivery&&this.getSessionToken?Promise.resolve(this.getSessionToken()):Promise.resolve(undefined);
+    const storedPromise=performanceTrace ? performanceTrace.measure("delivery_storage",()=>this.storage.get([PENDING,COMPLETED,...(this.fastPostSwitch?[PENDING_INDEX]:[])])) : this.storage.get([PENDING,COMPLETED,...(this.fastPostSwitch?[PENDING_INDEX]:[])]);
+    const ownerLookup=async()=>this.getAccountId(await tokenPromise);
+    const [expectedToken,ownerId,stored]=await Promise.all([
+      tokenPromise,
+      performanceTrace ? performanceTrace.measure("owner_check",ownerLookup) : ownerLookup(),
+      storedPromise,
     ]);
     if(typeof ownerId!=='string'||!ownerId||(expectedToken!==undefined&&(!expectedToken||expectedToken!==await this.getSessionToken())))throw fail('AUTH_REQUIRED','请重新连接账户。');
     const entries=this.fastPostSwitch?pendingEntries(stored[PENDING_INDEX],stored[PENDING]||this.pendingMemory,this.clock()):[];

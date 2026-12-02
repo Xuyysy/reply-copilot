@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {HostedAIClient} from '../services/hosted-ai-client.js';
 import {DeliveryCoordinator} from '../services/delivery-coordinator.js';
+import {AccountStateService} from '../services/account-state-service.js';
 const id='12345678-1234-4234-8234-123456789abc';
 const raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language:'en',reason:'Relevant.',quoteCandidate:null,replies:{natural:'One.',light_humor:'Two.',thoughtful:'Three.'}});
 test('visible mode: generation and recovery do not ACK; receipt endpoint only after display',async()=>{
@@ -155,4 +156,17 @@ for(const mode of ['network','parser','timeout'])test('failed A stages terminal 
  assert.deepEqual(calls[1].priorTerminalOutcomes,[{requestId:id,reason:'generation_error'}]);
  if(late)late(raw);
  assert.equal(calls.length,2);
+});
+
+test('P0 parallel snapshot reuses fresh token for owner lookup but rechecks live token before generation',async()=>{
+ const data={},calls=[],lookups=[];let token='token-a',reads=0;
+ const states=new AccountStateService({client:{token:async()=>{reads++;return token;}}});
+ states.cached={user:{userId:'owner-a'}};states.cachedToken='token-a';states.cachedAt=Date.now();
+ const c=new DeliveryCoordinator({storage:{get:async()=>structuredClone(data),set:async patch=>Object.assign(data,structuredClone(patch))},fastPostSwitch:true,visibleDelivery:true,
+  getSessionToken:async()=>{reads++;return token;},
+  getAccountId:async expected=>{lookups.push(expected);const owner=await states.getOwnerId(expected);if(lookups.length===1)token='token-b';return owner;},
+  createClient:()=>({generateReplies:async input=>{calls.push(input);return raw;}})});
+ await assert.rejects(c.generateReplies({requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'}),e=>e.code==='AUTH_REQUIRED');
+ assert.deepEqual(lookups,['token-a']);assert.equal(reads,2,'snapshot plus live fence, no duplicate owner lookup read');
+ assert.equal(calls.length,0);assert.equal(data.pendingAiDeliveries,undefined);
 });

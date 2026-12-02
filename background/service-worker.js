@@ -59,7 +59,7 @@ const deliveryCoordinator = new DeliveryCoordinator({
   visibleDelivery: true,
   getSessionToken: () => accountClient.token(),
   storage: chrome.storage.local,
-  getAccountId: () => accountStates.getOwnerId(),
+  getAccountId: expectedToken => accountStates.getOwnerId(expectedToken),
   createClient: () => new HostedAIClient({ accountClient, visibleDelivery:true }),
   completion:{recovered:async receipt=>{const key=momentumReceiptKey(receipt.ownerId,receipt.input.requestId),old=await chrome.storage.local.get(key);await chrome.storage.local.set(momentumReceiptPatch(receipt,momentumView.policyFor(receipt.ownerId),old[key]));},keys:record=>[HISTORY_KEY,USAGE_KEY,momentumReceiptKey(record.ownerId,record.input.requestId)],patch:(data,receipt)=>{
     const meta={requestId:receipt.input.requestId,recommendation:JSON.parse(receipt.raw).recommendation,createdAt:new Date().toISOString()};
