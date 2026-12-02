@@ -2,37 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setupSyntheticWorkerd} from '../scripts/cf-free-workerd-cpu.mjs';
 
-// Offline only: construct alternate empty tables from the actual migrated
-// schema. Never a migration script. Preserve all existing explicit indexes.
+// Offline only: create alternate tables from the original migration CREATE
+// TABLE statements before fixture seeding. Preserve all explicit indexes.
 const API='https://isolated-api.example.test', EXT='chrome-extension://'+'a'.repeat(32);
 const RID='00000000-0000-4000-8000-000000000382';
 const RATE="INSERT INTO rate_limits(bucket,period_start,used) VALUES(?,?,1) ON CONFLICT(bucket,period_start) DO UPDATE SET used=used+1 WHERE used < ? RETURNING used";
 const CLEAR="DELETE FROM rate_limits WHERE period_start<?";
-const TABLES=['rate_limits','ai_usage_costs','subscription_usage_events'];
 const num=(m,k)=>{assert.ok(Number.isSafeInteger(m[k]),'D1 metadata missing '+k);return m[k];};
-async function rebuildEmpty(db,name){
- assert.ok(TABLES.includes(name));
- const schema=(await db.prepare("SELECT type,name,sql FROM sqlite_master WHERE tbl_name=? AND sql IS NOT NULL ORDER BY type DESC,name").bind(name).all()).results;
- const table=schema.find(x=>x.type==='table');
- assert.ok(table?.sql&&!/WITHOUT ROWID/i.test(table.sql));
- assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM '+name).first()).n,0);
- // Refuse to touch any referenced table even in the synthetic fixture.
- const names=(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()).results;
- for(const {name:n} of names){
-   const escaped='"'+n.replaceAll('"','""')+'"';
-   const refs=(await db.prepare('PRAGMA foreign_key_list('+escaped+')').all()).results;
-   assert.ok(!refs.some(x=>x.table===name),'Unexpected inbound FK to '+name);
- }
- assert.ok(schema.every(x=>['table','index'].includes(x.type)));
- await db.prepare('DROP TABLE '+name).run();
- await db.prepare(table.sql.replace(/;\s*$/,'')+' WITHOUT ROWID').run();
- for(const x of schema.filter(x=>x.type==='index'))await db.prepare(x.sql).run();
-}
 async function rate(mode){
- const f=await setupSyntheticWorkerd({source:'free'});
+ const f=await setupSyntheticWorkerd({source:'free',compactTables:mode==='compact'?['rate_limits']:[]});
  try{
   const db=f.db, run=(s,...a)=>db.prepare(s).bind(...a).run(), all=(s,...a)=>db.prepare(s).bind(...a).all();
-  if(mode==='compact')await rebuildEmpty(db,'rate_limits');
   const use=(key,t,max)=>all(RATE,key,t,max);
   const old=Date.UTC(2026,11,1),future=old+86400000;
   const first=await use('test:fixed',old,4);
@@ -62,13 +42,9 @@ test('composite primary key rate limit: exact admission, boundary, concurrency, 
  console.log('XRH_COMPACT_RATE_AB '+JSON.stringify({scope:'LOCAL_SYNTHETIC_ONLY',full:x,compact:y,decision:'EXPERIMENT_ONLY'}));
 });
 async function generate(source,mode){
- const f=await setupSyntheticWorkerd({source,assertionMode:'select',measureBatches:true});
+ const f=await setupSyntheticWorkerd({source,assertionMode:'select',measureBatches:true,compactTables:mode==='compact'?['ai_usage_costs','subscription_usage_events']:[]});
  try{
   const db=f.db, all=(s,...a)=>db.prepare(s).bind(...a).all();
-  if(mode==='compact'){
-    await rebuildEmpty(db,'ai_usage_costs');
-    await rebuildEmpty(db,'subscription_usage_events');
-  }
   const call=async(path,body)=>{
    const r=await f.mf.dispatchFetch(API+path,{method:'POST',headers:{Origin:EXT,Authorization:'Bearer '+'e'.repeat(64),'Content-Type':'application/json'},body:JSON.stringify(body)});
    const j=await r.json();assert.equal(r.status,200,JSON.stringify(j));

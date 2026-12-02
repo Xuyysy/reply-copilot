@@ -21,13 +21,15 @@ const MAIN_USER = 'benchmark-main-user';
 const VERIFIER='cf-free-offline-business-verifier';
 const EXTENDED_ROUTES=Object.freeze([...ROUTES.slice(0,7),'login_60k','login_210k',...ROUTES.slice(7)]);
 
-export async function setupSyntheticWorkerd({profile = false, source = 'free', assertionMode = 'legacy', measureBatches = false, expiryIndex = 'full', passwordMode='native', extendedLogin=false, productionProvider=null, syntheticUpstream=null, partnerPayout=false} = {}) {
+export async function setupSyntheticWorkerd({profile = false, source = 'free', assertionMode = 'legacy', measureBatches = false, expiryIndex = 'full', passwordMode='native', extendedLogin=false, productionProvider=null, syntheticUpstream=null, partnerPayout=false, compactTables=[]} = {}) {
   if(productionProvider!==null&&(!['legacy','managed'].includes(productionProvider)||typeof syntheticUpstream!=='function'))throw Error('Synthetic Production provider requires an explicit intercepted upstream');
   if(productionProvider===null&&syntheticUpstream!==null)throw Error('Unexpected upstream handler');
   if(passwordMode!=='native'||typeof extendedLogin!=='boolean')throw Error('Unknown local password experiment');
   if(expiryIndex!=='full')throw Error('Unknown local index experiment');
   if(!['legacy','select'].includes(assertionMode))throw Error('Unknown assertion mode');
   if(!['free','paid','subscription'].includes(source))throw Error('Unknown synthetic funding source');
+  const compactAllowlist=['rate_limits','ai_usage_costs','subscription_usage_events'];
+  if(!Array.isArray(compactTables)||new Set(compactTables).size!==compactTables.length||compactTables.some(n=>!compactAllowlist.includes(n)))throw Error('Unknown synthetic compact-table experiment');
   let external = 0;
   // Diagnostic-only wrapper around real local D1.batch; no changes to the
   // application Worker or its public responses. Do not compare wall times
@@ -106,10 +108,20 @@ export async function setupSyntheticWorkerd({profile = false, source = 'free', a
   try {
     const db = await mf.getD1Database('DB');
     const migrations = new URL('../migrations/',import.meta.url);
+    const compactCreated=new Set();
     for (const name of readdirSync(migrations).filter(name => /^\d{4}_[\w-]+\.sql$/.test(name)).sort()) {
-      for (const statement of migrationStatements(readFileSync(new URL(name,migrations),'utf8')))
-        await db.prepare(statement).run();
+      for (const statement of migrationStatements(readFileSync(new URL(name,migrations),'utf8'))) {
+        const table=/^CREATE TABLE\s+([a-z_][a-z_0-9]*)\s*\(/i.exec(statement)?.[1];
+        if(compactTables.includes(table)){
+          if(compactCreated.has(table)||!statement.endsWith(')')||/WITHOUT ROWID/i.test(statement))throw Error('Unexpected synthetic CREATE TABLE shape: '+table);
+          // Create candidate directly in an empty local D1 database. No DROP,
+          // copy or restricted PRAGMA, and all original constraints remain.
+          await db.prepare(statement+' WITHOUT ROWID').run();
+          compactCreated.add(table);
+        }else await db.prepare(statement).run();
+      }
     }
+    if(compactCreated.size!==compactTables.length)throw Error('Missing synthetic candidate table');
     // This proposal is only applied inside a new isolated in-memory D1.
 
     for (const [id,rounds] of [[MAIN_USER,null],['benchmark-login-10k',10000],['benchmark-login-100k',100000],...(extendedLogin?[['benchmark-login-60k',60000],['benchmark-login-210k',210000]]:[])]) {
