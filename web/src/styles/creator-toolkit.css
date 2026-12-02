@@ -121,8 +121,6 @@
 .public-refresh .floating-caption {color:#65758e;font-size:10px;line-height:1.5;padding:0 12px 11px;}
 .public-refresh .floating-home-preview {min-width:0;padding:0!important;}
 .public-refresh .floating-home-preview .floating-demo {border:0;box-shadow:none;}
-.public-refresh .floating-demo-compact .floating-feedback {display:none;}
-.public-refresh .floating-demo-compact .floating-compose {padding-bottom:24px;}
 .public-refresh .toolkit-ai-panel .floating-demo {box-shadow:none;}
 @media(max-width:820px){.public-refresh .toolkit-usage-grid {grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-detail{gap:22px;}}
 @media(max-width:520px){.public-refresh .floating-window {width:calc(100% - 12px);margin-inline:6px;}.public-refresh .floating-window-top{padding:8px;}.public-refresh .floating-window-body {padding:9px;}.public-refresh .floating-action-row {margin-inline-start:0;}.public-refresh .floating-window-controls{font-size:12px;}.public-refresh .toolkit-highlight {padding:10px;}.public-refresh .toolkit-highlight p{font-size:13px;}}
@@ -156,19 +154,16 @@
 .public-refresh #creator-momentum .toolkit-demo {padding:12px;gap:10px;border-radius:19px;box-shadow:0 18px 42px #17233c24;}
 .public-refresh #creator-momentum .toolkit-ai-panel {padding:0;border:0;background:transparent;gap:6px;}
 .public-refresh #creator-momentum .toolkit-ai-panel > small {display:none;}
-.public-refresh #creator-momentum .floating-demo-compact .floating-browser {padding:5px 10px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-feed {padding:8px 10px 0;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-insight-strip {margin-top:5px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-insight-strip > div {padding:4px 6px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-feed p {margin:5px 0;font-size:12px;line-height:1.5;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-post-stats {padding-block:4px;}
-.public-refresh #creator-momentum .floating-demo-compact .floating-compose {padding:6px 0 17px;}
-.public-refresh #creator-momentum .floating-demo-compact .floating-window {margin:-12px 8px 6px auto;width:calc(100% - 16px);border-radius:11px;}
+.public-refresh #creator-momentum .floating-demo-compact .floating-window {margin:6px 8px 6px auto;width:calc(100% - 16px);border-radius:11px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-window-top {padding:6px 9px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-window-body {padding:8px 9px;gap:6px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-reply {padding:8px 9px;font-size:12px;line-height:1.5;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-tabs span,.public-refresh #creator-momentum .floating-demo-compact .floating-action-row span {padding:4px 6px;}
-.public-refresh #creator-momentum .floating-demo-compact .floating-quick {padding-top:5px;}
 .public-refresh #creator-momentum .floating-demo-compact .floating-caption {padding:0 9px 7px;}
 .public-refresh #creator-momentum .toolkit-momentum-panel {padding:9px 11px;gap:5px;}
 .public-refresh #creator-momentum .toolkit-momentum-panel svg {height:76px;max-height:76px;}

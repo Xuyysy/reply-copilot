@@ -69,6 +69,9 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-support]").length'),2);
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-floating-window]").length'),1);
         assert.equal(await evaluate('document.querySelectorAll(".home-hero [data-floating-window]").length'),1);
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum .floating-browser,#creator-momentum .floating-compose,#creator-momentum .floating-status,#creator-momentum .floating-quick,#creator-momentum .floating-sidepanel").length'),0,"compact hero omits redundant chrome and secondary controls");
+        assert.equal(await evaluate('document.querySelectorAll(".home-hero .floating-browser,.home-hero .floating-compose,.home-hero .floating-status,.home-hero .floating-quick,.home-hero .floating-sidepanel").length'),5,"full-size preview retains all controls");
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum .floating-tabs span").length'),3,"all three reply styles remain visible in the first fold");
         assert.equal(await evaluate('document.querySelector("#product-features").compareDocumentPosition(document.querySelector("#momentum-framework")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
         assert.match(await evaluate('document.querySelector(".momentum-signature").dataset.zh'), /互动是蓄势/);
       }
