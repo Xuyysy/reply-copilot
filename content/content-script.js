@@ -282,7 +282,11 @@
       // Structural error codes only: never record IDs, URLs, text or handles.
       if(result.reason==='reply_context_unconfirmed')
         traceAssociation('context_detail',facts.editors[0]?.contextDetail||'unclassified');
-      if (active?.editor && result.reason==='editor_replaced_or_closed' && facts.editors.length===0 && facts.visibleDialogCount===0) endSession('reply_closed');
+      const stalePrior= result.reason==='stale_activation_ambiguous'||
+        (result.reason==='context_identity_conflict'&&facts.editors.some(e=>e.contextStatusId&&quarantinedPosts.some(p=>p.statusId===e.contextStatusId)));
+      if(!active?.editor&&stalePrior&&facts.sourceUnchanged&&facts.routeAllowed){
+        enterDetachedCopyOnly(active,'late_quarantined_composer');
+      }else if (active?.editor && result.reason==='editor_replaced_or_closed' && facts.editors.length===0 && facts.visibleDialogCount===0) endSession('reply_closed');
       else rejectAssociation(result.reason);
     }
     return {editor:result.editor,matchedPost:result.state==='bound',reason:result.reason};
@@ -298,7 +302,7 @@
       return;
     }
     if(!hasRuntimeContext()||active!==session||session.cancelled||session.editor||
-       !session.post.hasCapturedQuote||session.copyOnly||session.post.modernLayout||session.post.legacyDetailIdentity)return;
+       !session.post.hasCapturedQuote||session.copyOnly||session.detachedCopyOnly||session.post.modernLayout||session.post.legacyDetailIdentity)return;
     session.offeringQuoteCopyOnly=true;
     try {
     const facts=api.composerAssociation.snapshot(document,session.post,session.initialUrl,location.href,performance.now(),quarantinedPosts);
@@ -319,7 +323,7 @@
       stabilityMs>0?new Promise(resolve=>setTimeout(resolve,stabilityMs)):Promise.resolve()]);
     if(prefetched&&shared.revision!==replyPreferenceRevision)
       response=await safeSend({type:"REPLY_COPILOT_GET_BEHAVIOR"});
-    if(active!==session||session.cancelled||session.editor||session.copyOnly)return;
+    if(active!==session||session.cancelled||session.editor||session.copyOnly||session.detachedCopyOnly)return;
     if(!response?.ok||response.preferences?.showFloatingWindow!==true){
       traceAssociation("copy_only_skipped","floating_disabled_or_settings_error");
       return;
@@ -376,13 +380,28 @@
       }
     }
   }
+  function enterDetachedCopyOnly(session,reason){
+    if(active!==session||session.cancelled||session.editor||session.detachedCopyOnly)return;
+    // Source identity is verified by both trusted gestures. Editor identity
+    // is NOT verified: never bind, focus, insert or manually confirm fill.
+    session.detachedCopyOnly=true;
+    session.observer?.disconnect();
+    session.refreshAssociation=null;
+    clearTimeout(session.acquireTimer);clearTimeout(session.copyOnlyTimer);clearTimeout(session.copyOnlyFastTimer);
+    session.anchor=document.documentElement||document.body;
+    traceAssociation('copy_only',reason);
+    void prepareCurrent(session.requestId);
+  }
   function begin(control, post, activation) {
     if (active?.post?.statusId === post.statusId && active.editor?.isConnected && !active.cancelled && (active.initializing || active.generating || active.assistant?.host?.isConnected)) return;
     if (!hasRuntimeContext()) return;
     // The second trusted, revalidated click owns a fresh request. Retire
     // the prior session only after validation, never on a pointerdown alone.
     if(active){
-      quarantineActivation(active.post);
+      // Only an unbound activation may still materialize a late ambiguous
+      // composer. A previously verified bound editor that closed is not a
+      // quarantine candidate, even when its session expired before closing.
+      if(!active.editor&&!active.detachedCopyOnly)quarantineActivation(active.post);
       endSession('switched_post');
     }
     recoveryRequired=false;recoveryReason=null;
@@ -411,12 +430,7 @@
         .then(r=>r?.ok?r:safeSend({type:"REPLY_COPILOT_ACCOUNT_STATE"}))
     };
     if(activation.detachedCopyOnly){
-      // Source identity is verified by both trusted gestures. Editor identity
-      // is NOT verified: never bind, focus, insert or manually confirm fill.
-      session.detachedCopyOnly=true;
-      session.anchor=document.documentElement||document.body;
-      traceAssociation('copy_only','independent_competing_reply');
-      void prepareCurrent(requestId);
+      enterDetachedCopyOnly(session,'independent_competing_reply');
       return;
     }
     active.association=api.composerAssociation.create({trusted:true,statusId:post.statusId,requestId,now:activation.at,...activation.baseline});
@@ -432,7 +446,7 @@
       },QUOTE_LEGACY_FALLBACK_MS);
     }
     const locate=()=>{
-      if (!hasRuntimeContext() || active!==session || session.cancelled || session.copyOnly) return;
+      if (!hasRuntimeContext() || active!==session || session.cancelled || session.copyOnly || session.detachedCopyOnly) return;
       const found=matchedComposer(post);
       if (!found.editor) return;
       if (active.editor) {
@@ -1216,7 +1230,12 @@
       }catch{}
     }
     const baseline=api.composerAssociation.baseline(document,post);
-    const detachedCopyOnly=Boolean(recoveryRequired||(active&&!active.cancelled&&!active.detachedCopyOnly)||baseline.baselineModalCount>0);
+    // Preserve first-activation safety: an unrelated preexisting composer
+    // is not sufficient authorization for a paid copy-only generation.
+    // Only a previously captured Reply session may justify this fallback.
+    const detachedCopyOnly=Boolean(recoveryRequired||(active&&(
+      baseline.baselineModalCount>0||(!active.cancelled&&(!active.detachedCopyOnly||active.activationBaseline?.baselineModalCount===0))
+    )));
     pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline,detachedCopyOnly,at:performance.now(),initialUrl:location.href};
   }
   function onDocumentClick(event) {
