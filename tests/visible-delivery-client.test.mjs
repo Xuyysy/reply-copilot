@@ -84,3 +84,21 @@ test('display observed before lost ACK is never a terminal handoff',async()=>{
  await c.generateReplies({requestId:'12345678-1234-4234-8234-123456789abd',sourceText:'b',sourceUrl:'https://x.com/a/status/2'});
  assert.deepEqual(calls[1].priorTerminalOutcomes,[]);
 });
+
+test('stale B storage snapshot still includes owner-bound A cancellation staged later',async()=>{
+ const data={},calls=[];let owner='owner-a',readA,entered;
+ const held=new Promise(resolve=>entered=resolve);
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=>owner,
+  createClient:()=>({generateReplies:async input=>{calls.push(input);return raw;},reportDisplayOutcome:async()=>{entered();await new Promise(resolve=>readA=resolve);return {ok:true,released:true};}})});
+ const stale=structuredClone(data);
+ await c.generateReplies({requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'});
+ const receipt=c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'});
+ await held;
+ try{
+  assert.deepEqual(await c.priorTerminalOutcomes('owner-a','new',stale),[{requestId:id,reason:'reply_closed'}]);
+  assert.deepEqual(await c.priorTerminalOutcomes('owner-b','new',stale),[]);
+  assert.deepEqual(await c.priorTerminalOutcomes('owner-a',id,stale),[]);
+ }finally{readA();await receipt;}
+ assert.deepEqual(await c.priorTerminalOutcomes('owner-a','new',stale),[]);
+});
