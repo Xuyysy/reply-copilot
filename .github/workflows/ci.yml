@@ -154,7 +154,7 @@ jobs:
           (cd api && npx --no-install wrangler deploy --config deploy/production.wrangler.json --dry-run)
 
       - name: Build and fingerprint Production Chrome candidate
-        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true' && (github.ref == 'refs/heads/codex/chrome-034-release-candidate-v2' || github.ref == 'refs/heads/codex/subscriptions-v1-issue21' || github.ref == 'refs/heads/chatgpt/subscription-release-integration-20261109' || github.ref == 'refs/heads/release/chrome-0311-coldstart-candidate-20261115' || github.ref == 'refs/heads/release/chrome-0312-v3-production-20261118' || github.ref == 'refs/heads/release/chrome-0313-reply-recovery-production-20261122' || github.ref == 'refs/heads/release/chrome-0314-targeted-diagnostics-production-20261124' || github.ref == 'refs/heads/release/chrome-0315-dual-x-web-production-20261124' || github.ref == 'refs/heads/release/chrome-0316-dual-x-web-production-20261125' || github.ref == 'refs/heads/release/chrome-0322-detail-reply-performance-production-20261128' || github.ref == 'refs/heads/release/chrome-0323-partner-navigation-production-20261128' || github.ref == 'refs/heads/release/chrome-0324-account-post-insights-production-20261201' || github.ref == 'refs/heads/release/chrome-0325-complete-insight-labels-production-20261201' || github.ref == 'refs/heads/release/chrome-0326-modern-x-compat-production-20261202')
+        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true' && (github.ref == 'refs/heads/codex/chrome-034-release-candidate-v2' || github.ref == 'refs/heads/codex/subscriptions-v1-issue21' || github.ref == 'refs/heads/chatgpt/subscription-release-integration-20261109' || github.ref == 'refs/heads/release/chrome-0311-coldstart-candidate-20261115' || github.ref == 'refs/heads/release/chrome-0312-v3-production-20261118' || github.ref == 'refs/heads/release/chrome-0313-reply-recovery-production-20261122' || github.ref == 'refs/heads/release/chrome-0314-targeted-diagnostics-production-20261124' || github.ref == 'refs/heads/release/chrome-0315-dual-x-web-production-20261124' || github.ref == 'refs/heads/release/chrome-0316-dual-x-web-production-20261125' || github.ref == 'refs/heads/release/chrome-0322-detail-reply-performance-production-20261128' || github.ref == 'refs/heads/release/chrome-0323-partner-navigation-production-20261128' || github.ref == 'refs/heads/release/chrome-0324-account-post-insights-production-20261201' || github.ref == 'refs/heads/release/chrome-0325-complete-insight-labels-production-20261201' || github.ref == 'refs/heads/release/chrome-0326-modern-x-compat-production-20261202' || github.ref == 'refs/heads/release/chrome-0327-legacy-media-context-production-20261202')
         env:
           REPLY_COPILOT_WEBSITE_URL: https://app.x-reply-helper.top
           REPLY_COPILOT_API_URL: https://api.x-reply-helper.top
@@ -685,8 +685,79 @@ jobs:
           print('PASS: 0.3.26 official identity, accepted runtime, modern reply and cold reload insights, exact source ZIP')
           PY
 
+      - name: Validate Chrome 0.3.27 official legacy media context candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/chrome-0327-legacy-media-context-production-20261202'
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,os,subprocess
+          from pathlib import Path
+          from zipfile import ZipFile
+          accepted='6c5abecfdbfd0565d1477b9c04b0d0e6291711ec'
+          changed=subprocess.check_output(['git','diff','--name-only',accepted,'HEAD'],text=True).splitlines()
+          assert set(changed)=={'manifest.json','.github/workflows/ci.yml','docs/launch/chrome-0327-legacy-media-context-production-candidate.md'}, changed
+          previous='35c20c2347a7a3cc4a5b7dcd0332a0a18da782c9'
+          full_changed=subprocess.check_output(['git','diff','--name-only',previous,'HEAD'],text=True).splitlines()
+          assert set(full_changed)=={'manifest.json','.github/workflows/ci.yml','docs/launch/chrome-0327-legacy-media-context-production-candidate.md','docs/launch/chrome-legacy-media-context-hotfix-20261202.md','content/composer-association.js','content/content-script.js','tests/production-association-dom.test.js'}, full_changed
+          root=Path('dist/production')
+          m=json.loads((root/'manifest.json').read_text())
+          identity=json.loads(Path('config/extension-store-identity.json').read_text())
+          assert m['version']==m['version_name']=='0.3.27'
+          assert m['key']==identity['publicKey'] and identity['id']=='fgfjajofkapebgphfidblngcjomkbdaj'
+          assert m['host_permissions']==['https://api.x-reply-helper.top/*']
+          assert set(m['permissions'])=={'contextMenus','storage','sidePanel','clipboardWrite'}
+          assert m['externally_connectable']=={'matches':['https://app.x-reply-helper.top/*']}
+          assert m['background']['service_worker']=='background/service-worker.js'
+          assert 'insights/bootstrap.js' in m['content_scripts'][0]['js']
+          assert any(s.get('js')==['insights/page-source.js'] and s.get('world')=='MAIN' and s.get('run_at')=='document_start' for s in m['content_scripts'])
+          assert 'relationships:true,accounts:true,posts:true' in (root/'insights/preferences.js').read_text()
+          assert 'registerInsightsPreferences(chrome)' in (root/'background/service-worker.js').read_text()
+          assert 'XRH_INSIGHTS_HELP_V1' in (root/'insights/preferences.js').read_text()
+          for name in ['metrics.js','runtime.js','presentation.js','settings.js','page-client.js','page-source.js','relationships.js','preferences.js']:
+              assert (root/'insights'/name).read_bytes()==(Path('staging/insights')/name).read_bytes()
+          style=(root/'insights/presentation.js').read_text()
+          runtime=(root/'insights/runtime.js').read_text()
+          assert 'max-width:96px' not in style and 'text-overflow:ellipsis' not in style
+          assert 'text-overflow:clip' in style and 'white-space:normal' in style
+          assert 'node.scrollWidth>node.clientWidth+1' in runtime
+          assert 'header.after(node)' in runtime
+          assert 'short:[signal,pace,multiple]' in runtime
+          assert not (root/'staging').exists()
+          assert 'channel: "production"' in (root/'config/runtime.js').read_text()
+          assert 'websiteUrl: "https://app.x-reply-helper.top"' in (root/'config/runtime.js').read_text()
+          assert 'hostedApiUrl: "https://api.x-reply-helper.top"' in (root/'config/runtime.js').read_text()
+          assert 'id="nav-partners"' in (root/'sidepanel/sidepanel.html').read_text()
+          assert 'content/coldstart-prewarm.js' in m['content_scripts'][0]['js']
+          assert 'legacyDetailEvidence' in (root/'content/post-extractor.js').read_text()
+          assert '账号与帖子洞察（默认开启，可关闭）' in (root/'privacy.html').read_text()
+          # No runtime change relative to the full-CI-tested Staging SHA.
+          # Verify production copy of all changed runtime files and packaged bytes.
+          for name in ['content/composer-association.js','content/content-script.js','content/reply-detector.js']:
+              assert (root/name).read_bytes()==Path(name).read_bytes()
+          assert 'isModernNativeReplyButton' in (root/'content/reply-detector.js').read_text()
+          assert 'modernButtonReply' in (root/'content/content-script.js').read_text()
+          assert 'routeSource' in (root/'insights/page-source.js').read_text()
+          assert 'replyBusy' in (root/'insights/runtime.js').read_text()
+          archive=Path('dist/production-rc/reply-copilot-production-0.3.27.zip')
+          prov=json.loads(Path('dist/production-rc/provenance.json').read_text())
+          assert prov['sourceSha']==os.environ['SOURCE_SHA'] and prov['version']=='0.3.27' and prov['extensionId']==identity['id']
+          assert hashlib.sha256(archive.read_bytes()).hexdigest()==prov['sha256']
+          with ZipFile(archive) as z:
+              assert z.testzip() is None and json.loads(z.read('manifest.json'))==m
+              assert all(not n.startswith(('staging/','dev/')) for n in z.namelist())
+              assert z.read('insights/metrics.js')==(root/'insights/metrics.js').read_bytes()
+              for name in ['runtime.js','presentation.js','settings.js','preferences.js','page-source.js','page-client.js','relationships.js','bootstrap.js']:
+                  assert z.read('insights/'+name)==(root/'insights'/name).read_bytes()
+              for name in ['content/composer-association.js','content/content-script.js','content/reply-detector.js']:
+                  assert z.read(name)==(root/name).read_bytes()
+          assert "mediaSelector+',video'" in (root/'content/composer-association.js').read_text()
+          assert "const suffix=copy.slice(source.length)" in (root/'content/composer-association.js').read_text()
+          assert 'legacy_media_late_adjacent_suffix_keeps_same_editor' in Path('tests/production-association-dom.test.js').read_text()
+          print('Production ZIP SHA-256:',prov['sha256'])
+          print('PASS: 0.3.27 official identity, full-CI-tested legacy media hotfix, retained modern compatibility and exact source ZIP')
+          PY
+
       - name: Upload Production Chrome candidate
-        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true' && (github.ref == 'refs/heads/codex/chrome-034-release-candidate-v2' || github.ref == 'refs/heads/codex/subscriptions-v1-issue21' || github.ref == 'refs/heads/chatgpt/subscription-release-integration-20261109' || github.ref == 'refs/heads/release/chrome-0311-coldstart-candidate-20261115' || github.ref == 'refs/heads/release/chrome-0312-v3-production-20261118' || github.ref == 'refs/heads/release/chrome-0313-reply-recovery-production-20261122' || github.ref == 'refs/heads/release/chrome-0314-targeted-diagnostics-production-20261124' || github.ref == 'refs/heads/release/chrome-0315-dual-x-web-production-20261124' || github.ref == 'refs/heads/release/chrome-0316-dual-x-web-production-20261125' || github.ref == 'refs/heads/release/chrome-0322-detail-reply-performance-production-20261128' || github.ref == 'refs/heads/release/chrome-0323-partner-navigation-production-20261128' || github.ref == 'refs/heads/release/chrome-0324-account-post-insights-production-20261201' || github.ref == 'refs/heads/release/chrome-0325-complete-insight-labels-production-20261201' || github.ref == 'refs/heads/release/chrome-0326-modern-x-compat-production-20261202')
+        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true' && (github.ref == 'refs/heads/codex/chrome-034-release-candidate-v2' || github.ref == 'refs/heads/codex/subscriptions-v1-issue21' || github.ref == 'refs/heads/chatgpt/subscription-release-integration-20261109' || github.ref == 'refs/heads/release/chrome-0311-coldstart-candidate-20261115' || github.ref == 'refs/heads/release/chrome-0312-v3-production-20261118' || github.ref == 'refs/heads/release/chrome-0313-reply-recovery-production-20261122' || github.ref == 'refs/heads/release/chrome-0314-targeted-diagnostics-production-20261124' || github.ref == 'refs/heads/release/chrome-0315-dual-x-web-production-20261124' || github.ref == 'refs/heads/release/chrome-0316-dual-x-web-production-20261125' || github.ref == 'refs/heads/release/chrome-0322-detail-reply-performance-production-20261128' || github.ref == 'refs/heads/release/chrome-0323-partner-navigation-production-20261128' || github.ref == 'refs/heads/release/chrome-0324-account-post-insights-production-20261201' || github.ref == 'refs/heads/release/chrome-0325-complete-insight-labels-production-20261201' || github.ref == 'refs/heads/release/chrome-0326-modern-x-compat-production-20261202' || github.ref == 'refs/heads/release/chrome-0327-legacy-media-context-production-20261202')
         uses: actions/upload-artifact@v4
         with:
           name: production-extension-${{ env.SOURCE_SHA }}
