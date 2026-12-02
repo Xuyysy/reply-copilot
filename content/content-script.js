@@ -615,7 +615,7 @@
         if (current.preferences.autoGenerateOnReply && current.preferences.showFloatingWindow) void generateActive(requestId);
         else { current.assistant?.showReady(current.preferences.autoGenerateOnReply); completeTrace(current,"incomplete"); }
       } else completeTrace(current,"incomplete");
-    } catch { if (!contextAlive || active !== current || current.cancelled) return; traceAssociation('window','prepare_failed'); completeTrace(current,"failed"); current.initializing = false; current.assistant = api.inlineAssistant.mount(current.anchor, handleAction); current.assistant.setStatus("无法读取插件设置，请打开设置中心检查。"); }
+    } catch { if (!contextAlive || active !== current || current.cancelled) return; traceAssociation('window','prepare_failed'); completeTrace(current,"failed"); current.initializing = false; current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current&&!current.cancelled)handleAction(action,data);}); current.assistant.setStatus("无法读取插件设置，请打开设置中心检查。"); }
   }
   function canGenerateAccount(value){
     return value?.status==='credits_available'||value?.accountStatus==='credits_available'||
@@ -642,7 +642,7 @@
     current.assistant?.close(); current.assistant = null;
     if ((!preferences.showFloatingWindow&&!current.momentumGate) || current.dismissed || !current.anchor?.isConnected) return;
     current.preferences = preferences;
-    current.assistant = api.inlineAssistant.mount(current.anchor, handleAction, { preferences });
+    current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current&&!current.cancelled)handleAction(action,data);else if(!active&&lingeringSession?.requestId===current.requestId)handleLingeringAction(action,data);}, { preferences });
     if (current.appliedText) { current.assistant.showResult(current.result.replies, current.appliedStyle || "natural"); current.assistant.showApplied(); }
     else if (current.result){current.assistant.showResult(current.result.replies, preferences.defaultReplyMode || current.result.defaultStyle || "natural");current.displayResultId=current.requestId;void confirmInline(current,current.requestId);}
     else if (current.generating) current.assistant.showLoading();
@@ -827,7 +827,7 @@
     }finally{if(current.displayEvidenceId!==requestId&&current.visiblePendingId===requestId)current.visiblePendingId=null;}
   }
   function confirmInline(current,requestId,recovery=false){
-    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.displayResultId===requestId&&current.assistant?.hasVisibleReply?.()===true);
+    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.displayResultId===requestId&&(recovery||current.requestId===requestId)&&current.assistant?.hasVisibleReply?.()===true);
   }
   function confirmEditor(current,requestId,editor,value){
     return confirmVisible(current,requestId,'editor','verified_editor',()=>current.requestId===requestId&&globalThis.ReplyCopilotVisibleReply?.visible(editor)===true&&api.composerAdapter.readText(editor)===value.trim());
@@ -910,12 +910,14 @@
         const safeCode=['NETWORK_ERROR','DELIVERY_CONFIRMATION_PENDING','GENERATION_IN_PROGRESS','GENERATION_STATUS_UNKNOWN','GENERATION_RECOVERY_REQUIRED'].includes(error?.code)?error.code:'other_generation_error';
         diagnosticTap('mark','generation',safeCode);
       }
+      // A lost runtime response may have reached the Worker. Retire only A,
+      // even if its background error handler could not send the receipt.
+      if(current.displayEvidenceId!==requestId)void displayEvent(requestId,'not_displayed','generation_error','none');
+      if(active!==current||current.cancelled||current.requestId!==requestId)return;
       completeTrace(current,"failed");
       current.generating = false;
-      // Generation failure retires this ID via the background's terminal
-      // receipt. Retry is a fresh independent request, not mandatory recovery.
       current.retrySameRequestId = false;
-      if (active?.requestId === requestId) { current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry(); }
+      current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry();
     }
   }
   function handleLingeringAction(action, data) {
@@ -1214,7 +1216,7 @@
       }catch{}
     }
     const baseline=api.composerAssociation.baseline(document,post);
-    const detachedCopyOnly=Boolean(recoveryRequired||(active&&!active.cancelled)||baseline.baselineModalCount>0);
+    const detachedCopyOnly=Boolean(recoveryRequired||(active&&!active.cancelled&&!active.detachedCopyOnly)||baseline.baselineModalCount>0);
     pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline,detachedCopyOnly,at:performance.now(),initialUrl:location.href};
   }
   function onDocumentClick(event) {
