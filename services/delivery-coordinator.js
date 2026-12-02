@@ -6,6 +6,9 @@ const PENDING='pendingAiDelivery';
 const PENDING_INDEX='pendingAiDeliveries';
 const COMPLETED='completedAiDeliveries';
 const MAX_PENDING=8;
+// Visible mode never requires resolving earlier drafts to start a new ID.
+// Bounded local recovery is a convenience, not the server quota authority.
+const MAX_VISIBLE_PENDING=32;
 const PENDING_TTL_MS=20*60*1000;
 // Legacy single-slot state remains readable for backwards compatibility.
 // Never evict a live unsettled request simply to begin another paid generation.
@@ -206,9 +209,10 @@ export class DeliveryCoordinator {
       const exists=index.find(row=>row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId);
       if(exists&&!sameSource(exists.input,record.input))
         throw fail('IDEMPOTENCY_CONFLICT','同一生成请求不能用于不同内容。');
-      if(!exists&&index.length>=MAX_PENDING)
+      if(!exists&&index.length>=MAX_PENDING&&!this.visibleDelivery)
         throw fail('GENERATION_RECOVERY_REQUIRED','有过多尚待确认的回复，请先恢复或结束旧请求。');
-      await this.storage.set({[PENDING_INDEX]:exists?index:[...index,record],[PENDING]:record});
+      const next=exists?index:[...index,record];
+      await this.storage.set({[PENDING_INDEX]:this.visibleDelivery?next.slice(-MAX_VISIBLE_PENDING):next,[PENDING]:record});
     }));
   }
   async rememberReady(record,raw){
@@ -219,11 +223,11 @@ export class DeliveryCoordinator {
       if(this.fenced.has(record.ownerId+':'+record.input.requestId))throw fail('GENERATION_ABANDONED','本次生成已结束。');
       const index=pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock());
       const previous=index.find(row=>row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId);
-      if(!previous&&index.length>=MAX_PENDING)throw fail('GENERATION_RECOVERY_REQUIRED','有过多待恢复回复。');
+      if(!previous&&index.length>=MAX_PENDING&&!this.visibleDelivery)throw fail('GENERATION_RECOVERY_REQUIRED','有过多待恢复回复。');
       const ready={...(previous||record),raw,readyAt:this.clock()};
       const next=[...index.filter(row=>!(row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId)),ready];
       const latest=data[PENDING]?.ownerId===record.ownerId&&data[PENDING]?.input.requestId===record.input.requestId;
-      await this.storage.set({[PENDING_INDEX]:next,...(latest||!data[PENDING]?{[PENDING]:ready}:{})});
+      await this.storage.set({[PENDING_INDEX]:this.visibleDelivery?next.slice(-MAX_VISIBLE_PENDING):next,...(latest||!data[PENDING]?{[PENDING]:ready}:{})});
       if(this.pendingMemory?.ownerId===record.ownerId&&this.pendingMemory?.input.requestId===record.input.requestId)this.pendingMemory=ready;
     }));
   }
@@ -251,6 +255,7 @@ export class DeliveryCoordinator {
     const client=this.createClient();
     const receipt=await client.reportDisplayOutcome({requestId,eventType,reason,surface,expectedToken:token});
     if(receipt?.ok!==true)throw fail('DELIVERY_CONFIRMATION_PENDING','额度确认暂未完成。');
+    if(eventType==='not_displayed'&&receipt.released===true&&!done)await this.clearResolved(record);
     if(eventType==='displayed'){
       this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
       if(!done){

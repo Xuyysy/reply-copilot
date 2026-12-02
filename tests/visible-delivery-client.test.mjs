@@ -29,3 +29,25 @@ test('ready generation stays recoverable and commits history only after display;
  assert.equal(commits,1);assert.equal((await c.listPending()).length,0);assert.equal(calls.length,2);
  await c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'});assert.equal(commits,1);
 });
+
+test('more than eight unconfirmed or failed drafts never block a different request ID',async()=>{
+ const data={},calls=[];
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=> 'owner-a',
+  createClient:()=>({generateReplies:async input=>{calls.push(input.requestId);return raw;}})});
+ for(let i=0;i<40;i++)await c.generateReplies({requestId:'12345678-1234-4234-8234-'+String(i).padStart(12,'0'),sourceText:'post '+i,sourceUrl:'https://x.com/example/status/'+(i+1)});
+ assert.equal(calls.length,40);assert.equal((await c.listPending()).length,32);
+});
+test('a pending display confirmation for A never delays generation B',async()=>{
+ const data={};let release,entered;
+ const started=new Promise(resolve=>entered=resolve);
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=> 'owner-a',
+  createClient:()=>({generateReplies:async()=>raw,reportDisplayOutcome:async()=>{entered();await new Promise(r=>release=r);return {ok:true}}})});
+ const a={requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'};
+ const b={requestId:'12345678-1234-4234-8234-123456789abd',sourceText:'b',sourceUrl:'https://x.com/a/status/2'};
+ await c.generateReplies(a);
+ const receipt=c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'visible_candidate',surface:'inline'});
+ await started;
+ try{assert.equal(await c.generateReplies(b),raw);}finally{release();await receipt;}
+});

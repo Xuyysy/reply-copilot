@@ -207,6 +207,7 @@
       };
       resetLingeringTimer();
     } else host?.remove();
+    if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','reply_closed','none');
     void safeSend({type:"REPLY_COPILOT_CANCEL",requestId:current.requestId});
     active=null;pendingActivation=null;
     if (reason === 'quiescent_recovery' || reason === 'reply_closed') { recoveryRequired=false; recoveryReason=null; }
@@ -246,6 +247,7 @@
     clearTimeout(current.acquireTimer);clearTimeout(current.expiryTimer);clearTimeout(current.closeCheckTimer);clearTimeout(current.copyOnlyTimer);clearTimeout(current.copyOnlyFastTimer);
     current.editor?.removeEventListener("input",current.onComposerInput,true);
     current.copyOnlyEditor?.removeEventListener?.("input",current.onCopyOnlyInput,true);
+    if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','context_changed','none');
     void safeSend({type:"REPLY_COPILOT_CANCEL",requestId:current.requestId});
     // Lifecycle codes belong in diagnostics only. Never replace a successful
     // applied state with an internal teardown message.
@@ -787,17 +789,21 @@
     return safeSend({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType,reason,surface});
   }
   async function confirmVisible(current,requestId,surface,reason,check){
-    if(!current||current.visibleRequestId===requestId||current.visiblePendingId===requestId)return current?.visibleRequestId===requestId;
+    if(!current||current.visibleRequestId===requestId||current.visiblePendingId===requestId)return current?.displayEvidenceId===requestId||current?.visibleRequestId===requestId;
     current.visiblePendingId=requestId;
     try{
       if(!await globalThis.ReplyCopilotVisibleReply?.afterPaint(()=>contextAlive&&active===current&&!current.cancelled&&check()))return false;
       current.displayEvidenceId=requestId;
-      const result=await displayEvent(requestId,'displayed',reason,surface);
-      if(result?.ok){current.visibleRequestId=requestId;return true;}
-      void displayEvent(requestId,'confirmation_failed','confirmation_error',surface);
-      if(active===current&&!current.cancelled){current.assistant?.setStatus('建议已展示，额度确认暂未完成。可以恢复同一条，不会重复扣次。');current.assistant?.showRecovery?.();}
-      return false;
-    }finally{if(current.visiblePendingId===requestId)current.visiblePendingId=null;}
+      // Never hold the editor or next Reply on a billing network round trip.
+      // The evidence was already observed in two frames; the receipt is
+      // request-scoped and may finish after the user moves to another post.
+      void displayEvent(requestId,'displayed',reason,surface).then(result=>{
+        if(result?.ok){current.visibleRequestId=requestId;return;}
+        void displayEvent(requestId,'confirmation_failed','confirmation_error',surface);
+        if(active===current&&!current.cancelled&&current.requestId===requestId){current.assistant?.setStatus('建议已展示，额度确认暂未完成。可继续下一条；需要时恢复本条。');}
+      }).finally(()=>{if(current.visiblePendingId===requestId)current.visiblePendingId=null;});
+      return true;
+    }finally{if(current.displayEvidenceId!==requestId&&current.visiblePendingId===requestId)current.visiblePendingId=null;}
   }
   function confirmInline(current,requestId,recovery=false){
     return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.assistant?.hasVisibleReply?.()===true);
@@ -931,6 +937,7 @@
     if (!active) { handleLingeringAction(action, data); return; }
     const current = active;
     if (action === "dismiss") {
+      if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','user_cancelled','none');
       current.cancelled = true; current.dismissed = true;
       current.observer?.disconnect();
       try { current.editor?.removeEventListener("input", current.onComposerInput, true); } catch {}

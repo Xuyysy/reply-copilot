@@ -236,7 +236,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         catch (error) { if (["DEVICE_CODE_EXPIRED","DEVICE_CODE_USED","INVALID_DEVICE_TOKEN"].includes(error?.code)) pending = false; else throw error; }
       }
       const state = await accountStates.getState({ force: pending });
-      const recoveryRequired=state.status==='credits_exhausted' && ['running','ready','expired'].includes((await new HostedAIClient({accountClient}).recoverGeneration().catch(()=>({state:'unknown'}))).state);
+      // Account lookup must not wait for an unrelated old request's recovery.
+      // Pending draft recovery remains explicitly available in the sidepanel.
+      const recoveryRequired=false;
       const owner=state.user?.userId;
       let gateHint = false;
       if (fromXPage && owner) {
