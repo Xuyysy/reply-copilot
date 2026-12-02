@@ -102,3 +102,33 @@ test('stale B storage snapshot still includes owner-bound A cancellation staged 
  }finally{readA();await receipt;}
  assert.deepEqual(await c.priorTerminalOutcomes('owner-a','new',stale),[]);
 });
+
+test('visible recovery cannot share an old account promise or return a stale account result',async()=>{
+ const data={},calls=[];let owner='owner-a',token='token-a',release,entered;
+ const started=new Promise(resolve=>entered=resolve);
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=>owner,getSessionToken:async()=>token,
+  createClient:()=>({recoverGeneration:async(requestId,abandon,expectedToken)=>{
+   calls.push({requestId,abandon,expectedToken});
+   if(expectedToken==='token-a'){entered();await new Promise(resolve=>release=resolve);}
+   return {state:'ready',requestId:id,raw};
+  },receiveDelivery:async state=>state.raw})});
+ const a=c.recoverPending().catch(e=>e);
+ await started;
+ owner='owner-b';token='token-b';
+ try{
+  const b=await c.recoverPending();
+  assert.equal(b.requestId,id);
+  assert.deepEqual(calls.map(x=>x.expectedToken),['token-a','token-b']);
+  assert.deepEqual((await c.listPending()).map(x=>x.requestId),[id]);
+ }finally{release();}
+ assert.equal((await a).code,'AUTH_REQUIRED');
+ assert.ok(data.pendingAiDeliveries.every(row=>row.ownerId==='owner-b'));
+});
+test('hosted recovery and abandon transport are bound to the expected auth token',async()=>{
+ const calls=[];
+ const c=new HostedAIClient({visibleDelivery:true,config:{hostedApiUrl:'https://example.test'},accountClient:{request:async(path,opts)=>{calls.push({path,opts});return {state:'released'};}}});
+ await c.recoverGeneration(id,false,'token-a');await c.recoverGeneration(id,true,'token-a');
+ assert.deepEqual(calls.map(x=>x.opts.expectedToken),['token-a','token-a']);
+ assert.equal(calls[1].opts.method,'POST');
+});
