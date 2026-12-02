@@ -30,3 +30,32 @@ test('accepted V1 full-path alternating A/B includes binding, account preflight,
   writeFileSync('/private/tmp/xrh-momentum-full-path-performance.json',JSON.stringify(report,null,2));console.log('Full-path A/B '+JSON.stringify(report));assert.ok(report.after.editor.p90-report.originalCandidate.editor.p90<10,'investigate >10ms reproducible client overhead');
  }finally{for(const dir of [baseline,prior])rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 });
+
+test('P0 no speed regression versus exact published Chrome 0.3.27 source; slow settlement stays off critical path',{timeout:60000},async()=>{
+ const base=mkdtempSync(path.join(tmpdir(),'xrh-published-0327-'));
+ try{
+  const archive=execFileSync('git',['archive','18dabd520198644353bdb59e8fc4e00f15630c96'],{maxBuffer:64*1024*1024});
+  execFileSync('tar',['-x','-C',base],{input:archive});
+  const rows={cold:{base:[],candidate:[]},warm:{base:[],candidate:[]}};
+  for(const warmAccount of [false,true]){
+   for(let i=0;i<12;i++){
+    for(const [kind,sourceRoot] of i%2?[['candidate',current],['base',base]]:[['base',base],['candidate',current]]){
+     const run=await generationFixture({sourceRoot,options:{warmAccount}});
+     assert.deepEqual(run.calls,{generations:1,acks:1,debits:1,insertions:1});
+     assert.equal(run.requestPaths.length,warmAccount?2:5,'no additional normal-path API round trips');
+     assert.ok(!run.requestPaths.some(p=>p.includes('/active')||p.includes('/abandon')));
+     if(i>=2)rows[warmAccount?'warm':'cold'][kind].push({display:run.marks.candidates,editor:run.elapsedMs,generate:run.marks.model_start});
+    }
+   }
+  }
+  const summarize=rows=>Object.fromEntries(['display','editor','generate'].map(k=>{const a=rows.map(r=>r[k]).sort((a,b)=>a-b);return [k,{p50:a[Math.ceil(a.length*.5)-1],p90:a[Math.ceil(a.length*.9)-1]}]}));
+  const report=Object.fromEntries(Object.entries(rows).map(([mode,variants])=>[mode,Object.fromEntries(Object.entries(variants).map(([kind,samples])=>[kind,summarize(samples)]))]));
+  console.log('P0 exact Chrome 0.3.27 A/B (local synthetic milliseconds) '+JSON.stringify(report));
+  for(const [mode,v] of Object.entries(report))for(const key of ['display','editor','generate']){
+   assert.ok(v.candidate[key].p90-v.base[key].p90<10,mode+' '+key+' p90 regression >=10ms; investigate before release');
+  }
+  const slow=await generationFixture({sourceRoot:current,options:{warmAccount:true,ackDelayMs:250}});
+  assert.deepEqual(slow.calls,{generations:1,acks:1,debits:1,insertions:1});
+  assert.ok(slow.marks.verified<slow.marks.ack_end,'verified fill must finish before delayed billing confirmation');
+ }finally{rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+});
