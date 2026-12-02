@@ -1,3 +1,16 @@
+# Green acceptance evidence and targeted speed refinement — 2026-12-02
+
+All previous candidate pins and artifacts are historical unless explicitly repeated here. Production source baselines remain Chrome 0.3.27 18dabd520198644353bdb59e8fc4e00f15630c96 and API/web f5a774222936620fbba2d66fcb5b3bdce98def98.
+
+- API/admin 1f2d6f54643237676b865d1649f6ec4b2683fae9, PR #299: full push CI 46849267547, 1587/1587 passed, zero skipped. Pages artifact 15588456074 and matching provenance artifact 15587408813; no deployment authorized.
+- Previous exact Chrome dbb055b69be9c5e001f20f02d374d327220d7757, PR #298: full CI 46850202168, 1328/1328 passed, zero skipped. Staging artifact 15588354980 is now historical.
+- Previous exact pair b32e31b46e38058032192292f2ad0d5ecb158c78: full CI 46850275588, 1596/1596 passed, zero skipped. Lost and malformed server responses at last available credit did not require a separate cancellation before B.
+- Local synthetic P90 ms (base -> previous candidate): cold model start 77.835 -> 86.812, candidate shown 151.291 -> 140.337, verified editor 230.966 -> 223.040; warm model start 58.420 -> 67.008, candidate shown 132.159 -> 121.444, editor 212.089 -> 204.033. All within existing <10 ms regression gate; display/insert improved, model-start overhead ~9 ms still worth reducing.
+- New Chrome 73073752fd2689e0be18628071dbf06cd481f205 parallelizes independent recovery storage and token snapshot reads, reuses snapshot only within owner lookup, retains post-lookup live token check and AccountClient expectedToken enforcement. New unit test checks account rotation rejects before registration with two reads rather than three. Updated paired fixture uses actual new owner lookup callback. Require fresh full Chrome and paired CI before trusting this refinement or its artifacts.
+- No deployment, remote D1/real AI/real balances, Store submission, or merge. Real X/Staging latency and failure acceptance remain open. Do not claim synthetic timing as production latency.
+
+---
+
 # Coequal P0 speed gate — 2026-12-02
 
 Owner explicitly requires no speed regression. Exact published 0.3.27 source 18dabd520198644353bdb59e8fc4e00f15630c96 is the control; current Chrome candidate dbb055b69be9c5e001f20f02d374d327220d7757. New alternating warm/cold local full-path A/B test checks model start, candidate display and verified fill p90 increase <10 ms (synthetic tolerance, not a production SLA), normal path API count 5 cold / 2 warm in the existing fixture, zero added old-request recovery calls, and verified fill before deliberately delayed 250 ms ACK. Never sacrifice identity/security, evidence or actual entitlement limits for latency. Real-X paired measurements remain required before release. API audit full CI 46849267547 passed 1587/1587 including expiry audit; exact latest Chrome and paired CI pending. No deploy, remote D1 or Store action.

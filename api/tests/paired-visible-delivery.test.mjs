@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {fixture} from './helpers/payment-v2.mjs';
 
-const CLIENT_SHA='dbb055b69be9c5e001f20f02d374d327220d7757';
+const CLIENT_SHA='73073752fd2689e0be18628071dbf06cd481f205';
 const SERVER_SHA='1f2d6f54643237676b865d1649f6ec4b2683fae9';
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const makeInput=n=>({requestId:randomUUID(),sourceText:'Synthetic public post '+n,sourceUrl:'https://x.com/example/status/'+n});
@@ -48,7 +48,7 @@ async function setup(t,credits=1,{schemaReady=true}={}){
  };
  const client=new AccountClient({config,storage,fetchImpl});
  const states=new AccountStateService({config,client});
- const coordinator=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getSessionToken:()=>client.token(),getAccountId:()=>states.getOwnerId(),createClient:()=>new HostedAIClient({config,accountClient:client,visibleDelivery:true})});
+ const coordinator=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getSessionToken:()=>client.token(),getAccountId:expectedToken=>states.getOwnerId(expectedToken),createClient:()=>new HostedAIClient({config,accountClient:client,visibleDelivery:true})});
  const router=new AIProviderRouter({config,accountStates:states,hostedFactory:()=>coordinator});
  const row=id=>f.sql.prepare('SELECT status,consumed FROM ai_requests WHERE request_id=?').get(id);
  const balance=()=>({...f.sql.prepare('SELECT free_balance,free_generation_reserved FROM credit_accounts').get()});
