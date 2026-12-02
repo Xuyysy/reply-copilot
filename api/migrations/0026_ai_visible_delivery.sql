@@ -13,3 +13,6 @@ CREATE TABLE ai_display_events(
 );
 CREATE INDEX ai_display_events_time_idx ON ai_display_events(created_at DESC,id DESC);
 CREATE INDEX ai_display_events_user_time_idx ON ai_display_events(user_id,created_at DESC,id DESC);
+
+ALTER TABLE ai_requests ADD COLUMN undisplayed_release_ref TEXT;
+CREATE UNIQUE INDEX ai_requests_undisplayed_release_ref_idx ON ai_requests(undisplayed_release_ref) WHERE undisplayed_release_ref IS NOT NULL;

@@ -9,7 +9,7 @@ const {reserveGeneration,finishGeneration,releaseExpiredDeliveryReservations}=cr
 const raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language:'en',reason:'Relevant.',quoteCandidate:null,replies:{natural:'One.',light_humor:'Two.',thoughtful:'Three.'}});
 const usage={model:'mock',inputTokens:1,outputTokens:1,costMicroUsd:1};
 function setup(){
- const f=fixture(),token='visible-test-extension-token-123456789';
+ const f=fixture(),token='a'.repeat(64);
  f.env.ENVIRONMENT='production';
  f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES('visible-session',?,'test-user','extension',1,?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+600000);
  const headers={Cookie:'',Origin:f.env.EXTENSION_ORIGIN,Authorization:'Bearer '+token};
@@ -19,7 +19,7 @@ test('generated or closed UI: no debit until visible receipt; recover and debit 
  const f=setup();try{
  const id=randomUUID();await f.reserve(id);await finishGeneration(f.env,'test-user',id,raw,usage);
  assert.equal((await f.request(id,'delivered')).status,409);
- const closed={requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'};
+ const closed={requestId:id,eventType:'not_displayed',reason:'panel_hidden',surface:'none'};
  for(let i=0;i<2;i++)assert.equal((await f.request(id,'display-outcome',closed)).status,200);
  assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,200);
  const shown={requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'};
@@ -42,5 +42,20 @@ test('legacy receipt remains compatible pending client rollout',async()=>{
  const f=setup();try{const id=randomUUID();await f.reserve(id,'legacy');await finishGeneration(f.env,'test-user',id,raw,usage);
  assert.equal((await f.request(id,'delivered')).status,200);
  assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,199);
+ }finally{f.sql.close()}
+});
+
+test('terminal unshown A releases the last free credit; B can generate without recovery',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_accounts SET free_balance=1 WHERE user_id='test-user'; UPDATE credit_batches SET grant_credits=1,remaining_credits=1 WHERE user_id='test-user'");
+ const a=randomUUID(),b=randomUUID();await f.reserve(a);await finishGeneration(f.env,'test-user',a,raw,usage);
+ const body={requestId:a,eventType:'not_displayed',reason:'reply_closed',surface:'none'};
+ const closed=await f.request(a,'display-outcome',body);assert.equal(closed.status,200,JSON.stringify(closed.body));assert.equal(closed.body.released,true);
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,0);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,1);
+ await f.reserve(b);await finishGeneration(f.env,'test-user',b,raw,usage);
+ assert.equal((await f.request(b,'display-outcome',{requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,0);
+ assert.equal((await f.request(a,'display-outcome',{requestId:a,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'})).status,409);
  }finally{f.sql.close()}
 });

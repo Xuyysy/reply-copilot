@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './helpers/payment-v2.mjs';
 test('display audit events are zero-delta, source-filtered, and keyset-paginated without mutating balances',async()=>{
- const f=fixture();try{
+ const f=fixture();
+ f.env.ADMIN_PORTAL_ENABLED='1';
+ f.sql.exec("UPDATE users SET role='admin' WHERE id='test-user'; INSERT INTO site_administrator(id,user_id,bound_at) VALUES(1,'test-user',1)");
+ try{
  const now=Date.now()-1000;
  f.sql.prepare("INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,delivery_protocol) VALUES('display-request','test-user','2026-12-02','audit-nonce','reserved',0,'hash',?,'visible-v1')").run(now);
  const insert=f.sql.prepare("INSERT INTO ai_display_events(id,user_id,request_id,event_type,reason,surface,quota_source,consumed_at_report,created_at) VALUES(?,'test-user','display-request',?,?,?,'free',0,?)");

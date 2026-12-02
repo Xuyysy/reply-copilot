@@ -6,7 +6,7 @@ import { nowMs, shanghaiDay, uuid } from "./security";
 import { sessionFor, takeRate } from "./auth";
 import { response } from "./http";
 import {subscriptionAccount,subscriptionsEnabled} from "./subscription-account";
-import {reserveSubscribedGeneration,confirmSubscribedDelivery,failSubscribedGeneration,cleanupSubscribedReservations,abandonStaleSubscribedGeneration} from "./subscription-generation";
+import {reserveSubscribedGeneration,confirmSubscribedDelivery,failSubscribedGeneration,cleanupSubscribedReservations,abandonStaleSubscribedGeneration,discardUnshownSubscribedDelivery} from "./subscription-generation";
 import { bestEffortReferralAward } from "./referrals";
 
 export type Balance = { freeRemaining: number; paidRemaining: number; totalRemaining: number };
@@ -343,4 +343,35 @@ export async function recoverGeneration(request:Request,env:Env,requestId?:strin
   state=await recoveryState(env,session.user_id,requestId);
   if(state.state==='running')throw new ApiFailure(409,'RECOVERY_NOT_SAFE','暂时无法安全结束此任务，请恢复上一条或稍后再试。');
   return response(state,200,env,request);
+}
+
+
+// Only terminal UI failure for the owned visible-v1 request may invoke this.
+// Late provider output is fenced by the existing abandonment transaction.
+// A ready request's cost was already settled and is never released twice.
+export async function discardUnshownGeneration(env:Env,userId:string,requestId:string,now=nowMs()):Promise<boolean>{
+ const scope="user_id=? AND request_id=? AND delivery_protocol='visible-v1' AND consumed=0 AND delivery_confirmation_id IS NULL AND NOT EXISTS(SELECT 1 FROM ai_display_events e WHERE e.user_id=ai_requests.user_id AND e.request_id=ai_requests.request_id AND e.event_type='displayed')";
+ const row=await env.DB.prepare("SELECT status,generation_phase FROM ai_requests WHERE "+scope).bind(userId,requestId).first<{status:string;generation_phase:string}>();
+ if(!row)return false;
+ if(row.status==='upstream_failed')return true;
+ if(row.generation_phase==='generating'){
+  await releaseStaleProductionGenerations(env,now,userId,requestId);
+  if(subscriptionsEnabled(env))await abandonStaleSubscribedGeneration(env,now,userId,requestId);
+ }
+ if(subscriptionsEnabled(env)&&await discardUnshownSubscribedDelivery(env,userId,requestId,now))return true;
+ const a=await env.DB.prepare("SELECT id,credit_batch_id FROM ai_credit_allocations WHERE user_id=? AND request_id=? AND state='reserved'").bind(userId,requestId).first<{id:string;credit_batch_id:string}>();
+ if(a){
+  const claim=uuid(),owned="EXISTS(SELECT 1 FROM ai_requests r WHERE r.user_id=? AND r.request_id=? AND r.status='upstream_failed' AND r.undisplayed_release_ref=?)";
+  const binds=[userId,requestId,claim];
+  await env.DB.batch([
+   env.DB.prepare("UPDATE ai_requests SET status='upstream_failed',generation_phase='unknown',completed_at=?,refunded_at=?,undisplayed_release_ref=? WHERE "+scope+" AND status='reserved' AND generation_phase='awaiting_delivery' AND EXISTS(SELECT 1 FROM ai_credit_allocations x WHERE x.id=? AND x.state='reserved')").bind(now,now,claim,userId,requestId,a.id),
+   env.DB.prepare("UPDATE ai_credit_allocations SET state='released',released_at=? WHERE id=? AND state='reserved' AND "+owned).bind(now,a.id,...binds),
+   env.DB.prepare("UPDATE credit_batches SET generation_reserved_credits=generation_reserved_credits-1 WHERE id=? AND generation_reserved_credits>0 AND EXISTS(SELECT 1 FROM ai_credit_allocations WHERE id=? AND state='released') AND "+owned).bind(a.credit_batch_id,a.id,...binds),
+   env.DB.prepare("UPDATE credit_accounts SET free_generation_reserved=free_generation_reserved-CASE WHEN (SELECT bucket FROM credit_batches WHERE id=?)='free' THEN 1 ELSE 0 END,paid_generation_reserved=paid_generation_reserved-CASE WHEN (SELECT bucket FROM credit_batches WHERE id=?)='paid' THEN 1 ELSE 0 END,version=version+1,updated_at=? WHERE user_id=? AND "+owned).bind(a.credit_batch_id,a.credit_batch_id,now,userId,...binds),
+   env.DB.prepare("INSERT INTO credit_ledger(id,user_id,kind,free_delta,paid_delta,reference_id,reason,created_at) SELECT ?,?,'generation_release',0,0,?,'回复未展示，释放额度预占',? WHERE "+owned+" ON CONFLICT(kind,reference_id) DO NOTHING").bind(uuid(),userId,userId+':'+requestId,now,...binds),
+   ...creditInvariant(env,claim,"NOT "+owned+" OR EXISTS(SELECT 1 FROM credit_accounts ca JOIN ai_credit_allocations x ON x.user_id=ca.user_id JOIN credit_ledger l ON l.user_id=ca.user_id AND l.kind='generation_release' AND l.reference_id=? WHERE ca.user_id=? AND x.id=? AND x.state='released' AND ca.free_balance=(SELECT COALESCE(SUM(remaining_credits),0) FROM credit_batches WHERE user_id=ca.user_id AND bucket='free') AND ca.paid_balance=(SELECT COALESCE(SUM(remaining_credits),0) FROM credit_batches WHERE user_id=ca.user_id AND bucket='paid') AND ca.free_generation_reserved=(SELECT COALESCE(SUM(generation_reserved_credits),0) FROM credit_batches WHERE user_id=ca.user_id AND bucket='free') AND ca.paid_generation_reserved=(SELECT COALESCE(SUM(generation_reserved_credits),0) FROM credit_batches WHERE user_id=ca.user_id AND bucket='paid'))",[...binds,userId+':'+requestId,userId,a.id])
+  ]);
+ }
+ const after=await env.DB.prepare("SELECT status FROM ai_requests WHERE user_id=? AND request_id=?").bind(userId,requestId).first<{status:string}>();
+ return after?.status==='upstream_failed';
 }

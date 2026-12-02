@@ -3,7 +3,7 @@ import {ApiFailure} from "./types";
 import {sessionFor,takeRate} from "./auth";
 import {jsonBody,nowMs,uuid} from "./security";
 import {response} from "./http";
-import {acknowledgeDelivery} from "./quota";
+import {acknowledgeDelivery,discardUnshownGeneration} from "./quota";
 const choices:Record<string,Record<string,string[]>>={
  displayed:{visible_candidate:["inline"],verified_editor:["editor"],recovered_visible:["inline","sidepanel"]},
  not_displayed:{reply_closed:["none"],context_changed:["none"],panel_hidden:["none"],candidate_unavailable:["none"],render_timeout:["none"],user_cancelled:["none"],generation_error:["none"]},
@@ -27,7 +27,10 @@ export async function reportDisplayOutcome(request:Request,env:Env,requestId:str
  await env.DB.prepare(`INSERT INTO ai_display_events(id,user_id,request_id,event_type,reason,surface,quota_source,consumed_at_report,created_at)
  SELECT ?,r.user_id,r.request_id,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM subscription_ai_allocations a WHERE a.user_id=r.user_id AND a.request_id=r.request_id) THEN 'subscription' WHEN r.credit_source IN ('free','paid') THEN r.credit_source ELSE 'unknown' END,r.consumed,?
  FROM ai_requests r WHERE r.user_id=? AND r.request_id=?
- ON CONFLICT(user_id,request_id,event_type,reason,surface) DO NOTHING`).bind(uuid(),event,reason,surface,now,userId,requestId).run();
+ AND (?<>'displayed' OR r.status='succeeded' OR (r.status='reserved' AND r.generation_phase='awaiting_delivery' AND r.raw_response IS NOT NULL AND r.response_expires_at>=?))
+ ON CONFLICT(user_id,request_id,event_type,reason,surface) DO NOTHING`).bind(uuid(),event,reason,surface,now,userId,requestId,event,now).run();
  if(event==="displayed")return acknowledgeDelivery(request,env,requestId);
- return response({ok:true,recorded:true,requestId},200,env,request);
+ const terminal=event==='not_displayed'&&['reply_closed','context_changed','user_cancelled','generation_error','render_timeout','candidate_unavailable'].includes(reason);
+ const released=terminal?await discardUnshownGeneration(env,userId,requestId,now):false;
+ return response({ok:true,recorded:true,requestId,released},200,env,request);
 }
