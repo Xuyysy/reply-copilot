@@ -207,9 +207,10 @@
       };
       resetLingeringTimer();
     } else host?.remove();
+    if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','reply_closed','none');
     void safeSend({type:"REPLY_COPILOT_CANCEL",requestId:current.requestId});
     active=null;pendingActivation=null;
-    if (reason === 'quiescent_recovery' || reason === 'reply_closed') { recoveryRequired=false; recoveryReason=null; }
+    if (reason === 'quiescent_recovery' || reason === 'reply_closed' || reason === 'switched_post') { recoveryRequired=false; recoveryReason=null; }
   }
   function quarantineActivation(post) {
     if (!post?.statusId || typeof post.sourceText !== 'string') return;
@@ -246,12 +247,13 @@
     clearTimeout(current.acquireTimer);clearTimeout(current.expiryTimer);clearTimeout(current.closeCheckTimer);clearTimeout(current.copyOnlyTimer);clearTimeout(current.copyOnlyFastTimer);
     current.editor?.removeEventListener("input",current.onComposerInput,true);
     current.copyOnlyEditor?.removeEventListener?.("input",current.onCopyOnlyInput,true);
+    if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','context_changed','none');
     void safeSend({type:"REPLY_COPILOT_CANCEL",requestId:current.requestId});
     // Lifecycle codes belong in diagnostics only. Never replace a successful
     // applied state with an internal teardown message.
     if (current.appliedText) return;
     const messages={
-      competing_activation:"检测到另一个回复操作，已暂停本次操作。请关闭其他回复框后重新点击。",
+      competing_activation:"检测到另一个回复操作，已暂停本次自动填入。新帖子可独立生成建议。",
       association_expired:"未能找到本次点击对应的回复框，请重新点击帖子下方的回复按钮。",
       operation_expired:"本次回复操作已结束，请重新点击回复按钮开始。",
       editor_replaced_or_closed:"回复框已关闭或发生变化，本次没有继续写入。",
@@ -262,7 +264,7 @@
     current.assistant?.setStatus(messages[reason]||"当前回复操作已停止，请重新点击回复按钮。 "+(recoveryRequired?"请先关闭当前回复框后重试。":""));
   }
   function matchedComposer(post) {
-    if (!hasRuntimeContext() || active?.post!==post || active.cancelled) return {editor:null,matchedPost:false};
+    if (!hasRuntimeContext() || active?.post!==post || active.cancelled || active.detachedCopyOnly) return {editor:null,matchedPost:false};
     const facts=api.composerAssociation.snapshot(document,post,active.initialUrl,location.href,performance.now(),quarantinedPosts,recorder?.wantsFacts?.()===true);
     diagnosticTap('facts',facts);
     const result=active.association.evaluate(facts);
@@ -280,7 +282,11 @@
       // Structural error codes only: never record IDs, URLs, text or handles.
       if(result.reason==='reply_context_unconfirmed')
         traceAssociation('context_detail',facts.editors[0]?.contextDetail||'unclassified');
-      if (active?.editor && result.reason==='editor_replaced_or_closed' && facts.editors.length===0 && facts.visibleDialogCount===0) endSession('reply_closed');
+      const stalePrior= result.reason==='stale_activation_ambiguous'||
+        (result.reason==='context_identity_conflict'&&facts.editors.some(e=>e.contextStatusId&&quarantinedPosts.some(p=>p.statusId===e.contextStatusId)));
+      if(!active?.editor&&stalePrior&&facts.sourceUnchanged&&facts.routeAllowed){
+        enterDetachedCopyOnly(active,'late_quarantined_composer');
+      }else if (active?.editor && result.reason==='editor_replaced_or_closed' && facts.editors.length===0 && facts.visibleDialogCount===0) endSession('reply_closed');
       else rejectAssociation(result.reason);
     }
     return {editor:result.editor,matchedPost:result.state==='bound',reason:result.reason};
@@ -296,7 +302,7 @@
       return;
     }
     if(!hasRuntimeContext()||active!==session||session.cancelled||session.editor||
-       !session.post.hasCapturedQuote||session.copyOnly||session.post.modernLayout||session.post.legacyDetailIdentity)return;
+       !session.post.hasCapturedQuote||session.copyOnly||session.detachedCopyOnly||session.post.modernLayout||session.post.legacyDetailIdentity)return;
     session.offeringQuoteCopyOnly=true;
     try {
     const facts=api.composerAssociation.snapshot(document,session.post,session.initialUrl,location.href,performance.now(),quarantinedPosts);
@@ -317,7 +323,7 @@
       stabilityMs>0?new Promise(resolve=>setTimeout(resolve,stabilityMs)):Promise.resolve()]);
     if(prefetched&&shared.revision!==replyPreferenceRevision)
       response=await safeSend({type:"REPLY_COPILOT_GET_BEHAVIOR"});
-    if(active!==session||session.cancelled||session.editor||session.copyOnly)return;
+    if(active!==session||session.cancelled||session.editor||session.copyOnly||session.detachedCopyOnly)return;
     if(!response?.ok||response.preferences?.showFloatingWindow!==true){
       traceAssociation("copy_only_skipped","floating_disabled_or_settings_error");
       return;
@@ -338,7 +344,7 @@
     session.preferences=response.preferences;
     session.anchor=still.node.parentElement||still.node;
     session.initializing=false;
-    session.assistant=api.inlineAssistant.mount(session.anchor,handleAction,{preferences:response.preferences});
+    session.assistant=api.inlineAssistant.mount(session.anchor,(action,data)=>{if(active===session)handleAction(action,data);},{preferences:response.preferences});
     traceAssociation('window',session.assistant?.host?.isConnected?'mounted':'mount_missing');
     session.assistant?.setStatus("原帖已捕获，但 X 回复框身份尚未确认。可手动生成并复制；不会自动填入。");
     traceAssociation("copy_only","new_editor_unverified_parent");
@@ -348,7 +354,7 @@
     session.trace?.addDurations({precheck:performance.now()-precheckStart});
     session.trace?.mark("precheck_complete");
     diagnosticTap('mark','account',account?.status==='credits_available'?'credits_available':'account_not_ready');
-    if(account?.status==="credits_available") {
+    if(canGenerateAccount(account)) {
       // A real, trusted Reply click established the newly opened, unique,
       // focused, empty editor. When the user enabled auto-generate, continue
       // the standard full loop using that causal editor, not guessed tweet text.
@@ -374,11 +380,47 @@
       }
     }
   }
+  function enterDetachedCopyOnly(session,reason){
+    if(active!==session||session.cancelled||session.editor||session.detachedCopyOnly)return;
+    // Source identity is verified by both trusted gestures. Editor identity
+    // is NOT verified: never bind, focus, insert or manually confirm fill.
+    session.detachedCopyOnly=true;
+    session.observer?.disconnect();
+    session.refreshAssociation=null;
+    clearTimeout(session.acquireTimer);clearTimeout(session.copyOnlyTimer);clearTimeout(session.copyOnlyFastTimer);
+    session.anchor=document.documentElement||document.body;
+    traceAssociation('copy_only',reason);
+    if(session.post.modernButtonReply){
+      // Unlike an anchor, a modern native button has no verified target href.
+      // Even copy-only switching must wait for the exact fresh B route; the
+      // old A editor is never evidence for B, nor a condition for B to proceed.
+      const started=performance.now();
+      const verifyRoute=()=>{
+        if(active!==session||session.cancelled||!hasRuntimeContext())return;
+        if(location.href!==session.initialUrl&&api.replyDetector.replyRouteId(location.href,session.initialUrl)===session.post.statusId){
+          session.acquireTimer=null;void prepareCurrent(session.requestId);return;
+        }
+        if(performance.now()-started>=9000){rejectAssociation('association_expired');return;}
+        session.acquireTimer=setTimeout(verifyRoute,50);
+      };
+      verifyRoute();return;
+    }
+    void prepareCurrent(session.requestId);
+  }
   function begin(control, post, activation) {
     if (active?.post?.statusId === post.statusId && active.editor?.isConnected && !active.cancelled && (active.initializing || active.generating || active.assistant?.host?.isConnected)) return;
     if (!hasRuntimeContext()) return;
+    // The second trusted, revalidated click owns a fresh request. Retire
+    // the prior session only after validation, never on a pointerdown alone.
+    if(active){
+      // Only an unbound activation may still materialize a late ambiguous
+      // composer. A previously verified bound editor that closed is not a
+      // quarantine candidate, even when its session expired before closing.
+      if(!active.editor&&!active.detachedCopyOnly)quarantineActivation(active.post);
+      endSession('switched_post');
+    }
+    recoveryRequired=false;recoveryReason=null;
     clearLingeringHost(); // A new reply always starts with a clean visual surface.
-    if (active?.requestId) void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: active.requestId });
     if (bindingTimer) { clearInterval(bindingTimer); bindingTimer = null; }
     try { active?.editor?.removeEventListener("input", active.onComposerInput, true); } catch {}
     if (active?.observer) active.observer.disconnect();
@@ -402,6 +444,10 @@
       account:safeSend({type:"REPLY_COPILOT_ACCOUNT_STATE"})
         .then(r=>r?.ok?r:safeSend({type:"REPLY_COPILOT_ACCOUNT_STATE"}))
     };
+    if(activation.detachedCopyOnly){
+      enterDetachedCopyOnly(session,'independent_competing_reply');
+      return;
+    }
     active.association=api.composerAssociation.create({trusted:true,statusId:post.statusId,requestId,now:activation.at,...activation.baseline});
     active.acquireTimer=setTimeout(()=>{
       if (active===session && !session.editor && !session.copyOnly) rejectAssociation("association_expired");
@@ -415,7 +461,7 @@
       },QUOTE_LEGACY_FALLBACK_MS);
     }
     const locate=()=>{
-      if (!hasRuntimeContext() || active!==session || session.cancelled || session.copyOnly) return;
+      if (!hasRuntimeContext() || active!==session || session.cancelled || session.copyOnly || session.detachedCopyOnly) return;
       const found=matchedComposer(post);
       if (!found.editor) return;
       if (active.editor) {
@@ -558,14 +604,14 @@
       if (!contextAlive) return;
       if (active !== current || current.requestId !== requestId || current.cancelled) return;
       if (!response?.ok) throw new Error("无法读取插件设置");
-      if((current.post.modernLayout||current.post.legacyDetailIdentity||current.post.detailPreviewSource||current.editor?.localName==='textarea')&&matchedComposer(current.post).editor!==current.editor){
+      if(!current.detachedCopyOnly&&(current.post.modernLayout||current.post.legacyDetailIdentity||current.post.detailPreviewSource||current.editor?.localName==='textarea')&&matchedComposer(current.post).editor!==current.editor){
         if(active===current&&!current.cancelled)rejectAssociation('reply_context_unconfirmed');
         return;
       }
       current.preferences = response.preferences; current.initializing = false;
       diagnosticTap('mark','prepare','settings_received');
       if (current.preferences.showFloatingWindow) {
-        current.assistant = api.inlineAssistant.mount(current.anchor, handleAction, { preferences: current.preferences });
+        current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current)handleAction(action,data);else if(!active&&lingeringSession?.requestId===current.requestId)handleLingeringAction(action,data);}, { preferences: current.preferences });
         traceAssociation('window',current.assistant?.host?.isConnected?'mounted':'mount_missing');
       } else traceAssociation('window','disabled_by_setting');
       const account = await refreshAccount(current, accountPending);
@@ -573,13 +619,13 @@
       current.trace?.addDurations({precheck:performance.now()-precheckStart});
       current.trace?.mark("precheck_complete");
       diagnosticTap('mark','account',account?.status==='credits_available'?'credits_available':'account_not_ready');
-      if (account?.status === "credits_available") {
+      if (canGenerateAccount(account)) {
         if(stagingGateNext){
           const sample=stagingGateNext;stagingGateNext=null;
           current.stagingMomentumGate=true;
           current.momentumGate={id:`staging:${sample.stage}`,stage:sample.stage,lease:`staging-${crypto.randomUUID()}`};
           current.momentumPolicy=sample;
-          if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,handleAction,{preferences:current.preferences});
+          if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,(action,data)=>{if(active===current)handleAction(action,data);},{preferences:current.preferences});
           current.assistant?.showMomentumGate?.(current.momentumGate,current.momentumPolicy);
           current.trace?.mark('momentum_gate_shown');
           return;
@@ -590,7 +636,7 @@
           if(gate?.reminder){
             current.momentumGate=gate.reminder;
             current.momentumPolicy=gate.policy;
-            if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,handleAction,{preferences:current.preferences});
+            if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,(action,data)=>{if(active===current)handleAction(action,data);},{preferences:current.preferences});
             current.assistant?.showMomentumGate?.(gate.reminder,current.momentumPolicy);
             return;
           }
@@ -598,7 +644,11 @@
         if (current.preferences.autoGenerateOnReply && current.preferences.showFloatingWindow) void generateActive(requestId);
         else { current.assistant?.showReady(current.preferences.autoGenerateOnReply); completeTrace(current,"incomplete"); }
       } else completeTrace(current,"incomplete");
-    } catch { if (!contextAlive || active !== current || current.cancelled) return; traceAssociation('window','prepare_failed'); completeTrace(current,"failed"); current.initializing = false; current.assistant = api.inlineAssistant.mount(current.anchor, handleAction); current.assistant.setStatus("无法读取插件设置，请打开设置中心检查。"); }
+    } catch { if (!contextAlive || active !== current || current.cancelled) return; traceAssociation('window','prepare_failed'); completeTrace(current,"failed"); current.initializing = false; current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current&&!current.cancelled)handleAction(action,data);}); current.assistant.setStatus("无法读取插件设置，请打开设置中心检查。"); }
+  }
+  function canGenerateAccount(value){
+    return value?.status==='credits_available'||value?.accountStatus==='credits_available'||
+      ((value?.status==='credits_exhausted'||value?.accountStatus==='credits_exhausted')&&value?.canReleaseUnshown===true);
   }
   async function refreshAccount(current, pendingResponse = null) {
     const previousStatus = current.accountStatus;
@@ -606,9 +656,11 @@
     const response = await (pendingResponse || safeSend({ type: "REPLY_COPILOT_ACCOUNT_STATE" }));
     if (active !== current) return response;
     current.accountStatus = response?.ok ? response.status : "auth_unavailable";
+    current.canReleaseUnshown=Boolean(response?.ok&&response.canReleaseUnshown===true);
     current.pendingBinding = Boolean(response?.pending);
     refreshMomentum(current,{surface:true});
-    current.assistant?.showAccount(current.accountStatus, response?.quota, response?.pending);
+    current.assistant?.showAccount(current.canReleaseUnshown?'credits_available':current.accountStatus, current.canReleaseUnshown?null:response?.quota, response?.pending);
+    if(current.canReleaseUnshown){current.assistant?.showReady(current.preferences?.autoGenerateOnReply);current.assistant?.setAccountLabel('正在核实未展示额度');}
     if(response?.recoveryRequired){current.assistant?.setStatus('上一条生成未完成，额度仍在预占。可以恢复或放弃后继续。');current.assistant?.showRecovery?.();}
     if ((wasPending || previousStatus !== "credits_available") && !response?.pending && current.accountStatus === "credits_available" && !current.result && !current.generating) current.assistant?.showReady(current.preferences?.autoGenerateOnReply);
     if (response?.pending && !bindingTimer) bindingTimer = setInterval(() => void refreshAccount(current), 3500);
@@ -619,9 +671,9 @@
     current.assistant?.close(); current.assistant = null;
     if ((!preferences.showFloatingWindow&&!current.momentumGate) || current.dismissed || !current.anchor?.isConnected) return;
     current.preferences = preferences;
-    current.assistant = api.inlineAssistant.mount(current.anchor, handleAction, { preferences });
+    current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current&&!current.cancelled)handleAction(action,data);else if(!active&&lingeringSession?.requestId===current.requestId)handleLingeringAction(action,data);}, { preferences });
     if (current.appliedText) { current.assistant.showResult(current.result.replies, current.appliedStyle || "natural"); current.assistant.showApplied(); }
-    else if (current.result) current.assistant.showResult(current.result.replies, preferences.defaultReplyMode || current.result.defaultStyle || "natural");
+    else if (current.result){current.assistant.showResult(current.result.replies, preferences.defaultReplyMode || current.result.defaultStyle || "natural");current.displayResultId=current.requestId;void confirmInline(current,current.requestId);}
     else if (current.generating) current.assistant.showLoading();
     else if(current.momentumGate)current.assistant.showMomentumGate(current.momentumGate,current.momentumPolicy);
     else if (current.accountStatus === "credits_available") current.assistant.showReady(preferences.autoGenerateOnReply);
@@ -662,7 +714,7 @@
     const inserted = api.composerAdapter.insertOnce(current.editor, requestId, candidate, valid);
     current.applyingReply = false;
     if (!contextAlive || active !== current || current.requestId !== requestId || current.cancelled) return;
-    if (!inserted) { diagnosticTap('mark','fill','not_accepted'); current.assistant?.setStatus("X 回复框未接受自动填入，可复制建议后粘贴。"); return; }
+    if (!inserted) { void displayEvent(requestId,"fill_failed","fill_rejected","editor"); diagnosticTap('mark','fill','not_accepted'); current.assistant?.setStatus("X 回复框未接受自动填入，可复制建议后粘贴。"); return; }
     await new Promise((resolve) => setTimeout(resolve, 80));
     if (!contextAlive || active !== current || current.requestId !== requestId || current.cancelled) return;
     if (current.userTouchedComposer) {
@@ -683,6 +735,8 @@
     current.trace?.mark("editor_verified");
     completeTrace(current,"success");
     current.appliedText = candidate.trim(); current.appliedStyle = style;
+    await confirmEditor(current,requestId,insertedEditor,candidate);
+    if(active!==current||current.cancelled)return;
     current.assistant?.showApplied();
     record("applied", { style, reply: candidate });
   }
@@ -729,6 +783,7 @@
     current.applyingReply=false;
     if(active!==current||current.cancelled)return;
     if(!inserted){
+      void displayEvent(requestId,"fill_failed","fill_rejected","editor");
       diagnosticTap('mark','fill','not_accepted');
       current.assistant?.setStatus("X 未接受此次单次填入，请复制建议，不要反复尝试。");
       return;
@@ -744,6 +799,8 @@
     current.trace?.mark("editor_verified");
     if(causalAuto)completeTrace(current,"success");
     current.appliedText=reply.trim();current.appliedStyle=style;
+    await confirmEditor(current,requestId,editor,reply);
+    if(active!==current||current.cancelled)return;
     current.assistant?.showApplied();
     record("applied",{style,reply});
     traceAssociation(causalAuto?"auto_filled":"confirmed_fill",
@@ -778,12 +835,41 @@
         if (next && contextAlive && active === current && !current.cancelled) refreshMomentum(current, next);
       });
   }
+  function displayEvent(requestId,eventType,reason,surface){
+    return safeSend({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType,reason,surface});
+  }
+  async function confirmVisible(current,requestId,surface,reason,check){
+    if(!current||current.visibleRequestId===requestId||current.visiblePendingId===requestId)return current?.displayEvidenceId===requestId||current?.visibleRequestId===requestId;
+    current.visiblePendingId=requestId;
+    try{
+      if(!await globalThis.ReplyCopilotVisibleReply?.afterPaint(()=>contextAlive&&active===current&&!current.cancelled&&check()))return false;
+      current.displayEvidenceId=requestId;
+      // Never hold the editor or next Reply on a billing network round trip.
+      // The evidence was already observed in two frames; the receipt is
+      // request-scoped and may finish after the user moves to another post.
+      void displayEvent(requestId,'displayed',reason,surface).then(result=>{
+        if(result?.ok){current.visibleRequestId=requestId;return;}
+        void displayEvent(requestId,'confirmation_failed','confirmation_error',surface);
+        if(active===current&&!current.cancelled&&current.requestId===requestId){current.assistant?.setStatus('建议已展示，额度确认暂未完成。可继续下一条；需要时恢复本条。');}
+      }).finally(()=>{if(current.visiblePendingId===requestId)current.visiblePendingId=null;});
+      return true;
+    }finally{if(current.displayEvidenceId!==requestId&&current.visiblePendingId===requestId)current.visiblePendingId=null;}
+  }
+  function confirmInline(current,requestId,recovery=false){
+    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.displayResultId===requestId&&(recovery||current.requestId===requestId)&&current.assistant?.hasVisibleReply?.()===true);
+  }
+  function confirmEditor(current,requestId,editor,value){
+    return confirmVisible(current,requestId,'editor','verified_editor',()=>current.requestId===requestId&&globalThis.ReplyCopilotVisibleReply?.visible(editor)===true&&api.composerAdapter.readText(editor)===value.trim());
+  }
   async function generateActive(requestId) {
     const current = active;
     if (!current || current.requestId !== requestId || current.cancelled || current.generating || current.generated || current.momentumGate) return;
-    if (!['credits_available'].includes(current.accountStatus)) { void refreshAccount(current); return; }
+    if (!canGenerateAccount(current)) { void refreshAccount(current); return; }
+    const detached=Boolean(current.detachedCopyOnly);
     const copyOnly=Boolean(current.copyOnly&&!current.editor&&current.post.hasCapturedQuote);
-    if(copyOnly){
+    if(detached){
+      if(!current.assistant?.host?.isConnected)return;
+    }else if(copyOnly){
       if(!current.copyOnlyEditor?.isConnected||!current.assistant?.host?.isConnected){
         current.assistant?.setStatus("回复框已关闭，请重新点击 Reply。");
         return;
@@ -801,8 +887,12 @@
       current.trace?.addDurations(response?.performance?.durations);
       if (!contextAlive) return;
       if (!active || active.requestId !== requestId || active.cancelled ||
-         (copyOnly ? !current.copyOnly||!current.copyOnlyEditor?.isConnected
-                    : !active.editor?.isConnected)) return;
+         (detached ? !current.assistant?.host?.isConnected
+          : copyOnly ? !current.copyOnly||!current.copyOnlyEditor?.isConnected
+                    : !active.editor?.isConnected)) {
+        if(response?.ok)void displayEvent(requestId,'not_displayed','reply_closed','none');
+        return;
+      }
       if (!response?.ok) throw Object.assign(new Error(response?.error || "生成失败，请打开侧边栏重试。"), { code: response?.code || "" });
       diagnosticTap('mark','generation','succeeded');
       current.generated = true; current.generating = false; current.result = response.result;
@@ -810,9 +900,17 @@
       current.assistant?.setAccountLabel(response.accountLabel);
       const selectedStyle = current.preferences?.defaultReplyMode || response.result.defaultStyle || response.result.default_style || "natural";
       current.assistant?.showResult(response.result.replies, selectedStyle);
+      current.displayResultId=requestId;
+      // Confirm a paint before automatic insertion can hide the candidate.
+      await confirmInline(current,requestId);
+      if(active!==current||current.cancelled||current.requestId!==requestId){if(current.displayEvidenceId!==requestId)void displayEvent(requestId,"not_displayed","reply_closed","none");return;}
       current.trace?.mark("candidates_shown");
       void safeSend({ type: "REPLY_COPILOT_ACCOUNT_STATE" }).then((state) => { if (active === current && state?.ok) { current.accountStatus = state.status; current.assistant?.setAccountLabel(state.quota?.totalRemaining != null ? `剩余 ${state.quota.totalRemaining} 次` : response.accountLabel); } });
       if (response.result.recommendation === "skip") { diagnosticTap('mark','fill','recommendation_skip'); current.assistant?.setStatus(`建议先跳过：${response.result.reason}`); }
+      else if(detached){
+        current.assistant?.showExperimentalFill?.(false);
+        current.assistant?.setStatus("本条建议对应刚点击的帖子；回复框身份未确认，仅可复制，不会自动填入。");
+      }
       else if(copyOnly) {
         if(current.causalQuoteAuto) {
           const applied=await confirmQuoteCopyOnlyFill(current,{
@@ -830,6 +928,7 @@
         }
       }
       else await autoFillCurrent(current, requestId, selectedStyle);
+      if(current.displayEvidenceId!==requestId)void displayEvent(requestId,"not_displayed",active!==current||current.cancelled?"reply_closed":"panel_hidden","none");
       // A protected draft, skip recommendation or unsafe focus is not a
       // successful automatic insertion. Count it separately, without text.
       completeTrace(current,"incomplete");
@@ -840,10 +939,14 @@
         const safeCode=['NETWORK_ERROR','DELIVERY_CONFIRMATION_PENDING','GENERATION_IN_PROGRESS','GENERATION_STATUS_UNKNOWN','GENERATION_RECOVERY_REQUIRED'].includes(error?.code)?error.code:'other_generation_error';
         diagnosticTap('mark','generation',safeCode);
       }
+      // A lost runtime response may have reached the Worker. Retire only A,
+      // even if its background error handler could not send the receipt.
+      if(current.displayEvidenceId!==requestId)void displayEvent(requestId,'not_displayed','generation_error','none');
+      if(active!==current||current.cancelled||current.requestId!==requestId)return;
       completeTrace(current,"failed");
       current.generating = false;
-      current.retrySameRequestId = ["DELIVERY_CONFIRMATION_PENDING","NETWORK_ERROR","GENERATION_IN_PROGRESS","GENERATION_STATUS_UNKNOWN","GENERATION_RECOVERY_REQUIRED"].includes(error?.code);
-      if (active?.requestId === requestId) { current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry(); if(current.retrySameRequestId)current.assistant?.showRecovery?.(); }
+      current.retrySameRequestId = false;
+      current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry();
     }
   }
   function handleLingeringAction(action, data) {
@@ -896,6 +999,7 @@
     if (!active) { handleLingeringAction(action, data); return; }
     const current = active;
     if (action === "dismiss") {
+      if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','user_cancelled','none');
       current.cancelled = true; current.dismissed = true;
       current.observer?.disconnect();
       try { current.editor?.removeEventListener("input", current.onComposerInput, true); } catch {}
@@ -937,8 +1041,8 @@
         if(active!==current||current.cancelled)return;
         if(!response?.confirmed){current.assistant?.momentumGateError?.('暂时无法保存选择，请保持页面开启后重试。');return;}
         current.momentumGate=null;current.assistant?.resolveMomentumGate?.();
-        if(!current.editor?.isConnected||matchedComposer(current.post).editor!==current.editor)return;
-        if(current.userTouchedComposer||api.composerAdapter.hasContent(current.editor)){
+        if(!current.detachedCopyOnly&&(!current.editor?.isConnected||matchedComposer(current.post).editor!==current.editor))return;
+        if(!current.detachedCopyOnly&&(current.userTouchedComposer||api.composerAdapter.hasContent(current.editor))){
           current.assistant?.setStatus('已保留你正在编辑的草稿，本次不会自动填入。');return;
         }
         if(current.preferences?.autoGenerateOnReply&&current.accountStatus==='credits_available')void generateActive(current.requestId);
@@ -958,9 +1062,11 @@
     if (action === "check-account") { void refreshAccount(current); return; }
     if (action === "position_changed") { void safeSend({ type: "REPLY_COPILOT_SET_FLOATING_POSITION", left: data.left, top: data.top }); return; }
     if (action === "confirm-fill") {
+      if(current.detachedCopyOnly)return;
       void confirmQuoteCopyOnlyFill(current,data);
       return;
     }
+    if(action==="display_visibility_changed"){if(current.displayResultId)void confirmInline(current,current.displayResultId);return;}
     if (action === "generate") { void generateActive(current.requestId); return; }
     if(action==='recover-generation'||action==='abandon-generation'){
       if(current.recovering)return;
@@ -975,6 +1081,8 @@
           // A recovered result for a different post is copy-only. Never insert it
           // into the currently associated editor or mistake it for this request.
           current.assistant?.showResult(response.result.replies,response.result.defaultStyle||'natural');
+          current.displayResultId=response.requestId;
+          await confirmInline(current,response.requestId,true);
           refreshMomentum(current,{arm:true});
           current.assistant?.setStatus('上一条回复已恢复，仅供复制；当前帖子可点击重试生成。');current.assistant?.showRetry();return;
         }
@@ -985,7 +1093,11 @@
     }
     if (action === "regenerate") {
       const retryPending = current.retrySameRequestId;
-      if (!retryPending) void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: current.requestId });
+      if (!retryPending){
+        if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))
+          void displayEvent(current.requestId,'not_displayed','user_cancelled','none');
+        void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: current.requestId });
+      }
       const requestId = retryPending ? current.requestId : crypto.randomUUID();
       current.requestId = requestId; current.generated = false; current.generating = false;
       current.retrySameRequestId = false;
@@ -1080,7 +1192,8 @@
         else refreshAssociation();
       } else refreshAssociation();
     }
-    if (recoveryRequired && control) {traceAssociation('blocked','recovery_required');pendingActivation=null;return;}
+    // A stale/ambiguous native editor may prohibit insertion, not a new
+    // verified post's generation. The next validated click gets copy-only.
     if (!control || control.closest('[data-zane-reply-copilot]')) {
       pendingActivation=null;
       // Observe only the user's navigation gesture, never scan the feed.
@@ -1096,18 +1209,11 @@
       }
       // Translation overlays and unrelated page clicks must not poison the
       // pending reply. A second real composer action still cancels safely.
-      if(active&&!active.cancelled&&!active.editor&&
+      if(active&&!active.cancelled&&!active.editor&&!active.detachedCopyOnly&&
          (event.target?.closest?.('[contenteditable="true"][role="textbox"],[data-testid="tweetTextarea_0"][contenteditable="true"]')||
           ((active.post?.modernLayout||active.post?.replyRouteVerified)&&event.target?.closest?.('[role="dialog"] textarea'))))
         rejectAssociation('competing_activation');
       return;
-    }
-    if (active&&!active.cancelled) {
-      recoveryRequired=true;
-      recoveryReason='competing_activation';
-      if (!active.editor) quarantineActivation(active.post);
-      rejectAssociation('competing_activation');
-      pendingActivation={control,blocked:true};return;
     }
     const post=api.postExtractor.extractPost(control.closest('article'));
     if (!post.ok) {
@@ -1123,7 +1229,7 @@
         traceAssociation('capture_failed','post-context-incomplete');pendingActivation=null;return;
       }
       post.replyRouteVerified=true;
-    } else if(post.modernLayout&&!location.pathname.startsWith('/compose/')&&
+    } else if(post.modernLayout&&(active||recoveryRequired||!new URL(location.href).pathname.startsWith('/compose/'))&&
               api.replyDetector.isModernNativeReplyButton(control)){
       // A button has no href: freeze its click evidence without claiming
       // that the reply route is already verified.
@@ -1143,7 +1249,14 @@
           timelinePreview=preview;
       }catch{}
     }
-    pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline:api.composerAssociation.baseline(document,post),at:performance.now(),initialUrl:location.href};
+    const baseline=api.composerAssociation.baseline(document,post);
+    // Preserve first-activation safety: an unrelated preexisting composer
+    // is not sufficient authorization for a paid copy-only generation.
+    // Only a previously captured Reply session may justify this fallback.
+    const detachedCopyOnly=Boolean(recoveryRequired||(active&&(
+      baseline.baselineModalCount>0||(!active.cancelled&&(!active.detachedCopyOnly||active.activationBaseline?.baselineModalCount===0))
+    )));
+    pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline,detachedCopyOnly,at:performance.now(),initialUrl:location.href};
   }
   function onDocumentClick(event) {
     const clickAt = performance.now();
@@ -1174,7 +1287,7 @@
     // Do not let translator/search-field input cancel an awaiting reply.
     // Real DOM events identify a reply dialog editor; synthetic/custom editor
     // nodes without .closest still use the original baseline identity fence.
-    if(!event.isTrusted||!active||active.cancelled||active.editor)return;
+    if(!event.isTrusted||!active||active.cancelled||active.editor||active.detachedCopyOnly)return;
     const editor=event.target?.closest?.('[contenteditable="true"][role="textbox"],[data-testid="tweetTextarea_0"][contenteditable="true"]')||
       (active.post?.modernLayout?event.target?.closest?.('[role="dialog"] textarea'):null);
     if(active.copyOnly && editor===active.copyOnlyEditor){
