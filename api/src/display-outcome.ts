@@ -10,17 +10,10 @@ const choices:Record<string,Record<string,string[]>>={
  fill_failed:{fill_rejected:["editor"]},
  confirmation_failed:{confirmation_error:["inline","editor","sidepanel"]}
 };
-export async function reportDisplayOutcome(request:Request,env:Env,requestId:string):Promise<Response>{
- const {session}=await sessionFor(request,env);
- if(session.kind!=="extension")throw new ApiFailure(403,"FORBIDDEN","仅绑定插件可报告展示结果。");
- const body=await jsonBody(request,512);
- const event=body.eventType,reason=body.reason,surface=body.surface;
- if(body.requestId!==requestId||typeof event!=="string"||typeof reason!=="string"||typeof surface!=="string"||
-  !Object.hasOwn(choices,event)||!Object.hasOwn(choices[event],reason)||!choices[event][reason].includes(surface))
-  throw new ApiFailure(400,"INVALID_DISPLAY_OUTCOME","展示状态无效。");
- const now=nowMs(),userId=session.user_id;
- if(!await takeRate(env,"ai-display:"+userId,160,60000,now))throw new ApiFailure(429,"RATE_LIMITED","展示记录过于频繁。");
- const terminal=event==='not_displayed'&&['reply_closed','context_changed','user_cancelled','generation_error','render_timeout','candidate_unavailable'].includes(reason);
+const terminalReasons=new Set(['reply_closed','context_changed','user_cancelled','generation_error','render_timeout','candidate_unavailable']);
+const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function storeOutcome(env:Env,userId:string,requestId:string,event:string,reason:string,surface:string,now:number):Promise<boolean>{
+ const terminal=event==='not_displayed'&&terminalReasons.has(reason);
  // Cancellation can arrive before the delayed generation reservation. Reuse
  // the existing recovery tombstone contract, scoped to this authenticated
  // owner/request, and never overwrite a real request or its accounting.
@@ -38,7 +31,43 @@ export async function reportDisplayOutcome(request:Request,env:Env,requestId:str
  FROM ai_requests r WHERE r.user_id=? AND r.request_id=?
  AND (?<>'displayed' OR r.status='succeeded' OR (r.status='reserved' AND r.generation_phase='awaiting_delivery' AND r.raw_response IS NOT NULL AND r.response_expires_at>=?))
  ON CONFLICT(user_id,request_id,event_type,reason,surface) DO NOTHING`).bind(uuid(),event,reason,surface,now,userId,requestId,event,now).run();
+ return terminal?discardUnshownGeneration(env,userId,requestId,now):false;
+}
+// Explicit prior cancellations may accompany a new visible-v1 request. This is
+// a bounded handoff, not an account-wide recovery barrier. Never infer that an
+// old draft was hidden, or release a displayed/legacy request, or skip the
+// new request's own funding, cost, account or rate checks.
+export async function applyPriorTerminalOutcomes(env:Env,userId:string,currentId:string,value:unknown):Promise<string[]>{
+ if(!Array.isArray(value))return [];
+ const seen=new Set<string>(),released:string[]=[];
+ for(const item of value.slice(0,4)){
+  if(!item||typeof item.requestId!=='string'||!uuidPattern.test(item.requestId)||item.requestId===currentId||
+    typeof item.reason!=='string'||!terminalReasons.has(item.reason)||seen.has(item.requestId))continue;
+  seen.add(item.requestId);
+  try{
+   const now=nowMs();
+   if(!await takeRate(env,"ai-display:"+userId,160,60000,now))break;
+   if(await storeOutcome(env,userId,item.requestId,'not_displayed',item.reason,'none',now))released.push(item.requestId);
+  }catch{
+   // Failure to reconcile A cannot prevent B from using independently
+   // available credits. B's atomic reservation is still authoritative.
+   console.warn(JSON.stringify({category:'prior_terminal_outcome_unconfirmed'}));
+  }
+ }
+ return released;
+}
+export async function reportDisplayOutcome(request:Request,env:Env,requestId:string):Promise<Response>{
+ const {session}=await sessionFor(request,env);
+ if(session.kind!=="extension")throw new ApiFailure(403,"FORBIDDEN","仅绑定插件可报告展示结果。");
+ const body=await jsonBody(request,512);
+ const event=body.eventType,reason=body.reason,surface=body.surface;
+ if(body.requestId!==requestId||typeof event!=="string"||typeof reason!=="string"||typeof surface!=="string"||
+  !Object.hasOwn(choices,event)||!Object.hasOwn(choices[event],reason)||!choices[event][reason].includes(surface))
+  throw new ApiFailure(400,"INVALID_DISPLAY_OUTCOME","展示状态无效。");
+ const now=nowMs(),userId=session.user_id;
+ if(!await takeRate(env,"ai-display:"+userId,160,60000,now))throw new ApiFailure(429,"RATE_LIMITED","展示记录过于频繁。");
+
+ const released=await storeOutcome(env,userId,requestId,event,reason,surface,now);
  if(event==="displayed")return acknowledgeDelivery(request,env,requestId);
- const released=terminal?await discardUnshownGeneration(env,userId,requestId,now):false;
  return response({ok:true,recorded:true,requestId,released},200,env,request);
 }

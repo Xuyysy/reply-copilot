@@ -13,7 +13,7 @@ function setup(){
  f.env.ENVIRONMENT='production';
  f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES('visible-session',?,'test-user','extension',1,?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+600000);
  const headers={Cookie:'',Origin:f.env.EXTENSION_ORIGIN,Authorization:'Bearer '+token};
- return {...f,request:async(id,endpoint,body={requestId:id})=>f.call('/v1/ai/requests/'+id+'/'+endpoint,{headers,body}),reserve:async(id,protocol='visible-v1')=>reserveGeneration(f.env,{user_id:'test-user'},id,'hash',100,null,{deliveryProtocol:protocol})};
+ return {...f,generate:async(id,priorTerminalOutcomes)=>f.call('/v1/ai/generate',{headers,body:{requestId:id,deliveryProtocol:'visible-v1',post:{text:'A small update',url:'https://x.com/example/status/123'},priorTerminalOutcomes}}),request:async(id,endpoint,body={requestId:id})=>f.call('/v1/ai/requests/'+id+'/'+endpoint,{headers,body}),reserve:async(id,protocol='visible-v1')=>reserveGeneration(f.env,{user_id:'test-user'},id,'hash',100,null,{deliveryProtocol:protocol})};
 }
 test('generated or closed UI: no debit until visible receipt; recover and debit once',async()=>{
  const f=setup();try{
@@ -91,5 +91,34 @@ test('cancelling a running A releases quota without waiting for provider; late o
  assert.equal((await f.request(b,'display-outcome',{requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
  assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,0);
  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+ }finally{f.sql.close()}
+});
+
+test('B carries A terminal handoff before reservation without a separate recovery HTTP response',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_accounts SET free_balance=1 WHERE user_id='test-user'; UPDATE credit_batches SET grant_credits=1,remaining_credits=1 WHERE user_id='test-user'");
+ const a=randomUUID(),b=randomUUID();
+ await f.reserve(a);await finishGeneration(f.env,'test-user',a,raw,usage);
+ const result=await f.generate(b,[{requestId:a,reason:'reply_closed'}]);
+ assert.equal(result.status,200,JSON.stringify(result.body));
+ assert.deepEqual(result.body.releasedRequestIds,[a]);
+ assert.equal(f.sql.prepare('SELECT status FROM ai_requests WHERE request_id=?').get(a).status,'upstream_failed');
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,1);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,1);
+ assert.equal((await f.request(b,'display-outcome',{requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,0);
+ }finally{f.sql.close()}
+});
+test('handoff cannot release a displayed or legacy request; B uses its own independent credit',async()=>{
+ const f=setup();try{
+ const displayed=randomUUID(),legacy=randomUUID(),b=randomUUID();
+ await f.reserve(displayed);await finishGeneration(f.env,'test-user',displayed,raw,usage);
+ assert.equal((await f.request(displayed,'display-outcome',{requestId:displayed,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
+ await f.reserve(legacy,'legacy');await finishGeneration(f.env,'test-user',legacy,raw,usage);
+ const result=await f.generate(b,[{requestId:displayed,reason:'reply_closed'},{requestId:legacy,reason:'reply_closed'},{requestId:b,reason:'user_cancelled'}]);
+ assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.releasedRequestIds,undefined);
+ assert.equal(f.sql.prepare('SELECT status FROM ai_requests WHERE request_id=?').get(displayed).status,'succeeded');
+ assert.equal(f.sql.prepare('SELECT status FROM ai_requests WHERE request_id=?').get(legacy).status,'reserved');
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,2);
  }finally{f.sql.close()}
 });
