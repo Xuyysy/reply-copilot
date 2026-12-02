@@ -79,6 +79,7 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       }
       if (route === "faq") {
         assert.equal(await evaluate("document.querySelectorAll('.public-faq-item').length"), 4);
+        assert.equal(await evaluate("document.querySelectorAll('.toolkit-info-list .toolkit-info-card').length"), 3, "retain all timeline insights FAQs without release-history classes");
         assert.equal(await evaluate("document.querySelector('.public-faq-item').open"), true);
       }
     });
