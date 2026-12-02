@@ -14,7 +14,7 @@ type EntitlementRow={
  plan_code:string|null;daily_limit:number|null;day_index:number|null;
  amount_fen:number|null;order_status:string|null;reference_id:string|null;reason:string|null;
 };
-type EntitlementResult={items:EntitlementRow[];hasMore:boolean;nextCursor:string|null};
+type EntitlementResult={items:EntitlementRow[];hasMore:boolean;nextCursor:string|null;displaySchemaReady?:boolean};
 type EntitlementSource='all'|'subscription'|'free'|'paid'|'mixed'|'unknown';
 type Usage={
   request_id:string;user_id:string;email:string;created_at:number;
@@ -35,6 +35,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
  const [items,setItems]=useState<Usage[]>([]);
  const [changeSource,setChangeSource]=useState<EntitlementSource>('all');
  const [displayFilter,setDisplayFilter]=useState('all');
+ const [displaySchemaReady,setDisplaySchemaReady]=useState<boolean|null>(null);
  const [changeSearch,setChangeSearch]=useState('');
  const [changeQuery,setChangeQuery]=useState('');
  const [changeDays,setChangeDays]=useState(30);
@@ -74,9 +75,9 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
  };
  useEffect(()=>{
   if(!active||mode!=='changes')return;
-  let mounted=true;setChangeLoading(true);setError('');setChangeItems([]);setChangeNextCursor(null);
+  let mounted=true;setChangeLoading(true);setError('');setChangeItems([]);setChangeNextCursor(null);setDisplaySchemaReady(null);
   void api<EntitlementResult>(changeParams()).then(data=>{
-   if(mounted){setChangeItems(data.items);setChangeNextCursor(data.nextCursor);}
+   if(mounted){setChangeItems(data.items);setChangeNextCursor(data.nextCursor);setDisplaySchemaReady(data.displaySchemaReady===true);}
   }).catch(cause=>{if(mounted)setError(cause instanceof Error?cause.message:t('读取权益流水失败。','Unable to load entitlement activity.'));})
    .finally(()=>{if(mounted)setChangeLoading(false);});
   return()=>{mounted=false;};
@@ -190,6 +191,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
       <option value="not_displayed">{t('回复未展示','Not displayed')}</option><option value="displayed">{t('成功展示','Displayed')}</option>
       <option value="fill_failed">{t('填入失败','Insertion failed')}</option><option value="confirmation_failed">{t('扣次确认异常','Confirmation failed')}</option>
     </select></label>
+    {displaySchemaReady===false&&<p role="status" className="text-sm text-muted-foreground">{t('展示审计尚未启用或服务端版本不支持；没有记录不代表没有展示。','Display auditing is not enabled or supported by this server. Missing records do not establish that no reply was displayed.')}</p>}
     {changeLoading?<p role="status" className="text-sm">{t('正在读取全部权益流水…','Loading entitlement activity…')}</p>:
     <div className="data-table-wrap admin-list-scroll" role="region" tabIndex={0} aria-label={t('全部权益流水记录','All entitlement activity records')}>
      <Table className="min-w-[1200px]"><TableHeader><TableRow>
@@ -234,7 +236,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
         {row.plan_code&&<span className="font-semibold">{row.plan_code.toUpperCase()} · </span>}
         {row.amount_fen!=null&&<span>{t('订单金额 ¥','Order ¥')}{(row.amount_fen/100).toFixed(2)} · </span>}
         {row.order_status&&<span>{row.order_status} · </span>}
-        {row.reason&&<span>{row.event_type.startsWith('display_')?row.reason.split(' · ').map(part=>({visible_candidate:t('建议可见','Visible suggestion'),verified_editor:t('已验证填入','Verified insertion'),recovered_visible:t('恢复草稿可见','Recovered draft visible'),reply_closed:t('回复框关闭','Reply closed'),context_changed:t('回复关联变化','Context changed'),panel_hidden:t('面板不可见','Panel hidden'),candidate_unavailable:t('无可用建议','No usable suggestion'),render_timeout:t('展示超时','Render timeout'),user_cancelled:t('用户取消','User cancelled'),generation_error:t('生成异常','Generation error'),fill_rejected:t('填入未通过校验','Insertion rejected'),confirmation_error:t('扣次确认异常','Confirmation error'),inline:t('悬浮窗','Floating panel'),editor:t('回复框','Composer'),sidepanel:t('侧边栏','Sidebar'),none:'—',already_debited:t('报告时已扣次','Already debited at report'),not_debited_at_report:t('报告时未扣次','Not debited at report')} as Record<string,string>)[part]||part).join(' · '):row.reason} · </span>}
+        {row.reason&&<span>{row.event_type.startsWith('display_')?row.reason.split(' · ').map(part=>({visible_candidate:t('建议可见','Visible suggestion'),verified_editor:t('已验证填入','Verified insertion'),recovered_visible:t('恢复草稿可见','Recovered draft visible'),reply_closed:t('回复框关闭','Reply closed'),context_changed:t('回复关联变化','Context changed'),panel_hidden:t('面板不可见','Panel hidden'),candidate_unavailable:t('无可用建议','No usable suggestion'),render_timeout:t('展示超时','Render timeout'),user_cancelled:t('用户取消','User cancelled'),generation_error:t('生成异常','Generation error'),fill_rejected:t('填入未通过校验','Insertion rejected'),confirmation_error:t('扣次确认异常','Confirmation error'),inline:t('悬浮窗','Floating panel'),editor:t('回复框','Composer'),sidepanel:t('侧边栏','Sidebar'),none:'—',already_debited:t('报告时已扣次','Already debited at report'),not_debited_at_report:t('报告时未扣次','Not debited at report'),settled_now:t('当前已扣次','Currently debited'),ended_without_debit:t('已结束，未扣次','Ended without debit'),settlement_pending:t('当前仍待结算','Settlement pending'),settlement_unknown:t('当前结算状态未知','Settlement unknown')} as Record<string,string>)[part]||part).join(' · '):row.reason} · </span>}
         <span className="font-mono text-muted-foreground">{row.reference_id||'—'}</span>
        </TableCell>
       </TableRow>;
