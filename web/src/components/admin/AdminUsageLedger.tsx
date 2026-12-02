@@ -34,6 +34,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
  const [query,setQuery]=useState('');
  const [items,setItems]=useState<Usage[]>([]);
  const [changeSource,setChangeSource]=useState<EntitlementSource>('all');
+ const [displayFilter,setDisplayFilter]=useState('all');
  const [changeSearch,setChangeSearch]=useState('');
  const [changeQuery,setChangeQuery]=useState('');
  const [changeDays,setChangeDays]=useState(30);
@@ -66,7 +67,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
   return()=>{mounted=false;};
  },[active,mode,source,query,nonce]);
  const changeParams=(cursor?:string|null)=>{
-  const p=new URLSearchParams({source:changeSource,from:String(changeAnchor-changeDays*86400000),to:String(changeAnchor+1)});
+  const p=new URLSearchParams({source:changeSource,from:String(changeAnchor-changeDays*86400000),to:String(changeAnchor+1),include_display:'1',...(displayFilter!=='all'?{events:'display',display_type:displayFilter==='any'?'all':displayFilter}:{})});
   if(changeQuery.trim())p.set('q',changeQuery.trim());
   if(cursor)p.set('cursor',cursor);
   return '/v1/admin/entitlement-activity?'+p.toString();
@@ -79,7 +80,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
   }).catch(cause=>{if(mounted)setError(cause instanceof Error?cause.message:t('读取权益流水失败。','Unable to load entitlement activity.'));})
    .finally(()=>{if(mounted)setChangeLoading(false);});
   return()=>{mounted=false;};
- },[active,mode,changeSource,changeQuery,changeDays,changeAnchor,nonce]);
+ },[active,mode,changeSource,changeQuery,changeDays,changeAnchor,nonce,displayFilter]);
  async function loadMoreChanges(){
   if(!changeNextCursor||changeLoading||changeMoreLoading)return;
   setChangeMoreLoading(true);setError('');
@@ -184,6 +185,11 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
      <Button type="button" variant="outline" disabled={changeLoading} onClick={()=>{setChangeAnchor(Date.now());setNonce(x=>x+1);}}>{t('刷新','Refresh')}</Button>
     </form>
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+    <label className="flex items-center gap-2 text-sm">{t('展示事件','Display events')}<select className="h-9 rounded-md border bg-background px-2" value={displayFilter} onChange={e=>setDisplayFilter(e.target.value)}>
+      <option value="all">{t('全部权益流水','All activity')}</option><option value="any">{t('全部展示事件','All display events')}</option>
+      <option value="not_displayed">{t('回复未展示','Not displayed')}</option><option value="displayed">{t('成功展示','Displayed')}</option>
+      <option value="fill_failed">{t('填入失败','Insertion failed')}</option><option value="confirmation_failed">{t('扣次确认异常','Confirmation failed')}</option>
+    </select></label>
     {changeLoading?<p role="status" className="text-sm">{t('正在读取全部权益流水…','Loading entitlement activity…')}</p>:
     <div className="data-table-wrap admin-list-scroll" role="region" tabIndex={0} aria-label={t('全部权益流水记录','All entitlement activity records')}>
      <Table className="min-w-[1200px]"><TableHeader><TableRow>
@@ -192,6 +198,10 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
       const name=({
        signup_grant:t('新人赠额','Signup grant'),
        generation_debit:t('AI 消耗','AI debit'),
+       display_displayed:t('回复已展示（确认记录）','Reply displayed (receipt)'),
+       display_not_displayed:t('回复未展示','Reply not displayed'),
+       display_fill_failed:t('自动填入失败','Insertion failed'),
+       display_confirmation_failed:t('展示后确认异常','Confirmation error'),
        generation_refund:t('失败退还','Generation refund'),
        generation_release:t('预留释放','Reservation release'),
        purchase_grant:t('购买到账','Purchase grant'),
@@ -209,7 +219,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
        paid:t('永久付费','Permanent'),mixed:t('混合额度','Mixed'),
        unknown:t('未归属','Unattributed')
       })[row.source];
-      const subscriptionValue=row.event_type==='subscription_release'?t('释放预占（未扣）','Reservation released (not debited)'):
+      const subscriptionValue=row.event_type.startsWith('display_')?'0':row.event_type==='subscription_release'?t('释放预占（未扣）','Reservation released (not debited)'):
        row.event_type==='subscription_consume'?'−1':
        row.event_type.startsWith('subscription_')&&row.daily_limit!=null?t('每日上限 ','Daily limit ')+row.daily_limit:'—';
       return <TableRow key={row.id}>
@@ -224,7 +234,7 @@ export default function AdminUsageLedger({active,language}:{active:boolean;langu
         {row.plan_code&&<span className="font-semibold">{row.plan_code.toUpperCase()} · </span>}
         {row.amount_fen!=null&&<span>{t('订单金额 ¥','Order ¥')}{(row.amount_fen/100).toFixed(2)} · </span>}
         {row.order_status&&<span>{row.order_status} · </span>}
-        {row.reason&&<span>{row.reason} · </span>}
+        {row.reason&&<span>{row.event_type.startsWith('display_')?row.reason.split(' · ').map(part=>({visible_candidate:t('建议可见','Visible suggestion'),verified_editor:t('已验证填入','Verified insertion'),recovered_visible:t('恢复草稿可见','Recovered draft visible'),reply_closed:t('回复框关闭','Reply closed'),context_changed:t('回复关联变化','Context changed'),panel_hidden:t('面板不可见','Panel hidden'),candidate_unavailable:t('无可用建议','No usable suggestion'),render_timeout:t('展示超时','Render timeout'),user_cancelled:t('用户取消','User cancelled'),generation_error:t('生成异常','Generation error'),fill_rejected:t('填入未通过校验','Insertion rejected'),confirmation_error:t('扣次确认异常','Confirmation error'),inline:t('悬浮窗','Floating panel'),editor:t('回复框','Composer'),sidepanel:t('侧边栏','Sidebar'),none:'—',already_debited:t('报告时已扣次','Already debited at report'),not_debited_at_report:t('报告时未扣次','Not debited at report')} as Record<string,string>)[part]||part).join(' · '):row.reason} · </span>}
         <span className="font-mono text-muted-foreground">{row.reference_id||'—'}</span>
        </TableCell>
       </TableRow>;
