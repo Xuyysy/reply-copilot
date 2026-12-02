@@ -12,15 +12,17 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // native SPA reply route, Base UI portal, linkless original-post preview.
 // Controlled textarea and visual mirror emulate public XDS evidence.
 // No actual X network, credentials, backend, debit or submit.
-test('real Chromium trusted click through content script, portal, generation and controlled textarea', {timeout:90000}, async()=>{
+test('real Chromium trusted click through content script, portal, generation and controlled textarea', {timeout:150000}, async()=>{
   const dir=mkdtempSync(path.join(tmpdir(),'xrh-modern-flow-'));
   const browser=process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const code=['utils/generation-performance.js','content/post-extractor.js','content/reply-detector.js','content/composer-adapter.js','content/composer-association.js','content/inline-assistant.js','content/content-script.js'].map(read).join('\n');
   const setup=()=>{
-    const mode=new URL(location.href).searchParams.get('case');
+    const scenario=new URL(location.href).searchParams.get('case');
+    const buttonScenario=scenario.startsWith('button-');
+    const mode=buttonScenario?scenario.slice(7):scenario;
     const source=mode.startsWith('quote-only')?'Synthetic quoted content':'Synthetic modern original';
     const answer='Controlled response 中文 😀\nsecond line';
-    const f=window.fixture={mode,source,answer,model:'',inputs:0,submits:0,requests:[],pending:[],events:[]};
+    const f=window.fixture={mode:scenario,source,answer,model:'',inputs:0,submits:0,requests:[],pending:[],events:[]};
     const css=window.fixtureCss;
     const runtime={id:'fixture',getURL:()=>css,onMessage:{addListener(){},removeListener(){}},sendMessage:async m=>{
       f.requests.push(m);
@@ -31,7 +33,14 @@ test('real Chromium trusted click through content script, portal, generation and
     }};
     Object.defineProperty(window,'chrome',{configurable:true,value:{runtime,storage:{local:{get:async()=>({})},onChanged:{addListener(){},removeListener(){}}}}});
     f.resolve=()=>f.pending.shift()?.({ok:true,result:{recommendation:'reply',defaultStyle:'natural',replies:{natural:answer}}});
-    const link=document.querySelector('#reply');
+    let link=document.querySelector('#reply');
+    if(buttonScenario){
+      const button=document.createElement('button');
+      for(const attr of link.attributes)if(attr.name!=='href')button.setAttribute(attr.name,attr.value);
+      button.type='button';button.innerHTML=link.innerHTML;
+      link.replaceWith(button);link=button;
+      if(mode==='unmarked')button.parentElement.removeAttribute('data-engagement-action');
+    }
     if(mode==='wrong-link')link.href='/compose/post?in_reply_to=999';
     if(mode.startsWith('focal-active')){
       const article=link.closest('article'),wrapper=article.parentElement,body=article.querySelector('[dir="auto"]');
@@ -55,6 +64,7 @@ test('real Chromium trusted click through content script, portal, generation and
       setTimeout(()=>{
         const portal=document.createElement('div');portal.setAttribute('data-base-ui-portal','');
         portal.innerHTML='<div role="dialog" data-slot="xds-modal-surface" style="background:white;position:fixed;top:90px;left:100px;width:560px;padding:20px;z-index:100"><div id="preview" dir="auto" class="whitespace-pre-wrap">'+(mode==='stale-preview'?'Previous recipient':source)+'</div><div data-media-upload-dropzone><form><div style="position:relative"><div id="mirror" aria-hidden="true" dir="auto" class="whitespace-pre-wrap" style="white-space:pre-wrap"></div><textarea aria-label="Post your reply" style="color:transparent;width:100%;height:90px"></textarea></div><div id="uploads"></div><button type="submit" disabled>Reply</button></form></div></div>';
+        if(mode==='no-proof')portal.querySelector('[role="dialog"]').removeAttribute('data-slot');
         if(mode.startsWith('hybrid')){
           const preview=portal.querySelector('#preview');preview.setAttribute('data-testid','tweetText');preview.removeAttribute('class');
           if(mode==='hybrid-no-proof')portal.querySelector('[role="dialog"]').removeAttribute('data-slot');
@@ -139,11 +149,14 @@ test('real Chromium trusted click through content script, portal, generation and
       const state=await evalIn('fixture.result()');
       assert.equal(state.trusted,true,mode);
       assert.equal(state.generated,shouldGenerate?1:0,mode+JSON.stringify(state));
+      if(mode.startsWith('button-')&&!shouldGenerate)assert.equal(state.host,false,mode+JSON.stringify(state));
       return state;
     }
-    for(const mode of ['good','wrong-link','wrong-route','duplicate-route','missing-route','stale-preview','draft','attachment','late-draft','late-media','late-route','mirror-reject','caption-quote-good','caption-quote-conflict','hybrid-good','hybrid-no-proof','quote-only-good','quote-only-conflict','focal-active-good','focal-active-conflict','late-competing-class']){
+    for(const scenario of ['good','wrong-link','wrong-route','duplicate-route','missing-route','stale-preview','draft','attachment','late-draft','late-media','late-route','mirror-reject','caption-quote-good','caption-quote-conflict','hybrid-good','hybrid-no-proof','quote-only-good','quote-only-conflict','focal-active-good','focal-active-conflict','late-competing-class',
+      'button-good','button-wrong-route','button-duplicate-route','button-missing-route','button-stale-preview','button-draft','button-attachment','button-no-proof','button-unmarked','button-late-route','button-late-competing-class','button-caption-quote-good','button-caption-quote-conflict','button-quote-only-good','button-quote-only-conflict']){
+      const mode=scenario.startsWith('button-')?scenario.slice(7):scenario;
       const shouldGenerate=['good','late-draft','late-media','late-route','mirror-reject','caption-quote-good','hybrid-good','quote-only-good','focal-active-good','late-competing-class'].includes(mode);
-      const before=await open(mode,shouldGenerate);
+      const before=await open(scenario,shouldGenerate);
       if(shouldGenerate){
         assert.equal(before.host,true,mode);
         if(mode==='late-draft')await evalIn("fixture.editor.value='user draft';fixture.editor.dispatchEvent(new InputEvent('input',{bubbles:true}))");
