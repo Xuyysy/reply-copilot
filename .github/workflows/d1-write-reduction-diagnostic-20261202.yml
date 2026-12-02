@@ -1,0 +1,19 @@
+name: D1 write reduction isolated diagnostic
+on:
+  push:
+    branches: ['chatgpt/d1-write-reduction-20261202']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix api ci
+      - run: node --test api/tests/d1-expiry-cleanup-write-ab.test.mjs
