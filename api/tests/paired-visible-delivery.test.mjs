@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {fixture} from './helpers/payment-v2.mjs';
 
-const CLIENT_SHA='ea96cef9c9980641462f9e65240c0ac5bb73b585';
+const CLIENT_SHA='0e16fdbc9cc3df780f6db4f92aecab0ec7c9e8e4';
 const SERVER_SHA='b088c62ec2b79376cade06e06974715b378c4e87';
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const makeInput=n=>({requestId:randomUUID(),sourceText:'Synthetic public post '+n,sourceUrl:'https://x.com/example/status/'+n});
