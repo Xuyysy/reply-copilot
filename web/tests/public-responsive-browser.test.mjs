@@ -41,6 +41,11 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
         assert.ok(result.body <= result.view + 1, route+"@"+width+": body overflows "+JSON.stringify(result));
         assert.ok(result.main, route+": missing accessible main landmark");
         assert.equal(result.nav === "none", width > 820, route+"@"+width+": mobile nav");
+        if(route==="index"){
+          const overview=await evaluate('Array.from(document.querySelectorAll("[data-home-feature]"),a=>({slug:a.dataset.homeFeature,href:a.getAttribute("href"),visible:a.getBoundingClientRect().width>0&&a.getBoundingClientRect().height>0,bottom:a.getBoundingClientRect().bottom}))');
+          assert.deepEqual(overview.map(a=>a.slug),["ai-reply","creator-momentum","account-insights","post-insights"]);
+          assert.ok(overview.every(a=>a.href==="/features/"+a.slug+"/"&&a.visible&&a.bottom<=850),route+"@"+width+": all four links visible in the initial viewport "+JSON.stringify(overview));
+        }
       }
       if (route === "partners") {
         assert.equal(await evaluate('document.querySelectorAll(".partner-nav-entry[href=\'/partners\']").length'), 1);
@@ -49,12 +54,12 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       }
       if (route === "index") {
         assert.equal(await evaluate('Boolean(document.querySelector("#creator-momentum .toolkit-demo") && document.querySelector("#momentum-framework .momentum-curve"))'), true);
-        assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),2);
+        assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),4);
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-core]").length'),2);
-        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-support]").length'),0);
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-support]").length'),2);
         assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-floating-window]").length'),1);
         assert.equal(await evaluate('document.querySelectorAll(".home-hero [data-floating-window]").length'),1);
-        assert.equal(await evaluate('document.querySelector("#momentum-framework").compareDocumentPosition(document.querySelector("#product-features")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
+        assert.equal(await evaluate('document.querySelector("#product-features").compareDocumentPosition(document.querySelector("#momentum-framework")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
         assert.match(await evaluate('document.querySelector(".momentum-signature").dataset.zh'), /互动是蓄势/);
       }
       if (route === "features") {

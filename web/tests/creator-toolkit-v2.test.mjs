@@ -39,9 +39,14 @@ test("AI reply and Creator Momentum are core; account and post insights are supp
  const tiers=[...data.matchAll(/slug:"([^"]+)"[^\n]*tier:"([^"]+)"/g)].map(m=>[m[1],m[2]]);
  assert.deepEqual(tiers,[["ai-reply","core"],["creator-momentum","core"],["account-insights","support"],["post-insights","support"]]);
  const home=read("pages/index.astro");
- assert.ok(home.indexOf('id="reply-assistant"')<home.indexOf('id="product-features"'));
- assert.ok(home.indexOf('id="momentum-framework"')<home.indexOf('id="product-features"'));
- assert.ok(home.includes('<FeatureGrid tier="support"/>'));
+ assert.ok(home.indexOf('toolkit-home-overview')<home.indexOf('class="momentum-v2-grid"'));
+ assert.deepEqual([...home.matchAll(/data-home-feature="([^"]+)" data-tier="([^"]+)"/g)].map(m=>[m[1],m[2]]),tiers);
+ assert.ok(home.indexOf('id="product-features"')<home.indexOf('id="reply-assistant"'));
+ assert.ok(home.indexOf('id="product-features"')<home.indexOf('id="momentum-framework"'));
+ assert.ok(home.includes('<FeatureGrid/>'));
+ const preview=read("components/home/FloatingReplyPreview.astro");
+ assert.ok(preview.includes('compact&&<div class="floating-insight-strip">'));
+ for(const slug of ["account-insights","post-insights"])assert.ok(preview.includes('data-demo-support="'+slug+'"'));
  const demo=read("components/home/ProductDemo.astro");
  assert.ok(demo.includes('const {mode="core"}'));
  assert.ok(demo.includes('const insights=mode==="account-insights"||mode==="post-insights"'));

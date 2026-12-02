@@ -127,3 +127,17 @@
 .public-refresh .toolkit-ai-panel .floating-demo {box-shadow:none;}
 @media(max-width:820px){.public-refresh .toolkit-usage-grid {grid-template-columns:minmax(0,1fr);}.public-refresh .toolkit-detail{gap:22px;}}
 @media(max-width:520px){.public-refresh .floating-window {width:calc(100% - 12px);margin-inline:6px;}.public-refresh .floating-window-top{padding:8px;}.public-refresh .floating-window-body {padding:9px;}.public-refresh .floating-action-row {margin-inline-start:0;}.public-refresh .floating-window-controls{font-size:12px;}.public-refresh .toolkit-highlight {padding:10px;}.public-refresh .toolkit-highlight p{font-size:13px;}}
+
+/* Restore all four capability entry points to the top of the homepage. */
+.public-refresh .momentum-v2-value-bar.toolkit-home-overview {grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 26px;overflow:hidden;}
+.public-refresh .toolkit-home-overview > a {padding:14px 17px;gap:5px;min-width:0;}
+.public-refresh .toolkit-home-overview > a[data-tier="core"] {background:#eef4ff;}
+.public-refresh .toolkit-home-overview > a strong {font-size:16px;line-height:1.4;overflow-wrap:anywhere;}
+.public-refresh .toolkit-home-overview > a small {line-height:1.4;overflow-wrap:anywhere;}
+.public-refresh .toolkit-home-overview > a:focus-visible {outline:2px solid #315be8;outline-offset:-3px;}
+.public-refresh .floating-insight-strip {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:8px;}
+.public-refresh .floating-insight-strip > div {padding:5px 7px;border:1px solid #dce5f3;border-radius:7px;background:#f3f6fc;min-width:0;}
+.public-refresh .floating-insight-strip small {display:block;color:#68758b;font-size:10px;line-height:1.4;}
+.public-refresh .floating-insight-strip b {display:block;font-size:11px;line-height:1.4;color:#315be8;overflow-wrap:anywhere;}
+@media(max-width:820px){.public-refresh .momentum-v2-value-bar.toolkit-home-overview {grid-template-columns:repeat(2,minmax(0,1fr));}.public-refresh .toolkit-home-overview > a:nth-child(3){border-inline-start:0;}.public-refresh .toolkit-home-overview > a:nth-child(n+3){border-top:1px solid #e4eaf7;}}
+@media(max-width:520px){.public-refresh .momentum-v2-value-bar.toolkit-home-overview {margin:0 0 22px;}.public-refresh .toolkit-home-overview > a {padding:10px;}.public-refresh .toolkit-home-overview > a+a {border-top:0;}.public-refresh .toolkit-home-overview > a:nth-child(even){border-inline-start:1px solid #e4eaf7;}.public-refresh .toolkit-home-overview > a:nth-child(n+3){border-top:1px solid #e4eaf7;}.public-refresh .toolkit-home-overview > a strong {font-size:14px;}.public-refresh .toolkit-home-overview > a small {font-size:11px;}.public-refresh .toolkit-home-overview > a span {font-size:9px;}}

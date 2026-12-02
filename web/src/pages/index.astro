@@ -6,12 +6,18 @@ import FeatureGrid from "../components/home/FeatureGrid.astro";
 import LatestUpdates from "../components/home/LatestUpdates.astro";
 ---
 <Base title="AI 回复助手 × 互动势能引擎" titleEn="AI replies × Creator Momentum" description="AI 回复助手与互动势能引擎，帮助 X 创作者高质量互动，为原创蓄势。账号与帖子洞察提供辅助参考。">
-  <!-- First fold: AI replies and founder-defined Creator Momentum are the two core capabilities. -->
+  <!-- First fold: all four capabilities, with AI replies and Creator Momentum distinguished as core. -->
   <section id="creator-momentum" class="momentum-v2-landing" aria-labelledby="momentum-v2-title">
     <div class="container momentum-v2-shell">
       <div class="momentum-v2-eyebrow">
         <span class="momentum-v2-pulse" aria-hidden="true"></span>
         <span>X REPLY HELPER / AI + MOMENTUM</span>
+      </div>
+      <div class="momentum-v2-value-bar toolkit-core-value toolkit-home-overview" aria-label="Product capabilities / 产品功能一览">
+        <a href="/features/ai-reply/" data-home-feature="ai-reply" data-tier="core"><span data-zh="01 / 核心能力">01 / CORE</span><strong data-zh="AI 回复助手">AI reply assistant</strong><small data-zh="高效互动 · 个性化表达">Better replies · Your voice</small></a>
+        <a href="/features/creator-momentum/" data-home-feature="creator-momentum" data-tier="core"><span data-zh="02 / 核心能力 · PRO">02 / CORE · PRO</span><strong data-zh="互动势能引擎">Creator Momentum</strong><small data-zh="探索原创发布窗口">Explore publishing windows</small></a>
+        <a href="/features/account-insights/" data-home-feature="account-insights" data-tier="support"><span data-zh="03 / 辅助工具">03 / SUPPORT</span><strong data-zh="账号洞察">Account insights</strong><small data-zh="关注关系 · 粉丝信息">Relationships · Followers</small></a>
+        <a href="/features/post-insights/" data-home-feature="post-insights" data-tier="support"><span data-zh="04 / 辅助工具">04 / SUPPORT</span><strong data-zh="热帖雷达">Post insights</strong><small data-zh="发现值得参与的讨论">Find promising conversations</small></a>
       </div>
       <div class="momentum-v2-grid">
         <div class="momentum-v2-copy">
@@ -34,8 +40,8 @@ import LatestUpdates from "../components/home/LatestUpdates.astro";
               <span data-zh="免费开始使用">Get started free</span>
               <span aria-hidden="true">↗</span>
             </a>
-            <a href="#momentum-framework" class="button secondary momentum-v2-secondary">
-              <span data-zh="探索互动势能">Explore Creator Momentum</span>
+            <a href="#product-features" class="button secondary momentum-v2-secondary">
+              <span data-zh="探索全部功能">Explore all features</span>
               <span aria-hidden="true">→</span>
             </a>
           </div>
@@ -46,13 +52,10 @@ import LatestUpdates from "../components/home/LatestUpdates.astro";
         </div>
         <div class="momentum-v2-device toolkit-hero-device"><ProductDemo/></div>
       </div>
-      <div class="momentum-v2-value-bar toolkit-core-value">
-        <a href="#reply-assistant"><span>01 / AI REPLY</span><strong data-zh="AI 回复助手">AI reply assistant</strong><small data-zh="高质量互动 · 个性化表达">Quality conversations · Your voice</small></a>
-        <a href="#momentum-framework"><span>02 / MOMENTUM</span><strong data-zh="互动势能引擎">Creator Momentum</strong><small data-zh="原创理论 · 探索发布窗口">Original framework · Explore publishing windows</small></a>
-      </div>
       <div class="momentum-v2-bottom-link"><span data-zh="创作者工具 × 原创增长研究">CREATOR TOOLING × ORIGINAL FRAMEWORK</span><a href="/changelog/" data-zh="查看近期更新 →">What's new →</a></div>
     </div>
   </section>
+  <section id="product-features" class="container toolkit-inner"><div class="eyebrow" data-zh="创作者工具箱">CREATOR TOOLKIT</div><h2 data-zh="从发现机会，到互动，再到原创。">From discovering opportunities to your next original post.</h2><p class="lead" data-zh="AI 回复助手与互动势能引擎是两大核心能力，账号洞察与热帖雷达帮助你更快判断互动对象和机会。">AI replies and Creator Momentum are the two core capabilities; account and post insights help you discover worthwhile conversations.</p><FeatureGrid/><a class="toolkit-card-link" href="/features/" data-zh="全部功能 →">All features →</a></section>
   <div id="reply-assistant" class="container home-product-section-title">
     <div class="home-product-section-eyebrow"><span data-zh="01 / 从每次真实讨论开始">01 / YOUR EVERYDAY TOOL</span></div>
     <h2 data-zh="把每一次回复，变成一次更好的表达。">Every reply deserves your real voice.</h2>
@@ -128,7 +131,6 @@ import LatestUpdates from "../components/home/LatestUpdates.astro";
       </div>
     </div>
   </section>
-  <section id="product-features" class="container toolkit-inner"><div class="eyebrow" data-zh="辅助能力">ENGAGEMENT TOOLKIT</div><h2 data-zh="让每次互动更有针对性。">Make each conversation count.</h2><p class="lead" data-zh="账号洞察和热帖雷达帮助你更快判断互动对象和机会，为 AI 回复和势能积累提供辅助参考。">Account and post insights help you choose conversations, supporting AI replies and momentum building.</p><FeatureGrid tier="support"/><a class="toolkit-card-link" href="/features/" data-zh="全部功能 →">All features →</a></section>
   <section class="section soft"><div class="container"><div class="section-heading"><div class="eyebrow" data-zh="更好的对话">Better conversations</div><h2 data-zh="让回复有你的声音。">Your voice, three ways.</h2><p data-zh="同一个帖子给出三种不同角度。切换已有候选不消耗额外次数。">One post, three useful angles. Switching between suggestions does not use another generation.</p></div><div class="grid-3"><div class="feature-card"><span class="feature-icon">✦</span><h3 data-site-text="feature1Title" data-zh="自然">Natural</h3><p data-site-text="feature1Body" data-zh="像朋友一样真诚接话，贴合原帖，不刻意推销。">A genuine response that follows the original post without sounding promotional.</p></div><div class="feature-card"><span class="feature-icon">◌</span><h3 data-site-text="feature2Title" data-zh="幽默">Playful</h3><p data-site-text="feature2Body" data-zh="轻松一点，留住有趣的瞬间，而不是硬造笑点。">A lighter tone that notices the funny part without forcing a joke.</p></div><div class="feature-card"><span class="feature-icon">↗</span><h3 data-site-text="feature3Title" data-zh="观点">Thoughtful</h3><p data-site-text="feature3Body" data-zh="补充真实看法，让讨论往前走一步。">Add a point of view that moves the conversation forward.</p></div></div></div></section>
   <section class="section"><div class="container grid-3"><div class="grid-span-2"><div class="eyebrow" data-zh="你的表达方式">Voice Profile</div><h2 data-zh="写作样本让建议更贴近你。">Give it examples. Keep your voice.</h2><p class="lead" data-zh="设置语气、兴趣与写作样本。x-Reply-Helper 生成草稿时会参考这些内容，你随时可以修改个人风格。">Set your tone, interests, and writing samples. x-Reply-Helper uses them when drafting, and you can change them anytime.</p></div><div class="content-card"><h3 data-zh="你始终掌控发送">You stay in control</h3><p data-zh="建议可以填入 X 回复框，供你检查和编辑。插件不会自动点击发送。">Suggestions can enter X's reply box for your review. The extension never presses Send for you.</p></div></div></section>
   <section class="section"><div class="container"><div class="section-heading"><div class="eyebrow" data-zh="简单开始">A simple start</div><h2 data-zh="从注册到第一条回复，只需三步。">Your first reply in three steps.</h2></div><div class="grid-3"><div class="feature-card"><span class="step-number">01</span><h3 data-zh="验证邮箱">Verify your email</h3><p data-zh="创建账户并验证邮箱，然后在插件中连接账户以领取新人免费额度。">Create an account, verify your email, then connect your account in the extension to receive welcome credits.</p></div><div class="feature-card"><span class="step-number">02</span><h3 data-zh="连接插件">Connect the extension</h3><p data-zh="在插件设置中心绑定同一账户。你的余额会同步显示。">Connect the same account in the extension to see your balance.</p></div><div class="feature-card"><span class="step-number">03</span><h3 data-zh="挑选并编辑">Choose and edit</h3><p data-zh="查看三种建议，挑选适合的一条。发送之前始终由你确认。">Pick from three suggestions, edit your choice and confirm before sending.</p></div></div></div></section>
