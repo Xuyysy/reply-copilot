@@ -203,7 +203,7 @@ export class DeliveryCoordinator {
       if(this.visibleDelivery){
         const intent=this.outcomeIntents.get(outcomeKey(record.ownerId,record.input.requestId));
         if(terminalOutcome(intent))throw fail('GENERATION_ABANDONED','本次生成已结束。');
-        await this.rememberReady(record,raw);
+        await (performanceTrace?performanceTrace.measure('delivery_persist',()=>this.rememberReady(record,raw)):this.rememberReady(record,raw));
         return {raw,completed};
       }
       this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
