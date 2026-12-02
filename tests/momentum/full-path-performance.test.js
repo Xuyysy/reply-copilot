@@ -11,8 +11,8 @@ test('accepted V1 full-path alternating A/B includes binding, account preflight,
   const before=[],originalCandidate=[],after=[];const promptHashes=new Map();
   for(let i=0;i<14;i++)for(const [kind,sourceRoot]of (i%2?[['after',current],['originalCandidate',prior],['before',baseline]]:[['before',baseline],['originalCandidate',prior],['after',current]])){
    const r=await generationFixture({sourceRoot,options:{momentumFeature:{eligible:true,policy:{...DEFAULT_MOMENTUM_CONFIG,enabled:true}}}});
-   assert.deepEqual(r.calls,{generations:1,acks:1,debits:1,insertions:1});if(!promptHashes.has(kind))promptHashes.set(kind,r.promptHashes[0]);assert.equal(r.promptHashes[0],promptHashes.get(kind),'prompt stable within each release');assert.equal(r.requestPaths.length,5);assert.ok(r.marks.insert>=r.marks.ack_end);
-   if(i>=2)({before,originalCandidate,after}[kind]).push({display:r.marks.candidates,editor:r.elapsedMs,ack:r.report.metrics.ack.p50,editorBinding:r.report.metrics.editor_bound.p50,preflight:r.report.metrics.precheck_complete.p50,persist:r.report.metrics.delivery_persist.p50,http:r.requestPaths.length});
+   assert.deepEqual(r.calls,{generations:1,acks:1,debits:1,insertions:1});if(!promptHashes.has(kind))promptHashes.set(kind,r.promptHashes[0]);assert.equal(r.promptHashes[0],promptHashes.get(kind),'prompt stable within each release');assert.equal(r.requestPaths.length,5);if(r.visibleProtocol)assert.ok(r.marks.candidates<=r.marks.ack_start);else assert.ok(r.marks.insert>=r.marks.ack_end);
+   if(i>=2)({before,originalCandidate,after}[kind]).push({display:r.marks.candidates,editor:r.elapsedMs,ack:r.visibleProtocol?r.marks.ack_end-r.marks.ack_start:r.report.metrics.ack.p50,editorBinding:r.report.metrics.editor_bound.p50,preflight:r.report.metrics.precheck_complete.p50,persist:r.report.metrics.delivery_persist.p50,http:r.requestPaths.length});
   }
   // Archived V1 baselines must still match. New schema v2 intentionally
   // APPENDS a language policy, making only the overall prompt hash change.
@@ -24,7 +24,7 @@ test('accepted V1 full-path alternating A/B includes binding, account preflight,
   for(let i=0;i<12;i++){
    const r=await generationFixture({sourceRoot:current,options:{warmAccount:true}});
    assert.equal(r.requestPaths.length,2,'cached account requires only generate and ACK');
-   warm.push({display:r.marks.candidates,editor:r.elapsedMs,ack:r.report.metrics.ack.p50,editorBinding:r.report.metrics.editor_bound.p50,preflight:r.report.metrics.precheck_complete.p50,persist:r.report.metrics.delivery_persist.p50,http:r.requestPaths.length});
+   warm.push({display:r.marks.candidates,editor:r.elapsedMs,ack:r.visibleProtocol?r.marks.ack_end-r.marks.ack_start:r.report.metrics.ack.p50,editorBinding:r.report.metrics.editor_bound.p50,preflight:r.report.metrics.precheck_complete.p50,persist:r.report.metrics.delivery_persist.p50,http:r.requestPaths.length});
   }
   const report={environment:'Synthetic DOM/transport/D1 latency; actual fixed source content/background/hosted/provider/ACK paths; no real vendor or X requests.',before:summary(before),originalCandidate:summary(originalCandidate),after:summary(after),warmAfter:summary(warm)};
   writeFileSync('/private/tmp/xrh-momentum-full-path-performance.json',JSON.stringify(report,null,2));console.log('Full-path A/B '+JSON.stringify(report));assert.ok(report.after.editor.p90-report.originalCandidate.editor.p90<10,'investigate >10ms reproducible client overhead');

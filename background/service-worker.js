@@ -56,9 +56,11 @@ async function broadcastMomentum() {
 
 const deliveryCoordinator = new DeliveryCoordinator({
   fastPostSwitch: true,
+  visibleDelivery: true,
+  getSessionToken: () => accountClient.token(),
   storage: chrome.storage.local,
   getAccountId: () => accountStates.getOwnerId(),
-  createClient: () => new HostedAIClient({ accountClient }),
+  createClient: () => new HostedAIClient({ accountClient, visibleDelivery:true }),
   completion:{recovered:async receipt=>{const key=momentumReceiptKey(receipt.ownerId,receipt.input.requestId),old=await chrome.storage.local.get(key);await chrome.storage.local.set(momentumReceiptPatch(receipt,momentumView.policyFor(receipt.ownerId),old[key]));},keys:record=>[HISTORY_KEY,USAGE_KEY,momentumReceiptKey(record.ownerId,record.input.requestId)],patch:(data,receipt)=>{
     const meta={requestId:receipt.input.requestId,recommendation:JSON.parse(receipt.raw).recommendation,createdAt:new Date().toISOString()};
     return {...momentumReceiptPatch(receipt,momentumView.policyFor(receipt.ownerId),data[momentumReceiptKey(receipt.ownerId,receipt.input.requestId)]),[HISTORY_KEY]:generatedHistory(data[HISTORY_KEY]||[],meta),[USAGE_KEY]:generatedUsage(data[USAGE_KEY]||[],meta)};
@@ -233,9 +235,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         try { if (await accountClient.pollDeviceAuthorization()) { accountStates.invalidate(); pending = false; } }
         catch (error) { if (["DEVICE_CODE_EXPIRED","DEVICE_CODE_USED","INVALID_DEVICE_TOKEN"].includes(error?.code)) pending = false; else throw error; }
       }
-      const state = await accountStates.getState({ force: pending });
-      const recoveryRequired=state.status==='credits_exhausted' && ['running','ready','expired'].includes((await new HostedAIClient({accountClient}).recoverGeneration().catch(()=>({state:'unknown'}))).state);
+      const state = await accountStates.getState({ force: pending||cachedState?.status==='credits_exhausted' });
+      // Account lookup must not wait for an unrelated old request's recovery.
+      // Pending draft recovery remains explicitly available in the sidepanel.
+      const recoveryRequired=false;
       const owner=state.user?.userId;
+      const canReleaseUnshown=Boolean(fromXPage&&owner&&state.source==='server'&&state.status==='credits_exhausted'&&
+        await deliveryCoordinator.hasPriorTerminalOutcomes(owner).catch(()=>false));
       let gateHint = false;
       if (fromXPage && owner) {
         const gateKey = momentumGateKey(owner);
@@ -243,7 +249,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ? await cachedGatePromise.catch(() => ({})) : await chrome.storage.local.get(gateKey).catch(() => ({}));
         gateHint = Boolean(stored[gateKey]);
       }
-      sendResponse({ ok: true, recoveryRequired, status: state.status, source: state.source, quota: state.quota, pending, ...(fromXPage?{momentumGatePending:gateHint}:{}), ...(fromExtensionPage ? { subscription: state.subscription ?? null, user: state.user ? { username: state.user.username, email: state.user.email } : null } : {}) });
+      sendResponse({ ok: true, recoveryRequired, status: state.status, source: state.source, quota: state.quota, pending, ...(fromXPage?{momentumGatePending:gateHint,canReleaseUnshown}:{}), ...(fromExtensionPage ? { subscription: state.subscription ?? null, user: state.user ? { username: state.user.username, email: state.user.email } : null } : {}) });
     })().catch(() => sendResponse({ ok: false, status: "auth_unavailable" }));
     return true;
   }
@@ -277,6 +283,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void broadcastSettingsChanged();
     sendResponse({ ok: true }); return false;
   }
+  if(message?.type === "REPLY_COPILOT_DISPLAY_OUTCOME"){
+    const inlineSender=fromXPage&&sender.frameId===0;
+    const sidepanelSender=sender.url===chrome.runtime.getURL('sidepanel/sidepanel.html');
+    if(!inlineSender&&!sidepanelSender){sendResponse({ok:false});return false;}
+    if(message.surface==='sidepanel'&&!sidepanelSender||['inline','editor'].includes(message.surface)&&!inlineSender){sendResponse({ok:false});return false;}
+    const {requestId,eventType,reason,surface}=message;
+    void deliveryCoordinator.reportDisplayOutcome({requestId,eventType,reason,surface}).then(value=>{
+      if(eventType==='displayed'||value?.released===true)accountStates.invalidate();
+      sendResponse({ok:true,...value});
+    },error=>sendResponse({ok:false,error:error?.message||'展示记录未确认。',code:error?.code||'NETWORK_ERROR'}));
+    return true;
+  }
   if(message?.type === "REPLY_COPILOT_LIST_PENDING_GENERATIONS"){
     if(!fromExtensionPage){sendResponse({ok:false});return false;}
     void deliveryCoordinator.listPending().then(
@@ -301,8 +319,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           :Promise.all([profiles.get(),storage.getReplyStyle(),history.getGenerationContext(20)]));
         const engine = new ReplyEngine({ aiClient: aiProvider, historyService: history });
         const result = await engine.generateReplies({ postContext: { text: message.sourceText, url: message.sourceUrl }, voiceProfile, recentHistory:generationContext.recentHistory, requestId: message.requestId }, { styleStats:generationContext.styleStats, replyStyle, signal: controller.signal, performanceTrace: trace.enabled ? trace : undefined });
-        if (controller.signal.aborted) throw new Error("这条生成请求已取消。");
-        // ACK + receipt/history/usage have already been durably awaited together.
+        if (controller.signal.aborted) {
+          if(activeRequests.get(message.requestId)===controller)
+            void deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:'not_displayed',reason:'user_cancelled',surface:'none'}).then(value=>{if(value?.released)accountStates.invalidate();},()=>{});
+          throw new Error("这条生成请求已取消。");
+        }
+        // The result is only ready. Debit and generated history follow a visible receipt.
         // Labels are display-only: never start a refresh before returning a draft.
         const labelStarted=performance.now();
         const accountLabel=accountStatusLabel(accountStates.peekState()||{});
@@ -316,7 +338,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(sample) sample.durations.background_total=sample.elapsedMs;
         sendResponse({ ok: true, result, accountLabel, ...(sample ? {performance:sample} : {}) });
       } catch (error) {
-        if (!controller.signal.aborted) void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
+        if (!controller.signal.aborted)void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
+        // Even an aborted request can have reached the server before its local fetch failed.
+        if(activeRequests.get(message.requestId)===controller){
+          void deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:"not_displayed",reason:controller.signal.aborted?"user_cancelled":"generation_error",surface:"none"}).then(value=>{if(value?.released)accountStates.invalidate();},()=>{});
+        }
         const sample = trace.snapshot(controller.signal.aborted ? "cancelled" : "failed");
         if(sample) sample.durations.background_total=sample.elapsedMs;
         sendResponse({ ok: false, error: error?.message || "生成失败，请打开侧边栏重试。", ...(typeof error?.code === "string" ? { code: error.code } : {}), ...(sample ? {performance:sample} : {}) });

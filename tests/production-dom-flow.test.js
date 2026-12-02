@@ -5,14 +5,14 @@ import vm from 'node:vm';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function flow({associationOnly=false,homeComposer=false,autoGenerateOnReply=true,performanceTracing=false}={}){
  let next=0,commandCount=0,generationCount=0,snapshotCount=0,now=0,entries=[],currentUrl='https://x.com/home';
- const handlers={},windowHandlers={},pending=[],logs=[],observers=[],timers=new Map(),statuses=[],hosts=[],sentMessages=[]; let action;
+ const handlers={},windowHandlers={},pending=[],logs=[],observers=[],timers=new Map(),statuses=[],hosts=[],sentMessages=[],generatedRequests=[]; let action;
  const document={body:{},visibilityState:'visible',activeElement:null,hasFocus:()=>true,addEventListener:(n,h)=>handlers[n]=h,removeEventListener(){},execCommand(_c,_u,text){commandCount++;this.activeElement.innerText=text;this.activeElement.input?.();return true;}};
  const chrome={runtime:{id:'test',onMessage:{addListener(){},removeListener(){}},sendMessage(message){
    sentMessages.push(message.type);
    if(message.type==='REPLY_COPILOT_PERFORMANCE_STATE')return Promise.resolve({enabled:performanceTracing});
    if(message.type==='REPLY_COPILOT_GET_BEHAVIOR')return Promise.resolve({ok:true,preferences:{autoGenerateOnReply,showFloatingWindow:true}});
    if(message.type==='REPLY_COPILOT_ACCOUNT_STATE')return Promise.resolve({ok:true,status:'credits_available'});
-   if(message.type==='REPLY_COPILOT_GENERATE'){generationCount++;return new Promise(resolve=>pending.push(resolve));}
+   if(message.type==='REPLY_COPILOT_GENERATE'){generationCount++;generatedRequests.push(message);return new Promise(resolve=>pending.push(resolve));}
    return Promise.resolve({ok:true});
  }}};
  const assistant=()=>({showExperimentalFill:enabled=>statuses.push(enabled?"experimental_fill_available":"experimental_fill_hidden"),host:(()=>{const h={isConnected:true,style:{},contains:()=>false,remove(){this.isConnected=false}};hosts.push(h);return h})(),showLoading(){},showResult(){},setAccountLabel(){},showApplied(){},showAccount(){},enterPostReplyMode(){statuses.push('post_reply_interactive')},setStatus:s=>statuses.push(s),showReady(){},close(){}});
@@ -31,7 +31,7 @@ function flow({associationOnly=false,homeComposer=false,autoGenerateOnReply=true
  vm.runInNewContext(readFileSync(new URL('../content/content-script.js',import.meta.url),'utf8'),ctx);
  function post(id){const editor={dispatchEvent(event){commandCount++;event.preventDefault();this.innerText=event.clipboardData.getData('text/plain');return false;},isConnected:true,innerText:'',parentElement:{isConnected:true},contains:n=>n===editor,focus(){document.activeElement=this},addEventListener(_n,cb){this.input=cb},removeEventListener(){}};const article={isConnected:true};article.post={ok:true,article,statusId:id,sourceText:'same post text',sourceUrl:`https://x.com/test/status/${id}`};return {editor,article,control:{isReply:true,closest:s=>s==='article'?article:null}};}
  const mutate=records=>{for(const o of observers)if(o.live)o.cb(records)};
- return {wakeReport:()=>ctx.replyCopilotWakeReport?.(),visibility:state=>{document.visibilityState=state;handlers.visibilitychange?.()},blur:()=>{document.hasFocus=()=>false;windowHandlers.blur?.()},refocus:()=>{document.hasFocus=()=>true;windowHandlers.focus?.()},snapshotCalls:()=>snapshotCount,sentTypes:()=>sentMessages.slice(),perfReport:()=>ctx.replyCopilotPerformanceReport?.(),dialogReply:()=>{const target={isReply:true,closest:s=>s==='[role="dialog"]'?{}:null};handlers.pointerdown({type:'pointerdown',isTrusted:true,target});handlers.click({isTrusted:true,target})}, action:(name,data={})=>action(name,data),hosts,outside:()=>handlers.pointerdown({type:'pointerdown',isTrusted:true,target:{}}),post,click:(p,trusted=true)=>{handlers.pointerdown({type:'pointerdown',isTrusted:trusted,target:p.control});handlers.click({isTrusted:trusted,target:p.control})},open:p=>{entries=[{node:p.editor,modal:true,contextMatches:true,contextStatusId:null}];document.activeElement=p.editor;mutate()},close:(p,{notify=true,detach=true}={})=>{entries=[];if(detach)p.editor.isConnected=false;document.activeElement=null;if(notify)mutate()},entries:x=>{entries=x;mutate()},mutate,resolve:i=>pending[i]({ok:true,result:{recommendation:'reply',defaultStyle:'natural',replies:{natural:'中文 English 😀\nline'}}}),generations:()=>generationCount,commands:()=>commandCount,logs,statuses,document,timeout:ms=>timers.get(ms)?.(),route:url=>{currentUrl=url;mutate()},time:n=>{now=n},report:()=>ctx.__xrhStagingDiagnosticReport?.(),escape:()=>handlers.keydown({type:'keydown',key:'Escape',isTrusted:true,target:document.activeElement}),focus:node=>{document.activeElement=node;handlers.focusin()},beforeTyping:node=>handlers.beforeinput?.({isTrusted:true,target:node}),typing:p=>{p.editor.innerText='user draft';p.editor.input?.()}};
+ return {wakeReport:()=>ctx.replyCopilotWakeReport?.(),visibility:state=>{document.visibilityState=state;handlers.visibilitychange?.()},blur:()=>{document.hasFocus=()=>false;windowHandlers.blur?.()},refocus:()=>{document.hasFocus=()=>true;windowHandlers.focus?.()},snapshotCalls:()=>snapshotCount,sentTypes:()=>sentMessages.slice(),perfReport:()=>ctx.replyCopilotPerformanceReport?.(),dialogReply:()=>{const target={isReply:true,closest:s=>s==='[role="dialog"]'?{}:null};handlers.pointerdown({type:'pointerdown',isTrusted:true,target});handlers.click({isTrusted:true,target})}, action:(name,data={})=>action(name,data),hosts,outside:()=>handlers.pointerdown({type:'pointerdown',isTrusted:true,target:{}}),post,click:(p,trusted=true)=>{handlers.pointerdown({type:'pointerdown',isTrusted:trusted,target:p.control});handlers.click({isTrusted:trusted,target:p.control})},open:p=>{entries=[{node:p.editor,modal:true,contextMatches:true,contextStatusId:null}];document.activeElement=p.editor;mutate()},close:(p,{notify=true,detach=true}={})=>{entries=[];if(detach)p.editor.isConnected=false;document.activeElement=null;if(notify)mutate()},entries:x=>{entries=x;mutate()},mutate,resolve:i=>pending[i]({ok:true,result:{recommendation:'reply',defaultStyle:'natural',replies:{natural:'中文 English 😀\nline'}}}),generations:()=>generationCount,generatedRequests:()=>generatedRequests.slice(),commands:()=>commandCount,logs,statuses,document,timeout:ms=>timers.get(ms)?.(),route:url=>{currentUrl=url;mutate()},time:n=>{now=n},report:()=>ctx.__xrhStagingDiagnosticReport?.(),escape:()=>handlers.keydown({type:'keydown',key:'Escape',isTrusted:true,target:document.activeElement}),focus:node=>{document.activeElement=node;handlers.focusin()},beforeTyping:node=>handlers.beforeinput?.({isTrusted:true,target:node}),typing:p=>{p.editor.innerText='user draft';p.editor.input?.()}};
 }
 test('missing status link and detached original still bind from a captured activation',async()=>{const f=flow(),p=f.post('101');f.click(p);p.article.isConnected=false;f.open(p);await sleep(0);assert.equal(f.generations(),1);f.resolve(0);await sleep(110);assert.equal(f.commands(),1);assert.equal(p.editor.innerText,'中文 English 😀\nline');});
 
@@ -45,8 +45,8 @@ test('closing or replacing editor while generation runs rejects late results',as
 test('source recycling, cancellation, or route change prevents delayed insertion',async()=>{for(const change of [f=>f.escape(),f=>f.route('https://x.com/search'),(f,p)=>{p.article.post={...p.article.post,statusId:'999'};f.mutate()}]){const f=flow(),p=f.post('101');f.click(p);f.open(p);await sleep(0);change(f,p);f.resolve(0);await sleep(110);assert.equal(f.commands(),0);}});
 test('acquisition timeout cannot revive on late modal creation and logs no post data',async()=>{const f=flow(),p=f.post('101');f.click(p);f.timeout(9000);f.open(p);await sleep(0);assert.equal(f.generations(),0);assert.doesNotMatch(JSON.stringify(f.logs),/same post text|https:|statusId|sourceUrl/);});
 
-test('after competing activations a third click cannot claim a late modal from an earlier post',async()=>{const f=flow(),a=f.post('101'),b=f.post('102'),c=f.post('103');f.click(a);f.click(b);f.click(c);f.open(a);await sleep(0);assert.equal(f.generations(),0);assert.equal(f.commands(),0);});
-test('an expired acquisition cannot lend a late same-text modal to the next click',async()=>{const f=flow(),a=f.post('101'),b=f.post('102');f.click(a);f.timeout(9000);f.click(b);f.open(a);await sleep(0);assert.equal(f.generations(),0);});
+test('third verified click generates C but cannot claim the late A modal',async()=>{const f=flow(),a=f.post('101'),b=f.post('102'),c=f.post('103');f.click(a);f.click(b);f.click(c);f.open(a);await sleep(0);assert.equal(f.generations(),1);assert.match(f.generatedRequests()[0].sourceUrl,/103$/);f.resolve(0);await sleep(110);assert.equal(f.commands(),0);assert.equal(a.editor.innerText,'');});
+test('expired acquisition permits B copy-only generation without lending late same-text A modal',async()=>{const f=flow(),a=f.post('101'),b=f.post('102');f.click(a);f.timeout(9000);f.click(b);f.open(a);await sleep(0);assert.equal(f.generations(),1);assert.match(f.generatedRequests()[0].sourceUrl,/102$/);f.resolve(0);await sleep(110);assert.equal(f.commands(),0);assert.equal(a.editor.innerText,'');});
 
 test('typing before focus/binding cancels even when the user subsequently clears the draft',async()=>{const f=flow(),p=f.post('101');f.click(p);f.entries([{node:p.editor,modal:true,contextMatches:true,contextStatusId:null}]);f.beforeTyping(p.editor);f.focus(p.editor);await sleep(0);assert.equal(f.generations(),0);assert.equal(f.commands(),0);});
 
@@ -77,13 +77,12 @@ test('closing an expired bound editor permits another normal reply session',asyn
  f.timeout(60000);f.close(a);f.click(b);f.open(b);await sleep(0);assert.equal(f.generations(),2);
  f.resolve(0);await sleep(100);assert.equal(f.commands(),0);f.resolve(1);await sleep(100);assert.equal(f.commands(),1);
 });
-test('a competing reply while a bound editor is still visible remains rejected',async()=>{
+test('competing B generates independently without claiming A bound editor',async()=>{
  const f=flow(),a=f.post('101'),b=f.post('102');f.click(a);f.open(a);await sleep(0);
- f.click(b);f.resolve(0);await sleep(100);assert.equal(f.generations(),1);assert.equal(f.commands(),0);
- assert.ok(f.statuses.some(x=>x.includes('另一个回复操作')));
+ f.click(b);await sleep(0);assert.equal(f.generations(),2);assert.match(f.generatedRequests()[1].sourceUrl,/102$/);
+ f.resolve(1);f.resolve(0);await sleep(100);assert.equal(f.commands(),0);
+ assert.equal(a.editor.innerText,'');assert.ok(f.statuses.some(x=>x.includes('仅可复制')));
 });
-
-
 test('normal modal closure removes the old assistant without showing a competition error',async()=>{
  const f=flow(),a=f.post('101'),b=f.post('102');f.click(a);f.open(a);await sleep(0);
  f.outside();f.close(a);await sleep(380);assert.equal(f.hosts[0].isConnected,false);
@@ -172,20 +171,19 @@ test('a competing activation recovers after the old reply dialog is actually clo
  assert.equal(f.commands(),1);
 });
 
-test('quiescent recovery does not claim a late same-text composer from a quarantined activation',async()=>{
+test('quiescent switch allows independent B suggestions but never claims quarantined A composer',async()=>{
  const f=flow(),a=f.post('101'),b=f.post('102');
  f.click(a);f.timeout(9000);f.click(b);f.open(a);await sleep(0);
- assert.equal(f.generations(),0);
+ assert.equal(f.generations(),1);assert.match(f.generatedRequests()[0].sourceUrl,/102$/);
+ f.resolve(0);await sleep(110);assert.equal(f.commands(),0);assert.equal(a.editor.innerText,'');
 });
-
-test('recovery remains blocked while any old dialog or editor is still visible',async()=>{
+test('old dialog never blocks B suggestions; normal binding returns after closure',async()=>{
  const f=flow(),a=f.post('101'),b=f.post('102');b.article.post.sourceText='a distinct second post';
- f.click(a);f.timeout(9000);f.open(a);f.click(b);
- assert.equal(f.generations(),0);
+ f.click(a);f.timeout(9000);f.open(a);f.click(b);await sleep(0);
+ assert.equal(f.generations(),1);f.resolve(0);await sleep(100);assert.equal(f.commands(),0);
  f.close(a);f.click(b);f.open(b);await sleep(0);
- assert.equal(f.generations(),1);
+ assert.equal(f.generations(),2);f.resolve(1);await sleep(110);assert.equal(f.commands(),1);
 });
-
 test('fresh sessions remain available after 30s, 90s, 3m and 5m idle gaps',async()=>{
  const f=flow();
  let now=0;
