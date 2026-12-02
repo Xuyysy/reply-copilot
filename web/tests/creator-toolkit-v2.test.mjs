@@ -21,3 +21,15 @@ test("creator toolkit shares bilingual registry and updates across routes",()=>{
  assert.ok(footer.includes('href="/features/"'),"Footer retains feature discovery");
  assert.ok(read("pages/index.astro").includes('href="/features/"'),"Home retains feature discovery");
 });
+
+test("public product presentations omit release numbers and retain dated updates",()=>{
+ const home=read("pages/index.astro");
+ const cards=read("components/home/FeatureGrid.astro");
+ const updates=read("components/home/LatestUpdates.astro");
+ for(const source of [home,cards,updates]){
+  assert.doesNotMatch(source,/v\d+\.\d+\.\d+|updates\[0\]\.version|update\.version|feature\.since|toolkit-version/);
+ }
+ assert.ok(updates.includes("<time datetime={update.date}>"));
+ assert.ok(updates.includes("update.zh")&&updates.includes("update.en"));
+ assert.ok(read("data/features.ts").includes('version:"0.3.25"'),"keep internal release metadata");
+});

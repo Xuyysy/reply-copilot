@@ -3,7 +3,6 @@ import Base from "../layouts/Base.astro";
 import ProductDemo from "../components/home/ProductDemo.astro";
 import FeatureGrid from "../components/home/FeatureGrid.astro";
 import LatestUpdates from "../components/home/LatestUpdates.astro";
-import {updates} from "../data/features";
 ---
 <Base title="X 创作者智能增长工具箱" titleEn="Intelligent toolkit for X creators" description="发现值得回复的帖子、了解账号、生成 AI 回复，并探索互动势能。">
   <!-- First fold: product value; founder research remains a dedicated section. -->
@@ -12,7 +11,6 @@ import {updates} from "../data/features";
       <div class="momentum-v2-eyebrow">
         <span class="momentum-v2-pulse" aria-hidden="true"></span>
         <span>X REPLY HELPER / CREATOR TOOLKIT</span>
-        <a class="momentum-v2-pro" href="/changelog/">v{updates[0].version}</a>
       </div>
       <div class="momentum-v2-grid">
         <div class="momentum-v2-copy">
@@ -52,7 +50,7 @@ import {updates} from "../data/features";
         <div><span>02 / ENGAGE</span><strong data-zh="表达自己的观点">Engage in your voice</strong><small data-zh="可编辑 AI 回复草稿">Editable AI reply drafts</small></div>
         <div><span>03 / RELEASE</span><strong data-zh="为原创蓄势">Build momentum</strong><small data-zh="探索值得尝试的发布窗口">Explore promising publishing windows</small></div>
       </div>
-      <div class="momentum-v2-bottom-link"><span data-zh="创作者工具 × 原创增长研究">CREATOR TOOLING × ORIGINAL FRAMEWORK</span><a href="/changelog/" data-zh="查看版本更新 →">What's new →</a></div>
+      <div class="momentum-v2-bottom-link"><span data-zh="创作者工具 × 原创增长研究">CREATOR TOOLING × ORIGINAL FRAMEWORK</span><a href="/changelog/" data-zh="查看近期更新 →">What's new →</a></div>
     </div>
   </section>
   <section id="product-features" class="container toolkit-inner"><div class="eyebrow" data-zh="创作者工具箱">CREATOR TOOLKIT</div><h2 data-zh="用对工具，把时间留给创作。">The right tools for your creator workflow.</h2><p class="lead" data-zh="发现、判断、互动、蓄势。每项功能都可以独立使用。">Discover, understand, engage and build momentum. Use the tools that fit your workflow.</p><FeatureGrid/><a class="toolkit-card-link" href="/features/" data-zh="全部功能 →">All features →</a></section>

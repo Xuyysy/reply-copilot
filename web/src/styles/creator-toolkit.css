@@ -8,8 +8,7 @@
 .public-refresh .toolkit-wide {grid-column:span 2;}
 .public-refresh .toolkit-card-head {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .public-refresh .toolkit-icon {display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--xrh-pro-surface);color:var(--xrh-brand);font-size:20px;flex:none;}
-.public-refresh .toolkit-category,.public-refresh .toolkit-version {font-size:12px;font-weight:700;color:var(--xrh-muted);}
-.public-refresh .toolkit-version {margin-inline-start:auto;}
+.public-refresh .toolkit-category {font-size:12px;font-weight:700;color:var(--xrh-muted);}
 .public-refresh .toolkit-card h3 {font-size:1.35rem;margin:0;}
 .public-refresh .toolkit-card p,.public-refresh .toolkit-update p {font-size:14px;line-height:1.7;color:var(--xrh-muted);margin:0;}
 .public-refresh .toolkit-example {font-size:13px;font-weight:700;border-radius:10px;padding:12px;background:var(--xrh-pro-surface);color:var(--xrh-brand-text);overflow-wrap:anywhere;margin-top:auto;}

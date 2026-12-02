@@ -29,6 +29,7 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
   for (const route of routes) {
     await withMomentumBrowser(staticFixture(route), async ({ evaluate, call }) => {
       assert.equal(await evaluate("document.body.classList.contains('public-refresh')"), true, route+": public theme");
+      assert.equal(await evaluate('Array.from(document.querySelectorAll("main *,header *,footer *")).some(n=>n.children.length===0 && /\\bv?\\d+\\.\\d+\\.\\d+\\b/i.test(n.textContent||"") && getComputedStyle(n).display!=="none" && n.getClientRects().length>0)'),false,route+": no visible product version numbers");
       assert.equal(await evaluate('document.querySelectorAll(\'header a[href="/features/"]\').length'),0,route+": no duplicate feature entry in desktop or mobile navigation");
       assert.equal(await evaluate('document.querySelectorAll(\'footer a[href="/features/"]\').length'),1,route+": feature discovery remains in footer");
       for (const width of [320, 375, 768, 1280]) {

@@ -3,5 +3,5 @@ import {updates} from "../../data/features";
 const {limit=updates.length}=Astro.props;
 ---
 <div class="toolkit-updates">
- {updates.slice(0,limit).map(update=><article class="toolkit-update"><div><strong>v{update.version}</strong><time datetime={update.date}>{update.date}</time></div><p data-zh={update.zh}>{update.en}</p></article>)}
+ {updates.slice(0,limit).map(update=><article class="toolkit-update"><div><strong><time datetime={update.date}>{update.date}</time></strong></div><p data-zh={update.zh}>{update.en}</p></article>)}
 </div>
