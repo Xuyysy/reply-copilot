@@ -36,24 +36,32 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
    '退款状态记录（非额外扣次）' AS reason
    FROM subscription_orders o JOIN subscription_plan_versions pv ON pv.id=o.plan_version_id
    WHERE o.status='refunded' AND o.applied_at IS NOT NULL
-    AND o.updated_at>=? AND o.updated_at<?`
+    AND o.updated_at>=? AND o.updated_at<?`,
+  `SELECT 'display:'||d.id AS id,d.user_id,d.created_at AS occurred_at,d.quota_source AS source,
+   'display_'||d.event_type AS event_type,0 AS free_delta,0 AS paid_delta,0 AS subscription_delta,
+   NULL AS plan_code,NULL AS daily_limit,NULL AS day_index,NULL AS amount_fen,NULL AS order_status,d.request_id AS reference_id,
+   d.reason||' · '||d.surface||' · '||CASE WHEN d.consumed_at_report=1 THEN 'already_debited' ELSE 'not_debited_at_report' END AS reason
+   FROM ai_display_events d WHERE d.created_at>=? AND d.created_at<?`
  ];
  const VALID_SOURCES=['all','subscription','free','paid','mixed','unknown'];
  const CREDIT_SOURCE="CASE WHEN l.free_delta<>0 AND l.paid_delta<>0 THEN 'mixed' WHEN l.free_delta<>0 THEN 'free' WHEN l.paid_delta<>0 THEN 'paid' ELSE 'unknown' END";
  const BRANCHES=JOINED.map((sql,i)=>{
-   const alias=i===0?'l':i===1?'e':'o';
-   const at=i===0?'l.created_at':i===1?'e.created_at':i===2?'o.applied_at':'o.updated_at';
-   const prefix=['credit:','usage:','order:','refund:'][i];
+   const alias=i===4?'d':i===0?'l':i===1?'e':'o';
+   const at=i===4?'d.created_at':i===0?'l.created_at':i===1?'e.created_at':i===2?'o.applied_at':'o.updated_at';
+   const prefix=['credit:','usage:','order:','refund:','display:'][i];
    // JOIN users before LIMIT, not after: deleted/orphan users must never
    // truncate a page that used to include only valid user records.
    const joined=sql.replace(' FROM ', ',u.email FROM ')
        .replace(' WHERE ',` JOIN users u ON u.id=${alias}.user_id WHERE `);
-   return {sql:joined,alias,at,prefix,subscription:i!==0};
+   return {sql:joined,alias,at,prefix,subscription:i!==0&&i!==4,display:i===4};
  });
  return async function adminEntitlementActivity(request,env){
   await requireAdminSession(request,env);
   const p=new URL(request.url).searchParams;
   const source=p.get('source')||'all';
+  const includeDisplay=p.get('include_display')==='1',displayOnly=includeDisplay&&p.get('events')==='display';
+  const displayType=p.get('display_type')||'all';
+  if(!['all','displayed','not_displayed','fill_failed','confirmation_failed'].includes(displayType))throw new ApiFailure(400,'INVALID_FILTER','展示事件筛选无效。');
   if(!VALID_SOURCES.includes(source))throw new ApiFailure(400,'INVALID_FILTER','权益来源筛选无效。');
   const q=(p.get('q')||'').trim();
   if(q.length>120)throw new ApiFailure(400,'INVALID_FILTER','用户筛选过长。');
@@ -65,21 +73,24 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
   let cursorAt=null,cursorId=null;
   const cursor=p.get('cursor');
   if(cursor){
-   const match=/^([0-9]{1,15}):((?:credit|usage|order|refund):[A-Za-z0-9_-]{1,100})$/.exec(cursor);
+   const match=/^([0-9]{1,15}):((?:credit|usage|order|refund|display):[A-Za-z0-9_-]{1,100})$/.exec(cursor);
    if(!match)throw new ApiFailure(400,'INVALID_FILTER','分页游标无效。');
    cursorAt=Number(match[1]);cursorId=match[2];
    if(!Number.isSafeInteger(cursorAt)||cursorAt<from||cursorAt>=to)
     throw new ApiFailure(400,'INVALID_FILTER','分页时间无效。');
   }
   const limit=50;
-  const jobs=BRANCHES.filter(b=>source==='all'||(b.subscription?source==='subscription':source!=='subscription'))
+  const jobs=BRANCHES.filter(b=>b.display?includeDisplay:!displayOnly&&(source==='all'||(b.subscription?source==='subscription':source!=='subscription')))
    .map(b=>{
      const where=[],args=[from,to];
      if(q){
        where.push(q.includes('@')?'u.email=? COLLATE NOCASE':b.alias+'.user_id=?');
        args.push(q);
      }
-     if(!b.subscription&&source!=='all'){
+     if(b.display){
+       if(source!=='all'){where.push('d.quota_source=?');args.push(source);}
+       if(displayType!=='all'){where.push('d.event_type=?');args.push(displayType);}
+     }else if(!b.subscription&&source!=='all'){
        where.push('('+CREDIT_SOURCE+')=?');args.push(source);
      }
      if(cursorAt!==null){
@@ -93,7 +104,7 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
      args.push(limit+1);
      return {sql,args};
    });
-  // At most four bounded and independently filtered branches; do not
+  // At most five bounded and independently filtered branches; do not
   // materialize a lifetime cross-ledger UNION just to return one page.
   const pages=await Promise.all(jobs.map(j=>env.DB.prepare(j.sql).bind(...j.args).all()));
   const rows=pages.flatMap(page=>page.results||[]).sort((a,b)=>
