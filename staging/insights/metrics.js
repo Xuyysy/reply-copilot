@@ -1,3 +1,12 @@
+// The timestamp in a canonical X Snowflake is local evidence, not a network lookup.
+// Restrict fallback to modern-sized IDs and plausible non-future timestamps.
+export function postIdTime(id,now=Date.now()){
+ if(typeof id!=="string"||!/^\d{18,19}$/.test(id))return NaN;
+ try{const n=BigInt(id);if(n>=1n<<63n)return NaN;
+  const t=Number(n>>22n)+1288834974657;
+  return t>=Date.UTC(2011,0,1)&&t<=now+60000?t:NaN;
+ }catch{return NaN;}
+}
 // Derived, explainable metrics; never treat unavailable numbers as zero.
 export function parseCount(raw){
  if(typeof raw!=="string")return null;

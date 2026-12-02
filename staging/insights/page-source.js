@@ -17,8 +17,8 @@
   const row={handle:h,id:uid,following:agree(bool(r.following),bool(l.following),bool(v.following)),followsYou:agree(bool(r.followed_by),bool(l.followed_by),bool(v.followed_by)),followers:agree(num(n.followers),num(l.followers_count),num(v.followers_count)),followingCount:agree(num(n.following),num(l.friends_count),num(v.friends_count)),createdAt:agree(date(c.created_at),date(l.created_at),date(v.created_at))};
   return Object.keys(row).some(k=>!["handle","id"].includes(k)&&row[k]!==null)?row:null;
  }
- function tweet(v){if(!rec(v)||v.__typename!=="Tweet"||!rec(v.legacy))return null;const l=v.legacy,tid=agree(id(v.rest_id),id(l.id_str));if(!tid)return null;
-  return {id:tid,createdAt:date(l.created_at),views:num(v.views?.count),replies:num(l.reply_count),likes:num(l.favorite_count),reposts:num(l.retweet_count),bookmarks:num(l.bookmark_count)};
+ function tweet(v){if(!rec(v)||v.__typename!=="Tweet")return null;const l=v.legacy??{},c=v.counts??{},tid=agree(id(v.rest_id),id(l.id_str));if(!tid)return null;
+  return {id:tid,createdAt:agree(date(l.created_at),date(v.core?.created_at),date(v.created_at)),views:agree(num(v.views?.count),num(c.view_count)),replies:agree(num(l.reply_count),num(c.reply_count)),likes:agree(num(l.favorite_count),num(c.favorite_count)),reposts:agree(num(l.retweet_count),num(c.retweet_count)),bookmarks:agree(num(l.bookmark_count),num(c.bookmark_count))};
  }
  // Known public timeline wrappers only. No raw payloads leave this world.
  const keys=["data","user","user_result","user_results","result","results","tweet","tweet_results","tweetResult","core","timeline","timeline_v2","timelineV2","instructions","entries","entry","content","item","itemContent","items","moduleItems","home","home_timeline_urt","search_by_raw_query","search_timeline","threaded_conversation_with_injections_v2","tweets","legacy","retweeted_status_result","quoted_status_result"];
@@ -55,7 +55,7 @@
   },rows,invalid};
  }
  function ingest(value,g,who){
-  if(!valid(g,who))return;const u=collector(userFields,r=>r.handle),p=collector(postFields,r=>r.id);
+  if(replyBusy()||!valid(g,who))return;const u=collector(userFields,r=>r.handle),p=collector(postFields,r=>r.id);
   harvest(value,r=>{if(mode.accounts||mode.relationships)u.add(r);},r=>{if(mode.posts)p.add(r);});
   for(const key of u.invalid)users.delete(key);
   for(const [key,row] of u.rows)put(users,key,row);
@@ -66,13 +66,13 @@
   if(!valid(g,who)||!res.ok||!res.headers.get("content-type")?.includes("json")||Number(res.headers.get("content-length")||0)>MAX_BYTES)return;
   let reader;try{reader=res.clone().body?.getReader();if(!reader)return;const decoder=new TextDecoder();let body="",bytes=0;
    while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>MAX_BYTES||!valid(g,who)){void reader.cancel().catch(()=>{});return;}body+=decoder.decode(value,{stream:true});}
-   body+=decoder.decode();if(valid(g,who))ingest(JSON.parse(body),g,who);
+   body+=decoder.decode();if(!replyBusy()&&valid(g,who))ingest(JSON.parse(body),g,who);
   }catch{}finally{try{reader?.releaseLock();}catch{}}
  }
  function hook(){if(hooks)return;const fetch0=window.fetch,open0=XMLHttpRequest.prototype.open,send0=XMLHttpRequest.prototype.send;
   const f=function(...args){let who=null,g=generation;try{if(active&&match(args[0])){who=checkOwner();g=generation;}}catch{}const p=Reflect.apply(fetch0,this,args);if(who)void p.then(r=>readResponse(r,g,who),()=>{}).catch(()=>{});return p;};
   const o=function(...args){const result=Reflect.apply(open0,this,args);try{if(active&&match(args[1]))xhrMeta.set(this,true);else xhrMeta.delete(this);}catch{}return result;};
-  const s=function(...args){try{if(active&&xhrMeta.has(this)){const who=checkOwner(),g=generation;if(who)this.addEventListener("load",()=>{if(!valid(g,who)||this.status<200||this.status>=300)return;try{if((this.responseType===""||this.responseType==="text")&&this.responseText.length<=MAX_BYTES)ingest(JSON.parse(this.responseText),g,who);else if(this.responseType==="json")ingest(this.response,g,who);}catch{}},{once:true});}}catch{}return Reflect.apply(send0,this,args);};
+  const s=function(...args){try{if(active&&xhrMeta.has(this)){const who=checkOwner(),g=generation;if(who)this.addEventListener("load",()=>{if(replyBusy()||!valid(g,who)||this.status<200||this.status>=300)return;try{if((this.responseType===""||this.responseType==="text")&&this.responseText.length<=MAX_BYTES)ingest(JSON.parse(this.responseText),g,who);else if(this.responseType==="json")ingest(this.response,g,who);}catch{}},{once:true});}}catch{}return Reflect.apply(send0,this,args);};
   hooks={fetch0,open0,send0,f,o,s};window.fetch=f;XMLHttpRequest.prototype.open=o;XMLHttpRequest.prototype.send=s;
  }
  function unhook(){if(!hooks)return;const {fetch0,open0,send0,f,o,s}=hooks;if(window.fetch===f)window.fetch=fetch0;if(XMLHttpRequest.prototype.open===o)XMLHttpRequest.prototype.open=open0;if(XMLHttpRequest.prototype.send===s)XMLHttpRequest.prototype.send=send0;hooks=null;xhrMeta=new WeakMap();}
@@ -84,7 +84,12 @@
   const addU=r=>{if(wanted.has(r.handle))u.add(r);},addP=r=>{if(postIds.has(r.id))p.add(r);};
   const inspect=v=>harvest(v,addU,addP,120,true);
   function relay(env){if(!rec(env)||typeof env.getStore!=="function"||records<=0)return;try{const src=env.getStore()?.getSource?.();if(!src||sources.has(src))return;sources.add(src);const ids=src.getRecordIDs?.();if(!Array.isArray(ids))return;const linked=v=>rec(v)&&typeof v.__ref==="string"?src.get(v.__ref):v;
-   for(const key of ids){if(records--<=0)break;if(typeof key!=="string")continue;const r=src.get(key);if(r?.__typename!=="User")continue;const row=user({__typename:"User",rest_id:r.rest_id,id_str:r.id_str,core:linked(r.core),legacy:linked(r.legacy),relationship_counts:linked(r.relationship_counts),relationship_perspectives:linked(r.relationship_perspectives)},key.match(/^(?:user:)?(\d+)$/i)?.[1]??null,true);if(row)addU(row);}
+   for(const key of ids){if(records--<=0)break;if(typeof key!=="string")continue;const r=src.get(key);
+    if(r?.__typename==="Tweet"&&mode.posts&&postIds.has(id(r.rest_id))){
+     const row=tweet({...r,core:linked(r.core),legacy:linked(r.legacy),views:linked(r.views),counts:linked(r.counts)});
+     if(row)addP(row);continue;
+    }
+    if(r?.__typename!=="User"||!wanted.size)continue;const row=user({__typename:"User",rest_id:r.rest_id,id_str:r.id_str,core:linked(r.core),legacy:linked(r.legacy),relationship_counts:linked(r.relationship_counts),relationship_perspectives:linked(r.relationship_perspectives)},key.match(/^(?:user:)?(\d+)$/i)?.[1]??null,true);if(row)addU(row);}
   }catch{}}
   function fiber(v){for(let i=0;i<14&&rec(v)&&nodes>0&&!seen.has(v);i++,v=v.return){seen.add(v);nodes--;inspect(v.memoizedProps);let h=v.memoizedState;for(let j=0;j<12&&rec(h);j++,h=h.next){const state=h.memoizedState;if(rec(state?.snapshot)){inspect(state.snapshot.data);relay(state.environment);}}}}
   for(const root of [...document.querySelectorAll('article,[data-testid="UserCell"],[data-testid="HoverCard"],[data-testid="UserName"]')].slice(0,80)){
@@ -96,7 +101,8 @@
   return {u:u.rows,p:p.rows,invalid:u.invalid};
  }
  const select=(map,keys)=>[...keys].map(k=>map.get(k)).filter(Boolean);
- function publish(m){const who=checkOwner();if(!who||m.owner!==who)return;
+ function replyBusy(){return location.pathname==="/compose/post"||Boolean(document.querySelector('[role="dialog"] [data-media-upload-dropzone] form,[role="dialog"] [data-testid="tweetTextarea_0"],[role="dialog"] [contenteditable="true"][role="textbox"]'));}
+ function publish(m){if(replyBusy())return;const who=checkOwner();if(!who||m.owner!==who)return;
   const now=Date.now();if(now-lastQuery<500)return;lastQuery=now;trim(users);trim(posts);
   const wanted=new Set(m.handles.slice(0,150).map(handle).filter(Boolean)),ids=new Set(m.ids.slice(0,150).map(id).filter(Boolean));
   // After account switch, ignore potentially stale component store for this page.
