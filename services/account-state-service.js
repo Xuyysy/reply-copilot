@@ -11,8 +11,10 @@ export class AccountStateService {
     return this.pending;
   }
   invalidate() { this.cached = null; this.cachedAt = 0; this.cachedToken = null; }
-  async getOwnerId() {
-    const token=await this.client.token();
+  async getOwnerId(expectedToken) {
+    // Only the trusted coordinator supplies a freshly read token snapshot.
+    // It rechecks the live token before registering/sending the generation.
+    const token=expectedToken===undefined?await this.client.token():expectedToken;
     if(!token)return null;
     if(this.cachedToken===token&&this.cached&&Date.now()-this.cachedAt<30000)return this.cached.user?.userId||null;
     const state=await this.getState({force:true});

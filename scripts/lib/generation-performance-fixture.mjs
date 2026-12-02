@@ -15,7 +15,8 @@ export async function generationFixture({sourceRoot,scenario='english-short',opt
  const {executeAiGeneration}=await import(pathToFileURL(path.join(sourceRoot,'api/src/ai-generation-flow.js')).href);
  const {buildPrompts}=await import(pathToFileURL(path.join(sourceRoot,'prompts/prompt-builder.js')).href);
  const timers=new Set(),listeners={},observerCallbacks=[],calls={generations:0,acks:0,debits:0,insertions:0},saved={},sessionValues={generationPerformanceEnabled:options.diagnostics!==false};
- const apiTimings=[],paths=[],marks={},times={},outputs=[],providerBodies=[];let nowEditor=null,closed=false;
+ const apiTimings=[],paths=[],marks={},times={},outputs=[],providerBodies=[],displayEvents=[],debitIds=new Set(),generatedPosts=[];let nowEditor=null,closed=false,opened=false,selectedPost='123456';
+ const visibleFile=path.join(sourceRoot,'utils/visible-reply.js'),visibleProtocol=existsSync(visibleFile);
  const start=performance.now(),at=()=>performance.now()-start;
  const timed=fn=>(callback,ms,...args)=>{const id=fn(callback,ms,...args);timers.add(id);id.unref?.();return id;};
  const event=()=>({addListener(fn){this.listener=fn;},removeListener(){}});
@@ -51,12 +52,22 @@ export async function generationFixture({sourceRoot,scenario='english-short',opt
   if(p==='/v1/ai/requests/active'||/^\/v1\/ai\/requests\/[^/]+$/.test(p))return Response.json({state:'missing'});
   const body=JSON.parse(init.body||'{}');
   if(p==='/v1/ai/generate'){
+   generatedPosts.push({requestId:body.requestId,url:body.post.url});
    const prompts=buildPrompts({postContext:body.post,voiceProfile:body.voiceProfile,recentHistory:body.recentHistory,styleStats:body.styleStats,replyStyle:body.replyStyle});
-   const generated=await executeAiGeneration({reserve:async()=>{marks.reserve_start=at();await sleep(4);marks.reserved=at();return {kind:'reserved'};},provider:()=>requestConfiguredModel({config:{provider:'qwen',protocol:'openai_chat',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',modelId:'fixture-model',timeoutMs:5000,maxOutputTokens:1200,options:{}},apiKey:'fixture-only-key',system:prompts.system,user:prompts.user,inputRateMicroUsdPerMillion:100000,outputRateMicroUsdPerMillion:100000,reservedCostMicroUsd:5000,fetchImpl:async(_url,providerInit)=>{calls.generations++;marks.model_start=at();providerBodies.push(JSON.parse(providerInit.body));if(options.onGenerating)options.onGenerating();if(options.closeDuringGeneration)closeComposer();if(options.draftDuringGeneration){nowEditor.text='User draft';nowEditor.inputListener?.();}await sleep(35);marks.model_end=at();return Response.json({choices:[{finish_reason:'stop',message:{content:options.invalidOutput?'{}':output}}],usage:{prompt_tokens:979,completion_tokens:149}});}}),validate:()=>{},finish:async()=>{await sleep(4);marks.stored=at();}});
+   const generated=await executeAiGeneration({reserve:async()=>{marks.reserve_start=at();await sleep(4);marks.reserved=at();return {kind:'reserved'};},provider:()=>requestConfiguredModel({config:{provider:'qwen',protocol:'openai_chat',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',modelId:'fixture-model',timeoutMs:5000,maxOutputTokens:1200,options:{}},apiKey:'fixture-only-key',system:prompts.system,user:prompts.user,inputRateMicroUsdPerMillion:100000,outputRateMicroUsdPerMillion:100000,reservedCostMicroUsd:5000,fetchImpl:async(_url,providerInit)=>{calls.generations++;marks.model_start=at();providerBodies.push(JSON.parse(providerInit.body));if(options.onGenerating)options.onGenerating();if(options.switchDuringGeneration&&calls.generations===1)switchPost();if(options.closeDuringGeneration)closeComposer();if(options.draftDuringGeneration){nowEditor.text='User draft';nowEditor.inputListener?.();}await sleep(35);marks.model_end=at();return Response.json({choices:[{finish_reason:'stop',message:{content:options.invalidOutput?'{}':output}}],usage:{prompt_tokens:979,completion_tokens:149}});}}),validate:()=>{},finish:async()=>{await sleep(4);marks.stored=at();}});
    if(generated.kind==='failed')return Response.json({code:'AI_PROVIDER_UNAVAILABLE',message:'Fixture provider failure'},{status:503});
    return Response.json({raw:generated.raw,quota:{totalRemaining:200-calls.debits}});
   }
-  if(p.endsWith('/delivered')){calls.acks++;marks.ack_start=at();await sleep(12);if(options.ackLost)return Response.json({code:'DELIVERY_CONFIRMATION_PENDING',message:'Fixture ACK unavailable'},{status:503});if(!calls.debits)calls.debits=1;marks.ack_end=at();return Response.json({ok:true,quota:{totalRemaining:199}});}
+  if(p.endsWith('/display-outcome')){
+   displayEvents.push(body);
+   if(body.eventType!=='displayed')return Response.json({ok:true,released:body.eventType==='not_displayed'&&body.reason!=='panel_hidden'});
+   paths.push(p);
+  }
+  if(p.endsWith('/delivered')||p.endsWith('/display-outcome')){
+   calls.acks++;marks.ack_start=at();await sleep(options.ackDelayMs??12);
+   if(options.ackLost)return Response.json({code:'DELIVERY_CONFIRMATION_PENDING',message:'Fixture ACK unavailable'},{status:503});
+   debitIds.add(body.requestId);calls.debits=debitIds.size;marks.ack_end=at();return Response.json({ok:true,quota:{totalRemaining:200-calls.debits}});
+  }
   throw Error('Unmocked API path');
  };
  const fetchApi=async(url,init)=>{const begin=at(),path=new URL(url).pathname;try{return await routeApi(url,init);}finally{apiTimings.push({path,durationMs:at()-begin});}};
@@ -65,23 +76,33 @@ export async function generationFixture({sourceRoot,scenario='english-short',opt
  const background=vm.createContext({...common});vm.runInContext(bundles.get(sourceRoot),background);
  const backgroundListener=chrome.runtime.onMessage.listener;
  const control={closest:selector=>selector==='article'?{}:null};
- const editor={isConnected:true,text:'',parentElement:{isConnected:true},addEventListener(_name,fn){this.inputListener=fn;},removeEventListener(){}};nowEditor=editor;
+ const rect=()=>({left:10,top:10,right:200,bottom:100});
+ const editor={isConnected:true,text:'',getBoundingClientRect:rect,parentElement:{isConnected:true},addEventListener(_name,fn){this.inputListener=fn;},removeEventListener(){}};nowEditor=editor;
  const document={body:{},visibilityState:'visible',activeElement:editor,hasFocus:()=>true,addEventListener(name,fn){listeners[name]=fn;},removeEventListener(){}};
  let appliedResolve;const applied=new Promise(r=>appliedResolve=r);
- const assistant={host:{isConnected:true,remove(){this.isConnected=false;},contains:()=>false},setStatus(message){outputs.push(message);},showAccount(){},showReady(){},showLoading(){},setAccountLabel(){},showResult(){marks.candidates=at();},showApplied(){marks.verified=at();appliedResolve();},showRetry(){},close(){this.host.remove();}};
- const api={replyDetector:{findReplyControl:()=>control},postExtractor:{extractPost:()=>({ok:true,statusId:'123456',sourceText,sourceUrl:'https://x.com/fixture/status/123456'})},composerAssociation:{capturePost:x=>x,baseline:()=>({baselineModalCount:closed?0:1,visibleReplyEditorCount:closed?0:1}),snapshot:()=>({editors:closed?[]:[{editor}],visibleDialogCount:closed?0:1}),create:()=>({interrupt(){},evaluate:()=>closed?{state:'rejected',reason:'editor_replaced_or_closed'}:{state:'bound',editor}})},composerAdapter:{hasContent:e=>!!e?.text,focusEmpty:e=>!e.text,readText:e=>e.text,insertOnce(e,_id,candidate,valid){if(!valid())return false;calls.insertions++;e.text=candidate;marks.insert=at();e.inputListener?.();return true;}},inlineAssistant:{mount:()=>assistant}};
+ const mountAssistant=()=>({host:{isConnected:true,remove(){this.isConnected=false;},contains:()=>false},setStatus(message){outputs.push(message);},showAccount(){},showReady(){},showLoading(){},setAccountLabel(){},showResult(){marks.candidates=at();this.candidate=true;},hasVisibleReply(){return this.host.isConnected&&this.candidate===true&&document.visibilityState==='visible'&&!options.hideCandidates;},showApplied(){marks.verified=at();appliedResolve();},showRetry(){},close(){this.host.remove();}});
+ const api={replyDetector:{findReplyControl:()=>control},postExtractor:{extractPost:()=>({ok:true,statusId:selectedPost,sourceText:selectedPost==='123456'?sourceText:'A different verified post',sourceUrl:'https://x.com/fixture/status/'+selectedPost})},composerAssociation:{capturePost:x=>x,baseline:()=>({baselineModalCount:closed||!opened?0:1,visibleReplyEditorCount:closed||!opened?0:1}),snapshot:()=>({editors:closed?[]:[{editor}],visibleDialogCount:closed?0:1}),create:()=>({interrupt(){},evaluate:()=>closed?{state:'rejected',reason:'editor_replaced_or_closed'}:{state:'bound',editor}})},composerAdapter:{hasContent:e=>!!e?.text,focusEmpty:e=>!e.text,readText:e=>e.text,insertOnce(e,_id,candidate,valid){if(!valid())return false;calls.insertions++;e.text=candidate;marks.insert=at();e.inputListener?.();return true;}},inlineAssistant:{mount:mountAssistant}};
  const contentChrome={runtime:{id:chrome.runtime.id,onMessage:event(),sendMessage:message=>new Promise(resolve=>{const returned=backgroundListener(message,{id:chrome.runtime.id,url:'https://x.com/home',frameId:0,tab:{id:1}},response=>{if(message.type==='REPLY_COPILOT_GENERATE')marks.background_return=at();resolve(response);});if(returned===false)resolve(null);})}};
- const content=vm.createContext({...common,chrome:contentChrome,document,location:{href:'https://x.com/home'},window:{addEventListener(){},removeEventListener(){}},MutationObserver:class{constructor(callback){observerCallbacks.push(callback);}observe(){}disconnect(){}},ZaneReplyCopilotContent:api});
+ const content=vm.createContext({...common,chrome:contentChrome,document,innerWidth:1280,innerHeight:800,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1',overflowX:'visible',overflowY:'visible'}),requestAnimationFrame:cb=>setTimeout(cb,1),cancelAnimationFrame:clearTimeout,location:{href:'https://x.com/home'},window:{addEventListener(){},removeEventListener(){}},MutationObserver:class{constructor(callback){observerCallbacks.push(callback);}observe(){}disconnect(){}},ZaneReplyCopilotContent:api});
  const perfFile=path.join(sourceRoot,'utils/generation-performance.js');if(existsSync(perfFile))vm.runInContext(readFileSync(perfFile,'utf8'),content);
+ if(visibleProtocol)vm.runInContext(readFileSync(visibleFile,'utf8'),content);
  vm.runInContext(readFileSync(path.join(sourceRoot,'content/content-script.js'),'utf8'),content);
  function closeComposer(){closed=true;editor.isConnected=false;observerCallbacks.forEach(fn=>fn([]));}
+ function clickReply(){listeners.pointerdown({isTrusted:true,type:'pointerdown',target:control});opened=true;listeners.click({isTrusted:true,type:'click',target:control});}
+ function switchPost(){selectedPost='123457';clickReply();}
  try{
   // Wait for diagnostics opt-in to load. No preflight/account warm-up.
   await sleep(10);
   if(options.warmAccount)await contentChrome.runtime.sendMessage({type:'REPLY_COPILOT_ACCOUNT_STATE'});
   const clickAt=at();marks.click=clickAt;
-  listeners.pointerdown({isTrusted:true,type:'pointerdown',target:control});listeners.click({isTrusted:true,type:'click',target:control});
-  if(options.waitForFailure){await sleep(250);}else await Promise.race([applied,sleep(options.deadlineMs||1000).then(()=>{throw Error('Fixture did not apply: '+outputs.join(';'));})]);
-  return {scenario,calls,momentumOutboxCount:Object.keys(saved).filter(k=>k.startsWith("creatorMomentumDelivery:")).length,requestPaths:paths,apiTimings,elapsedMs:marks.verified==null?null:marks.verified-clickAt,marks:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v-clickAt])),dns:times.dns_A+times.dns_AAAA,report:content.replyCopilotPerformanceReport?.(),messages:outputs,promptHashes:providerBodies.map(body=>createHash('sha256').update(JSON.stringify(body)).digest('hex'))};
+  clickReply();
+  if(options.waitForFailure){await sleep(450);}else await Promise.race([applied,sleep(options.deadlineMs||1000).then(()=>{throw Error('Fixture did not apply: '+outputs.join(';'));})]);
+  // A visible receipt is deliberately off the editor critical path; the test
+  // still observes settlement independently before reading final balances.
+  if(visibleProtocol&&!options.waitForFailure){
+   const until=performance.now()+1500;
+   while(!options.ackLost&&Object.keys(saved).filter(k=>k.startsWith("creatorMomentumDelivery:")).length===0&&performance.now()<until)await sleep(5);
+  }
+  return {scenario,calls,visibleProtocol,displayEvents,generatedPosts,editorText:editor.text,momentumOutboxCount:Object.keys(saved).filter(k=>k.startsWith("creatorMomentumDelivery:")).length,requestPaths:paths,apiTimings,elapsedMs:marks.verified==null?null:marks.verified-clickAt,marks:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v-clickAt])),dns:times.dns_A+times.dns_AAAA,report:content.replyCopilotPerformanceReport?.(),messages:outputs,promptHashes:providerBodies.map(body=>createHash('sha256').update(JSON.stringify(body)).digest('hex'))};
  }finally{for(const timer of timers){clearTimeout(timer);clearInterval(timer);}globalThis.fetch=originalFetch;}
 }

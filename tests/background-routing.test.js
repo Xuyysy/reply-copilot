@@ -31,7 +31,7 @@ test("background returns AI draft even when saving local history fails", async (
   const response = await new Promise((resolve) => chrome.runtime.onMessage.listener({ type: "REPLY_COPILOT_GENERATE", requestId: crypto.randomUUID(), sourceText: "这是一个帖子", sourceUrl: "https://x.com/example/status/123456" }, { id: "test-extension", url: "https://x.com/home" }, resolve));
   assert.equal(response.ok, true);
   assert.equal(response.result.replies.natural, "A casual thought.");
-  assert.match(response.accountLabel, /剩余 199 次/);
+  assert.match(response.accountLabel, /剩余 200 次/); // no visible receipt, no debit
 });
 
 test("foreground top-frame local warm heartbeat cannot spend credits or call hosted endpoints",async()=>{
