@@ -5,21 +5,21 @@ import { readFileSync } from "node:fs";
 const read = file => readFileSync(file, "utf8");
 const home = read("web/src/pages/index.astro");
 
-test("creator toolkit preview leads the homepage and original theory remains ahead of pricing", () => {
+test("AI reply and Momentum lead the homepage; supporting tools and pricing follow", () => {
   const a = home.indexOf('id="creator-momentum"');
   const features = home.indexOf('id="product-features"');
   const b = home.indexOf('id="reply-assistant"');
   const research = home.indexOf('id="momentum-framework"');
   const c = home.indexOf('id="home-subscriptions"');
-  assert.ok(a >= 0 && a < features && features < b && b < research && research < c);
+  assert.ok(a >= 0 && a < b && b < research && research < features && features < c);
   for (const token of ["<ProductDemo/>", "data-reply-assistant-cta"]) {
-    assert.ok(home.slice(a,features).includes(token), token);
+    assert.ok(home.slice(a,b).includes(token), token);
   }
   const demo = read("web/src/components/home/ProductDemo.astro");
-  for (const token of ["toolkit-signal","toolkit-insight","toolkit-draft","虚构示例","由你确认发送"]) {
+  for (const token of ["toolkit-ai-panel","toolkit-momentum-panel","toolkit-draft","虚构示例","由你确认发送"]) {
     assert.ok(demo.includes(token), token);
   }
-  for (const token of ["<FeatureGrid/>","momentum-curve",'data-site-text="homeTitle"',"data-account-cta"]) {
+  for (const token of ['<FeatureGrid tier="support"/>',"momentum-curve",'data-site-text="homeTitle"',"data-account-cta"]) {
     assert.ok(home.includes(token), token);
   }
 });

@@ -52,16 +52,16 @@ test("home preserves dynamic account, package, CMS and bilingual momentum story"
   assert.match(home, /role="img"/);
 });
 
-test("toolkit-first homepage preserves founder research, account CTA, pricing and feature registry", () => {
+test("core-first homepage preserves founder research, account CTA, pricing and feature registry", () => {
   const firstFold = home.indexOf('<section id="creator-momentum" class="momentum-v2-landing"');
   const features = home.indexOf('id="product-features"');
   const reply = home.indexOf('id="reply-assistant"');
   const research = home.indexOf('id="momentum-framework"');
-  assert.ok(firstFold>0&&firstFold<features&&features<reply&&reply<research);
-  assert.ok(home.slice(firstFold,features).includes("<ProductDemo/>"));
-  assert.match(home.slice(firstFold,features), /data-reply-assistant-cta/);
-  assert.match(home.slice(firstFold,features), /href="#product-features"/);
-  assert.ok(home.includes("<FeatureGrid/>"));
+  assert.ok(firstFold>0&&firstFold<reply&&reply<research&&research<features);
+  assert.ok(home.slice(firstFold,reply).includes("<ProductDemo/>"));
+  assert.match(home.slice(firstFold,reply), /data-reply-assistant-cta/);
+  assert.match(home.slice(firstFold,reply), /href="#momentum-framework"/);
+  assert.ok(home.includes('<FeatureGrid tier="support"/>'));
   assert.ok(home.includes("<LatestUpdates limit={2}/>"));
   assert.match(home, /data-account-cta/);
   assert.match(home, /renderFeaturedPackages/);
@@ -72,7 +72,7 @@ test("toolkit-first homepage preserves founder research, account CTA, pricing an
   assert.ok(layout.includes('href="/changelog/"'));
   const demo=read("web/src/components/home/ProductDemo.astro");
   assert.match(demo,/虚构示例/);
-  assert.ok(demo.includes("↔ 🔥⚡ 216/m"));
+  assert.ok(demo.includes('data-demo-core="ai-reply"')&&demo.includes('data-demo-core="creator-momentum"'));
   assert.match(demo,/由你确认发送/);
   assert.ok(read("web/src/styles/creator-toolkit.css").includes(".public-refresh .toolkit-grid"));
 });

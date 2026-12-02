@@ -49,8 +49,19 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       }
       if (route === "index") {
         assert.equal(await evaluate('Boolean(document.querySelector("#creator-momentum .toolkit-demo") && document.querySelector("#momentum-framework .momentum-curve"))'), true);
-        assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),4);
+        assert.equal(await evaluate('document.querySelectorAll("#product-features [data-feature]").length'),2);
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-core]").length'),2);
+        assert.equal(await evaluate('document.querySelectorAll("#creator-momentum [data-demo-support]").length'),0);
+        assert.equal(await evaluate('document.querySelector("#momentum-framework").compareDocumentPosition(document.querySelector("#product-features")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
         assert.match(await evaluate('document.querySelector(".momentum-signature").dataset.zh'), /互动是蓄势/);
+      }
+      if (route === "features") {
+        assert.equal(await evaluate('document.querySelectorAll("[data-tier=core] [data-feature]").length'),2);
+        assert.equal(await evaluate('document.querySelectorAll("[data-tier=support] [data-feature]").length'),2);
+        assert.equal(await evaluate('document.querySelector("[data-tier=core]").compareDocumentPosition(document.querySelector("[data-tier=support]")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
+      }
+      if (route.startsWith("features/")) {
+        assert.equal(await evaluate('document.querySelector(".toolkit-demo").dataset.demoMode'),route.split("/")[1]);
       }
       if (route === "faq") {
         assert.equal(await evaluate("document.querySelectorAll('.public-faq-item').length"), 4);
