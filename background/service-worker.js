@@ -338,9 +338,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(sample) sample.durations.background_total=sample.elapsedMs;
         sendResponse({ ok: true, result, accountLabel, ...(sample ? {performance:sample} : {}) });
       } catch (error) {
-        if (!controller.signal.aborted){
-          void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
-          void deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:"not_displayed",reason:"generation_error",surface:"none"}).then(value=>{if(value?.released)accountStates.invalidate();},()=>{});
+        if (!controller.signal.aborted)void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
+        // Even an aborted request can have reached the server before its local fetch failed.
+        if(activeRequests.get(message.requestId)===controller){
+          void deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:"not_displayed",reason:controller.signal.aborted?"user_cancelled":"generation_error",surface:"none"}).then(value=>{if(value?.released)accountStates.invalidate();},()=>{});
         }
         const sample = trace.snapshot(controller.signal.aborted ? "cancelled" : "failed");
         if(sample) sample.durations.background_total=sample.elapsedMs;

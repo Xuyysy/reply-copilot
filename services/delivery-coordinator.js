@@ -293,8 +293,9 @@ export class DeliveryCoordinator {
       const index=pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock());
       const row=index.find(r=>r.ownerId===ownerId&&r.input.requestId===id);
       if(!row)return outcome;
-      const saved=row.outcome;
-      const next=saved?.eventType==='displayed'||terminalOutcome(saved)?saved:outcome;
+      const saved=row.outcome, staged=this.outcomeIntents.get(outcomeKey(ownerId,id));
+      // A failed storage write cannot turn previously observed display into a cancellation.
+      const next=saved?.eventType==='displayed'?saved:staged?.eventType==='displayed'?staged:terminalOutcome(saved)?saved:terminalOutcome(staged)?staged:outcome;
       this.outcomeIntents.set(outcomeKey(ownerId,id),next);
       const updated={...row,outcome:next};
       const latest=data[PENDING]?.ownerId===ownerId&&data[PENDING]?.input?.requestId===id;
