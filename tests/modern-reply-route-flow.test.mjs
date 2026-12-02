@@ -15,7 +15,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 test('real Chromium trusted click through content script, portal, generation and controlled textarea', {timeout:90000}, async()=>{
   const dir=mkdtempSync(path.join(tmpdir(),'xrh-modern-flow-'));
   const browser=process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  const code=['utils/generation-performance.js','content/post-extractor.js','content/reply-detector.js','content/composer-adapter.js','content/composer-association.js','content/inline-assistant.js','content/content-script.js'].map(read).join('\n');
+  const code=['utils/generation-performance.js','utils/visible-reply.js','content/post-extractor.js','content/reply-detector.js','content/composer-adapter.js','content/composer-association.js','content/inline-assistant.js','content/content-script.js'].map(read).join('\n');
   const setup=()=>{
     const mode=new URL(location.href).searchParams.get('case');
     const source=mode.startsWith('quote-only')?'Synthetic quoted content':'Synthetic modern original';
@@ -171,6 +171,39 @@ test('real Chromium trusted click through content script, portal, generation and
         assert.equal(state.inputs,mode==='late-draft'?1:0,mode);
       }
     }
+    // Actual trusted CDP gesture for B while A's provider promise and native
+    // editor are both live. B must show its own candidate, never type in A.
+    await open('good',true);
+    await evalIn(`(()=>{
+      const wrapper=document.createElement('div');wrapper.setAttribute('role','link');
+      wrapper.setAttribute('data-href','/fixture/status/404');
+      wrapper.style.cssText='position:fixed;top:420px;left:20px;z-index:101;background:white';
+      wrapper.innerHTML='<a aria-hidden="true" href="/fixture/status/404" style="display:none"></a><article><div dir="auto" class="whitespace-pre-wrap">Second independent original</div><div data-engagement-action="reply"><a id="replyB" href="/compose/post?in_reply_to=404" aria-label="0 Replies. Reply" style="display:inline-block;padding:16px">Reply B</a></div></article>';
+      document.body.append(wrapper);
+      wrapper.querySelector('#replyB').addEventListener('click',e=>{e.preventDefault();fixture.secondTrusted=e.isTrusted;history.pushState({},'', '/compose/post?in_reply_to=404')});
+    })()`);
+    const ptB=await evalIn('(()=>{const r=document.querySelector("#replyB").getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()');
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...ptB,button:'left',clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...ptB,button:'left',clickCount:1});
+    await until(()=>evalIn('fixture.pending.length===2'),'independent B generate');
+    const requests=await evalIn('fixture.requests.filter(m=>m.type==="REPLY_COPILOT_GENERATE")');
+    assert.equal(await evalIn('fixture.secondTrusted'),true);
+    assert.notEqual(requests[0].requestId,requests[1].requestId);
+    assert.equal(requests[1].sourceUrl,'https://x.com/fixture/status/404');
+    assert.equal(requests[1].sourceText,'Second independent original');
+    // B finishes first; old A arrives afterwards, and must never replace B.
+    await evalIn(`fixture.pending.pop()({ok:true,result:{recommendation:'reply',defaultStyle:'natural',replies:{natural:'B only candidate'}}});`);
+    await until(()=>evalIn('document.querySelector("[data-zane-reply-copilot]")?.shadowRoot?.querySelector(".reply")?.textContent==="B only candidate"'),'visible B');
+    await evalIn(`fixture.pending.shift()({ok:true,result:{recommendation:'reply',defaultStyle:'natural',replies:{natural:'Late A candidate'}}});`);
+    await until(()=>evalIn('fixture.requests.some(m=>m.type==="REPLY_COPILOT_DISPLAY_OUTCOME"&&m.eventType==="displayed"&&m.requestId===fixture.requests.filter(m=>m.type==="REPLY_COPILOT_GENERATE")[1].requestId)'),'B display receipt');
+    await wait(120);
+    const switched=await evalIn('fixture.result()');
+    assert.equal(switched.inputs,0);assert.equal(switched.submits,0);assert.equal(switched.value,'');
+    assert.match(switched.status,/仅可复制/);
+    assert.equal(await evalIn('document.querySelector("[data-zane-reply-copilot]")?.shadowRoot?.querySelector(".reply")?.textContent'),'B only candidate');
+    const receipts=await evalIn('fixture.requests.filter(m=>m.type==="REPLY_COPILOT_DISPLAY_OUTCOME")');
+    assert.ok(receipts.some(m=>m.requestId===requests[0].requestId&&m.eventType==='not_displayed'));
+    assert.ok(!receipts.some(m=>m.requestId===requests[0].requestId&&m.eventType==='displayed'));
     assert.deepEqual(errors,[]);
   }finally{
     try{await call('Browser.close',{},null)}catch{}child.kill();await wait(120);rmSync(dir,{recursive:true,force:true});
