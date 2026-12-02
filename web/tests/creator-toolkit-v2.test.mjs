@@ -1,15 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,existsSync} from "node:fs";
 const read=p=>readFileSync(new URL("../src/"+p,import.meta.url),"utf8");
-test("creator toolkit shares bilingual registry and updates across routes",()=>{
+test("creator toolkit shares bilingual registry across routes",()=>{
  const data=read("data/features.ts");
  assert.deepEqual([...data.matchAll(/slug:"([^"]+)"/g)].map(m=>m[1]),["ai-reply","creator-momentum","account-insights","post-insights"]);
  assert.match(data,/version:"0.3.25"/);
  assert.ok(read("components/home/FeatureGrid.astro").includes("features.filter"));
  assert.ok(read("pages/features/[slug].astro").includes("getStaticPaths"));
  assert.ok(read("pages/features/index.astro").includes("<FeatureGrid/>"));
- assert.ok(read("pages/changelog.astro").includes("<LatestUpdates/>"));
  assert.match(read("pages/guide.astro"),/insights-guide/);
  assert.match(read("pages/faq.astro"),/洞察功能常见问题/);
  assert.match(read("pages/privacy.astro"),/不将这些洞察数据上传至服务器/);
@@ -22,15 +21,13 @@ test("creator toolkit shares bilingual registry and updates across routes",()=>{
  assert.ok(read("pages/index.astro").includes('href="/features/"'),"Home retains feature discovery");
 });
 
-test("public product presentations omit release numbers and retain dated updates",()=>{
- const home=read("pages/index.astro");
- const cards=read("components/home/FeatureGrid.astro");
- const updates=read("components/home/LatestUpdates.astro");
- for(const source of [home,cards,updates]){
-  assert.doesNotMatch(source,/v\d+\.\d+\.\d+|updates\[0\]\.version|update\.version|feature\.since|toolkit-version/);
+test("public product pages omit release numbers, update feeds and changelog links",()=>{
+ const files=["pages/index.astro","layouts/Base.astro","components/home/FeatureGrid.astro","components/home/ProductDemo.astro","components/home/FloatingReplyPreview.astro","pages/features/index.astro","pages/features/[slug].astro","pages/guide.astro","pages/faq.astro","pages/pricing.astro"];
+ for(const path of files){
+  assert.doesNotMatch(read(path),/v\d+\.\d+\.\d+|updates\[0\]\.version|update\.version|feature\.since|toolkit-version|LatestUpdates|href=["']\/changelog\/?["']|近期更新|更新日志|查看版本更新|Recent updates|Full changelog|Product changelog|WHAT'S NEW/i,path);
  }
- assert.ok(updates.includes("<time datetime={update.date}>"));
- assert.ok(updates.includes("update.zh")&&updates.includes("update.en"));
+ assert.ok(!existsSync(new URL("../src/pages/changelog.astro",import.meta.url)));
+ assert.ok(!existsSync(new URL("../src/components/home/LatestUpdates.astro",import.meta.url)));
  assert.ok(read("data/features.ts").includes('version:"0.3.25"'),"keep internal release metadata");
 });
 

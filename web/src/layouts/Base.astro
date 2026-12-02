@@ -57,7 +57,6 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
             </summary>
             <nav class="mobile-nav-list" aria-label="Mobile navigation">
               <a href="/" data-zh="首页">Home</a>
-              <a href="/changelog/" data-zh="更新日志">Changelog</a>
               <a href="/partners" data-zh="推广合伙人" aria-current={/^\/partners\/?$/.test(Astro.url.pathname)?"page":undefined}>Partners</a>
               <a href="/momentum-terminal" data-zh="势能分析">Momentum Analytics</a>
               <a data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install extension</span></a>
@@ -81,7 +80,6 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
         <span>© {new Date().getFullYear()} x-Reply-Helper · <span data-site-text="footerText" data-zh="AI 回复 × 互动势能 · 由你决定如何互动">AI replies × Creator Momentum · You decide how to engage.</span></span>
         <div class="footer-links">
           {!isAdminPage && <a href="/features/" data-zh="产品功能">Features</a>}
-          {!isAdminPage && <a href="/changelog/" data-zh="更新日志">Changelog</a>}
           <a href="/privacy"><span data-zh="隐私">Privacy</span></a>
           <a href="/terms"><span data-zh="条款">Terms</span></a>
           <a href="/refunds"><span data-zh="退款">Refunds</span></a>

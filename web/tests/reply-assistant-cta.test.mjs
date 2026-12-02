@@ -32,7 +32,7 @@ test("first-fold reply CTA shares existing /v1/me state refresh without extra cr
  assert.match(base,/accountState="ready";updateAccountLinks\(\)/);
  assert.match(base,/event.persisted\)void loadAccountLinks\(\)/);
  assert.doesNotMatch(home,/<a href="\/login\?mode=register" class="button momentum-v2-primary">/);
- assert.match(home,/<a href="#momentum-framework" class="button secondary momentum-v2-secondary">/);
+ assert.match(home,/<a href="#product-features" class="button secondary momentum-v2-secondary">/);
  assert.ok(home.includes('id="product-features"'));
  assert.ok(home.includes('id="momentum-framework"'));
 });

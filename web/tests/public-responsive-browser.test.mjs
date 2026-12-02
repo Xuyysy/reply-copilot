@@ -23,7 +23,7 @@ function staticFixture(route) {
     + safeBody + '<script>window.momentumReady=true</script></html>';
 }
 
-const routes = ["index", "guide", "login", "account", "faq", "feedback", "pricing", "checkout", "privacy", "terms", "refunds", "partners", "features", "features/ai-reply", "features/account-insights", "features/post-insights", "features/creator-momentum", "changelog"];
+const routes = ["index", "guide", "login", "account", "faq", "feedback", "pricing", "checkout", "privacy", "terms", "refunds", "partners", "features", "features/ai-reply", "features/account-insights", "features/post-insights", "features/creator-momentum"];
 
 test("real built user pages fit phone, tablet and desktop viewports", { timeout: 180_000 }, async () => {
   for (const route of routes) {
@@ -32,6 +32,8 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       assert.equal(await evaluate('Array.from(document.querySelectorAll("main *,header *,footer *")).some(n=>n.children.length===0 && /\\bv?\\d+\\.\\d+\\.\\d+\\b/i.test(n.textContent||"") && getComputedStyle(n).display!=="none" && n.getClientRects().length>0)'),false,route+": no visible product version numbers");
       assert.equal(await evaluate('document.querySelectorAll(\'header a[href="/features/"]\').length'),0,route+": no duplicate feature entry in desktop or mobile navigation");
       assert.equal(await evaluate('document.querySelectorAll(\'footer a[href="/features/"]\').length'),1,route+": feature discovery remains in footer");
+      assert.equal(await evaluate('document.querySelectorAll(\'a[href="/changelog/"],a[href="/changelog"],.toolkit-updates,.toolkit-update\').length'),0,route+": no public release history");
+      assert.equal(await evaluate('Array.from(document.querySelectorAll("main *,header *,footer *")).some(n=>n.children.length===0 && /近期更新|更新日志|查看版本更新|Recent updates|Full changelog|Product changelog|WHAT.S NEW/i.test(n.textContent||"") && getComputedStyle(n).display!=="none" && n.getClientRects().length>0)'),false,route+": no public update-feed text");
       for (const width of [320, 375, 768, 1280]) {
         await call("Emulation.setDeviceMetricsOverride", {
           width, height: 850, deviceScaleFactor: 1, mobile: width <= 768
