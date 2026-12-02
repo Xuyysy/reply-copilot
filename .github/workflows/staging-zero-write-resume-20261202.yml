@@ -1,0 +1,65 @@
+name: Resume pinned Staging zero-write activation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staging-zero-write-resume-20261202.yml'
+      - 'scripts/guarded-staging-zero-write-resume-20261202.py'
+      - 'tests/test_staging_zero_write_resume.py'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, deploy]
+        default: check
+        required: true
+      confirmation:
+        type: string
+        description: CHECK_ONLY or ACTIVATE_UPLOADED_STAGING_ZERO_WRITE
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: xrh-staging-worker-release
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_staging_zero_write_resume.py
+  release:
+    needs: offline
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Xuyysy/reply-copilot' && github.actor == 'Xuyysy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: staging
+      url: https://api-staging.x-reply-helper.top
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact previously approved CI and upload provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46134885349 | jq -e '.head_sha=="15765c7cc62bff992745879c2f48410a5bccf3ed" and .event=="push" and .conclusion=="success" and .status=="completed"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46798939662 | jq -e '.head_sha=="61ca999807b692424aa90b8f9c6aae90364e7a06" and .event=="workflow_dispatch" and .actor.login=="Xuyysy" and .conclusion=="success" and .path==".github/workflows/staging-zero-write-flag-20261202.yml"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46799029959 | jq -e '.head_sha=="61ca999807b692424aa90b8f9c6aae90364e7a06" and .event=="workflow_dispatch" and .actor.login=="Xuyysy" and .conclusion=="failure" and .path==".github/workflows/staging-zero-write-flag-20261202.yml"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46799029959/jobs | jq -e 'any(.jobs[]; .id==143180482481 and .name=="release" and .conclusion=="failure" and any(.steps[]; .name=="Verify existing complete CI and immutable deployed artifact" and .conclusion=="success"))'
+          gh run view 46799029959 --repo Xuyysy/reply-copilot --job 143180482481 --log > "$RUNNER_TEMP/prior-upload.log"
+          grep -Fq 'INACTIVE_VERSION 851cbfa3-c92f-4d2b-9517-3b46093b138e' "$RUNNER_TEMP/prior-upload.log"
+          grep -Fq 'RuntimeError: PREACTIVATION_DRIFT' "$RUNNER_TEMP/prior-upload.log"
+      - name: Activate only the previously uploaded version after revalidation
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        run: python3 scripts/guarded-staging-zero-write-resume-20261202.py
