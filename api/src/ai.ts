@@ -106,6 +106,7 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   const hash = await sha256(JSON.stringify(input));
   const enabled = await env.DB.prepare("SELECT value FROM system_settings WHERE key='ai_enabled'").first<{value:string}>();
   if (enabled?.value !== "1") throw new ApiFailure(503,"AI_DISABLED","AI 服务暂时停止，请稍后再试。");
+  if(input.deliveryProtocol==='visible-v1'&&env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1')throw new ApiFailure(503,'VISIBLE_DELIVERY_NOT_READY','新版回复交付暂不可用，请稍后重试。');
   const mode=aiMode(env);
   // The handoff is transport metadata, not part of the immutable request hash.
   // It runs only for an explicit new-protocol cancellation, before reserving B.

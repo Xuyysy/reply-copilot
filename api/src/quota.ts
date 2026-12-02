@@ -118,6 +118,8 @@ export const PERMANENT_RESERVATION_PREFLIGHT_SQL=`SELECT
       CASE source_kind WHEN 'legacy_paid' THEN 0 WHEN 'purchase' THEN 1 ELSE 2 END,
       COALESCE(paid_at,granted_at),granted_at,id LIMIT 1)`;
 export async function reserveGeneration(env: Env, session: Session, requestId: string, requestHash: string, budgetReserve: number, providerSnapshot: {id:string;version:number}|null = null, options: {prechecked?:boolean;cleanupRetried?:boolean;creditLotRetried?:boolean;omitNewQuota?:boolean;omitSubscriptionReplayQuota?:boolean;deliveryProtocol?:"legacy"|"visible-v1"} = {}): Promise<Reservation> {
+  const visible=options.deliveryProtocol==='visible-v1';
+  if(visible&&env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1')throw new ApiFailure(503,'VISIBLE_DELIVERY_NOT_READY','新版回复交付暂不可用，请稍后重试。');
   const now = nowMs();
   if(!options.prechecked){
     await releaseExpiredDeliveryReservations(env, now, session.user_id);
@@ -166,13 +168,13 @@ export async function reserveGeneration(env: Env, session: Session, requestId: s
   const batch = [
     env.DB.prepare("INSERT INTO site_daily_usage(quota_date,used) VALUES(?,0) ON CONFLICT(quota_date) DO NOTHING").bind(date),
     env.DB.prepare("INSERT INTO ai_budget_days(budget_day) VALUES(?) ON CONFLICT(budget_day) DO NOTHING").bind(budgetDay),
-    env.DB.prepare(`INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,credit_source,budget_day,budget_reserved_micro_usd,generation_phase,provider_config_id,provider_config_version,delivery_protocol)
-      SELECT ?,?,?,?,'reserved',0,?,?,?,?,?,'generating',?,?,? FROM credit_accounts
+    env.DB.prepare(`INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,credit_source,budget_day,budget_reserved_micro_usd,generation_phase,provider_config_id,provider_config_version${visible?',delivery_protocol':''})
+      SELECT ?,?,?,?,'reserved',0,?,?,?,?,?,'generating',?,?${visible?',?':''} FROM credit_accounts
       WHERE user_id=? AND free_balance+paid_balance-paid_reserved_for_refunds-free_generation_reserved-paid_generation_reserved>0
       AND EXISTS(SELECT 1 FROM users WHERE id=? AND status='active')
       AND EXISTS(SELECT 1 FROM ai_budget_days WHERE budget_day=? AND reserved_micro_usd+settled_micro_usd+?<=?)
       AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM ai_provider_runtime WHERE id=1 AND active_config_id IS NOT NULL)) OR EXISTS(SELECT 1 FROM ai_provider_runtime WHERE id=1 AND active_config_id=? AND active_version=?))
-      ON CONFLICT(user_id,request_id) DO NOTHING`).bind(requestId,session.user_id,date,nonce,requestHash,now,lot.bucket,budgetDay,budgetReserve,providerSnapshot?.id??null,providerSnapshot?.version??null,options.deliveryProtocol??"legacy",session.user_id,session.user_id,budgetDay,budgetReserve,budgetLimit,providerSnapshot?.id??null,providerSnapshot?.id??null,providerSnapshot?.version??null),
+      ON CONFLICT(user_id,request_id) DO NOTHING`).bind(requestId,session.user_id,date,nonce,requestHash,now,lot.bucket,budgetDay,budgetReserve,providerSnapshot?.id??null,providerSnapshot?.version??null,...(visible?["visible-v1"]:[]),session.user_id,session.user_id,budgetDay,budgetReserve,budgetLimit,providerSnapshot?.id??null,providerSnapshot?.id??null,providerSnapshot?.version??null),
     env.DB.prepare(`INSERT INTO ai_credit_allocations(id,user_id,request_id,credit_batch_id,credits,state,created_at)
       SELECT ?,?,?,?,1,'reserved',? WHERE EXISTS(SELECT 1 FROM ai_requests WHERE user_id=? AND request_id=? AND reservation_nonce=?)
       ON CONFLICT(user_id,request_id) DO NOTHING`).bind(allocationId,session.user_id,requestId,lot.id,now,session.user_id,requestId,nonce),
@@ -259,7 +261,7 @@ export async function acknowledgeDelivery(request:Request,env:Env,requestId:stri
   const {session}=await sessionFor(request,env);
   if(session.kind!=="extension")throw new ApiFailure(403,"FORBIDDEN","仅绑定的插件可以确认回复已接收。");
   const userId=session.user_id,now=nowMs(),operationId=uuid();
-  const state=await env.DB.prepare("SELECT status,delivery_confirmation_id,delivery_protocol,response_expires_at FROM ai_requests WHERE user_id=? AND request_id=?").bind(userId,requestId).first<{status:string;delivery_confirmation_id:string|null;delivery_protocol:string;response_expires_at:number|null}>();
+  const state=await env.DB.prepare(`SELECT status,delivery_confirmation_id,${env.AI_VISIBLE_DELIVERY_SCHEMA_READY==='1'?'delivery_protocol':"'legacy' AS delivery_protocol"},response_expires_at FROM ai_requests WHERE user_id=? AND request_id=?`).bind(userId,requestId).first<{status:string;delivery_confirmation_id:string|null;delivery_protocol:string;response_expires_at:number|null}>();
   if(state?.delivery_protocol==="visible-v1"&&state.status!=="succeeded"){
     const visible=await env.DB.prepare("SELECT 1 FROM ai_display_events WHERE user_id=? AND request_id=? AND event_type='displayed' LIMIT 1").bind(userId,requestId).first();
     if(!visible)throw new ApiFailure(409,"DISPLAY_REQUIRED","回复尚未展示，不扣除额度。");

@@ -1,8 +1,11 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './helpers/payment-v2.mjs';
 test('display audit events are zero-delta, source-filtered, and keyset-paginated without mutating balances',async()=>{
  const f=fixture();
+ f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
+ f.env.AI_VISIBLE_DELIVERY_SCHEMA_READY='1';
  f.env.ADMIN_PORTAL_ENABLED='1';
  f.sql.exec("UPDATE users SET role='admin' WHERE id='test-user'; INSERT INTO site_administrator(id,user_id,bound_at) VALUES(1,'test-user',1)");
  try{

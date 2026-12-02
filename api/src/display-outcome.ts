@@ -38,7 +38,7 @@ async function storeOutcome(env:Env,userId:string,requestId:string,event:string,
 // old draft was hidden, or release a displayed/legacy request, or skip the
 // new request's own funding, cost, account or rate checks.
 export async function applyPriorTerminalOutcomes(env:Env,userId:string,currentId:string,value:unknown):Promise<string[]>{
- if(!Array.isArray(value))return [];
+ if(env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1'||!Array.isArray(value))return [];
  const seen=new Set<string>(),released:string[]=[];
  for(const item of value.slice(0,4)){
   if(!item||typeof item.requestId!=='string'||!uuidPattern.test(item.requestId)||item.requestId===currentId||
@@ -59,6 +59,7 @@ export async function applyPriorTerminalOutcomes(env:Env,userId:string,currentId
 export async function reportDisplayOutcome(request:Request,env:Env,requestId:string):Promise<Response>{
  const {session}=await sessionFor(request,env);
  if(session.kind!=="extension")throw new ApiFailure(403,"FORBIDDEN","仅绑定插件可报告展示结果。");
+ if(env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1')throw new ApiFailure(503,'VISIBLE_DELIVERY_NOT_READY','新版回复交付暂不可用，请稍后重试。');
  const body=await jsonBody(request,512);
  const event=body.eventType,reason=body.reason,surface=body.surface;
  if(body.requestId!==requestId||typeof event!=="string"||typeof reason!=="string"||typeof surface!=="string"||

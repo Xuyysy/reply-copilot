@@ -3,6 +3,8 @@ import type { PasswordVerifierDO } from "../prototypes/cf-free-password-do/src/i
 export interface Env {
   // Default off. Enable only after independent D1 transaction and rollout review.
   CF_FREE_ZERO_WRITE_ASSERTIONS?: string;
+  /** Monotonic schema readiness; never enable before separately approved migration. */
+  AI_VISIBLE_DELIVERY_SCHEMA_READY?: string;
   DB: D1Database;
   ENVIRONMENT: string;
   WEB_ORIGIN: string;

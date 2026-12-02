@@ -59,7 +59,8 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
   await requireAdminSession(request,env);
   const p=new URL(request.url).searchParams;
   const source=p.get('source')||'all';
-  const includeDisplay=p.get('include_display')==='1',displayOnly=includeDisplay&&p.get('events')==='display';
+  const displaySchemaReady=env.AI_VISIBLE_DELIVERY_SCHEMA_READY==='1';
+  const includeDisplay=displaySchemaReady&&p.get('include_display')==='1',displayOnly=p.get('include_display')==='1'&&p.get('events')==='display';
   const displayType=p.get('display_type')||'all';
   if(!['all','displayed','not_displayed','fill_failed','confirmation_failed'].includes(displayType))throw new ApiFailure(400,'INVALID_FILTER','展示事件筛选无效。');
   if(!VALID_SOURCES.includes(source))throw new ApiFailure(400,'INVALID_FILTER','权益来源筛选无效。');
@@ -111,7 +112,7 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
     Number(b.occurred_at)-Number(a.occurred_at)||(a.id<b.id?1:a.id>b.id?-1:0)
   ).slice(0,limit+1);
   const items=rows.slice(0,limit),hasMore=rows.length>limit,last=items.at(-1);
-  return response({items,hasMore,nextCursor:hasMore&&last?last.occurred_at+':'+last.id:null,
+  return response({items,displaySchemaReady,hasMore,nextCursor:hasMore&&last?last.occurred_at+':'+last.id:null,
    range:{from,to},limit,definition:'Event audit only: subscription orders, releases and consumed daily allowance are not permanent credits. Temporary subscription reservations are hidden from this view, but remain in source audit data. Failed releases do not debit a user.'},200,env,request);
  };
 }

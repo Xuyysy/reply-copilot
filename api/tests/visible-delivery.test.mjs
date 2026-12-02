@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -10,6 +11,8 @@ const raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language
 const usage={model:'mock',inputTokens:1,outputTokens:1,costMicroUsd:1};
 function setup(){
  const f=fixture(),token='a'.repeat(64);
+ f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
+ f.env.AI_VISIBLE_DELIVERY_SCHEMA_READY='1';
  f.env.ENVIRONMENT='staging';
  f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES('visible-session',?,'test-user','extension',1,?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+600000);
  const headers={Cookie:'',Origin:f.env.EXTENSION_ORIGIN,Authorization:'Bearer '+token};
