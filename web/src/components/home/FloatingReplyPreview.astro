@@ -1,0 +1,19 @@
+---
+const {compact=false}=Astro.props;
+---
+<!-- Source-based static illustration of published Floating UI V2 (3bdc655); no live data or runtime. -->
+<div class:list={["floating-demo",{"floating-demo-compact":compact}]} data-floating-preview role="img" aria-label="AI reply floating-window illustration / AI 回复悬浮窗示意">
+ {!compact&&<div class="floating-browser"><span>𝕏</span><strong data-zh="帖子">Post</strong><small>x.com</small></div>}
+ <div class="floating-feed"><div class="floating-post-author"><span class="floating-avatar">T</span><div><b>TechFlow</b><small>@techflow_demo</small></div><span aria-hidden="true">···</span></div>{compact&&<div class="floating-insight-strip"><div data-demo-support="account-insights"><small data-zh="账号洞察">Account insights</small><b>↔ 2.4K</b></div><div data-demo-support="post-insights"><small data-zh="热帖雷达">Post insights</small><b data-zh="🔥⚡ 216/m 2.3×粉">🔥⚡ 216/m 2.3× followers</b></div></div>}<p data-zh="AI 改变的不只是开发效率，还有我们创造产品的方式。">AI is changing not just how fast we build, but how we build products.</p><div class="floating-post-stats" aria-hidden="true">↩ 12　↻ 46　♡ 186　▥ 5.6K</div>{!compact&&<div class="floating-compose"><span class="floating-avatar">Y</span><span data-zh="发布你的回复">Post your reply</span></div>}</div>
+ <div class="floating-window" data-floating-window>
+  <div class="floating-window-top"><span class="floating-grip" aria-hidden="true">⋮⋮</span><strong>x-Reply-Helper</strong><span class="floating-draft-tag" data-zh="AI 草稿">AI draft</span><span class="floating-window-controls" aria-hidden="true">⚙　−　×</span></div>
+  <div class="floating-window-body">
+   {!compact&&<div class="floating-status" data-zh="建议已生成。">Draft ready.</div>}
+   <div class="floating-reply" data-zh="以前拼的是开发速度，现在更考验发现真实需求的能力。">Building fast used to be the edge. Now finding the right problem matters even more.</div>
+   <div class="floating-actions"><div class="floating-tabs"><span class="floating-selected" data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div><div class="floating-action-row"><span class="floating-primary" data-zh="换一个 ↻">Next ↻</span><span data-zh="复制">Copy</span></div></div>
+   {!compact&&<div class="floating-feedback"><span data-zh="这条建议有帮助吗？">Helpful?</span><span data-zh="有帮助">Helpful</span><span data-zh="不太像我">Not my voice</span></div>}
+   {!compact&&<><div class="floating-quick"><span data-zh="自动生成建议">Auto-generate suggestions</span><span class="floating-switch" aria-hidden="true"></span></div><div class="floating-sidepanel" data-zh="打开侧边栏">Open side panel</div></>}
+  </div>
+ </div>
+ <div class="floating-caption" data-zh="悬浮窗界面示意 · 虚构内容 · 由你确认发送">Floating UI illustration · fictional content · you decide to send</div>
+</div>
