@@ -350,7 +350,7 @@
     session.trace?.addDurations({precheck:performance.now()-precheckStart});
     session.trace?.mark("precheck_complete");
     diagnosticTap('mark','account',account?.status==='credits_available'?'credits_available':'account_not_ready');
-    if(account?.status==="credits_available") {
+    if(canGenerateAccount(account)) {
       // A real, trusted Reply click established the newly opened, unique,
       // focused, empty editor. When the user enabled auto-generate, continue
       // the standard full loop using that causal editor, not guessed tweet text.
@@ -575,7 +575,7 @@
       current.trace?.addDurations({precheck:performance.now()-precheckStart});
       current.trace?.mark("precheck_complete");
       diagnosticTap('mark','account',account?.status==='credits_available'?'credits_available':'account_not_ready');
-      if (account?.status === "credits_available") {
+      if (canGenerateAccount(account)) {
         if(stagingGateNext){
           const sample=stagingGateNext;stagingGateNext=null;
           current.stagingMomentumGate=true;
@@ -602,15 +602,21 @@
       } else completeTrace(current,"incomplete");
     } catch { if (!contextAlive || active !== current || current.cancelled) return; traceAssociation('window','prepare_failed'); completeTrace(current,"failed"); current.initializing = false; current.assistant = api.inlineAssistant.mount(current.anchor, handleAction); current.assistant.setStatus("无法读取插件设置，请打开设置中心检查。"); }
   }
+  function canGenerateAccount(value){
+    return value?.status==='credits_available'||value?.accountStatus==='credits_available'||
+      ((value?.status==='credits_exhausted'||value?.accountStatus==='credits_exhausted')&&value?.canReleaseUnshown===true);
+  }
   async function refreshAccount(current, pendingResponse = null) {
     const previousStatus = current.accountStatus;
     const wasPending = current.pendingBinding;
     const response = await (pendingResponse || safeSend({ type: "REPLY_COPILOT_ACCOUNT_STATE" }));
     if (active !== current) return response;
     current.accountStatus = response?.ok ? response.status : "auth_unavailable";
+    current.canReleaseUnshown=Boolean(response?.ok&&response.canReleaseUnshown===true);
     current.pendingBinding = Boolean(response?.pending);
     refreshMomentum(current,{surface:true});
-    current.assistant?.showAccount(current.accountStatus, response?.quota, response?.pending);
+    current.assistant?.showAccount(current.canReleaseUnshown?'credits_available':current.accountStatus, current.canReleaseUnshown?null:response?.quota, response?.pending);
+    if(current.canReleaseUnshown){current.assistant?.showReady(current.preferences?.autoGenerateOnReply);current.assistant?.setAccountLabel('正在核实未展示额度');}
     if(response?.recoveryRequired){current.assistant?.setStatus('上一条生成未完成，额度仍在预占。可以恢复或放弃后继续。');current.assistant?.showRecovery?.();}
     if ((wasPending || previousStatus !== "credits_available") && !response?.pending && current.accountStatus === "credits_available" && !current.result && !current.generating) current.assistant?.showReady(current.preferences?.autoGenerateOnReply);
     if (response?.pending && !bindingTimer) bindingTimer = setInterval(() => void refreshAccount(current), 3500);
@@ -806,7 +812,7 @@
     }finally{if(current.displayEvidenceId!==requestId&&current.visiblePendingId===requestId)current.visiblePendingId=null;}
   }
   function confirmInline(current,requestId,recovery=false){
-    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.assistant?.hasVisibleReply?.()===true);
+    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.displayResultId===requestId&&current.assistant?.hasVisibleReply?.()===true);
   }
   function confirmEditor(current,requestId,editor,value){
     return confirmVisible(current,requestId,'editor','verified_editor',()=>current.requestId===requestId&&globalThis.ReplyCopilotVisibleReply?.visible(editor)===true&&api.composerAdapter.readText(editor)===value.trim());
@@ -814,7 +820,7 @@
   async function generateActive(requestId) {
     const current = active;
     if (!current || current.requestId !== requestId || current.cancelled || current.generating || current.generated || current.momentumGate) return;
-    if (!['credits_available'].includes(current.accountStatus)) { void refreshAccount(current); return; }
+    if (!canGenerateAccount(current)) { void refreshAccount(current); return; }
     const copyOnly=Boolean(current.copyOnly&&!current.editor&&current.post.hasCapturedQuote);
     if(copyOnly){
       if(!current.copyOnlyEditor?.isConnected||!current.assistant?.host?.isConnected){
@@ -883,8 +889,10 @@
       }
       completeTrace(current,"failed");
       current.generating = false;
-      current.retrySameRequestId = ["DELIVERY_CONFIRMATION_PENDING","NETWORK_ERROR","GENERATION_IN_PROGRESS","GENERATION_STATUS_UNKNOWN","GENERATION_RECOVERY_REQUIRED"].includes(error?.code);
-      if (active?.requestId === requestId) { current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry(); if(current.retrySameRequestId)current.assistant?.showRecovery?.(); }
+      // Generation failure retires this ID via the background's terminal
+      // receipt. Retry is a fresh independent request, not mandatory recovery.
+      current.retrySameRequestId = false;
+      if (active?.requestId === requestId) { current.assistant?.setStatus(localizeError(error.message || "")); current.assistant?.showRetry(); }
     }
   }
   function handleLingeringAction(action, data) {
@@ -1030,7 +1038,11 @@
     }
     if (action === "regenerate") {
       const retryPending = current.retrySameRequestId;
-      if (!retryPending) void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: current.requestId });
+      if (!retryPending){
+        if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))
+          void displayEvent(current.requestId,'not_displayed','user_cancelled','none');
+        void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: current.requestId });
+      }
       const requestId = retryPending ? current.requestId : crypto.randomUUID();
       current.requestId = requestId; current.generated = false; current.generating = false;
       current.retrySameRequestId = false;

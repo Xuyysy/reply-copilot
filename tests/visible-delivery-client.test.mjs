@@ -22,7 +22,7 @@ test('ready generation stays recoverable and commits history only after display;
   completion:{patch:()=>{commits++;return {}}}});
  await c.generateReplies({requestId:id,sourceText:'post',sourceUrl:'https://x.com/example/status/1'});
  assert.equal(commits,0);assert.equal(calls.length,0);assert.equal((await c.listPending()).length,1);
- await c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'});
+ await c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'panel_hidden',surface:'none'});
  assert.equal(commits,0);
  owner='owner-b';await assert.rejects(c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'}),e=>e.code==='REQUEST_NOT_FOUND');
  owner='owner-a';await c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'});
@@ -50,4 +50,37 @@ test('a pending display confirmation for A never delays generation B',async()=>{
  const receipt=c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'visible_candidate',surface:'inline'});
  await started;
  try{assert.equal(await c.generateReplies(b),raw);}finally{release();await receipt;}
+});
+
+test('terminal A handoff survives failed receipt and restart; B never waits for A network',async()=>{
+ const data={},calls=[];let rejectReceipt,entered;
+ const started=new Promise(resolve=>entered=resolve);
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ let owner='owner-a';
+ const options={storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=>owner,
+  createClient:()=>({generateReplies:async input=>{calls.push(input);return raw;},reportDisplayOutcome:async()=>{entered();await new Promise((_,reject)=>rejectReceipt=reject);}})};
+ const c=new DeliveryCoordinator(options);
+ const a={requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'};
+ const b={requestId:'12345678-1234-4234-8234-123456789abd',sourceText:'b',sourceUrl:'https://x.com/a/status/2'};
+ await c.generateReplies(a);
+ const receipt=c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'}).catch(e=>e);
+ await started;
+ try{
+  assert.equal(await c.generateReplies(b),raw);
+  assert.deepEqual(calls[1].priorTerminalOutcomes,[{requestId:id,reason:'reply_closed'}]);
+ }finally{rejectReceipt(Error('network lost'));await receipt;}
+ const restarted=new DeliveryCoordinator(options);
+ assert.deepEqual(await restarted.priorTerminalOutcomes(owner,b.requestId),[{requestId:id,reason:'reply_closed'}]);
+ owner='owner-b';assert.equal(await restarted.hasPriorTerminalOutcomes(owner),false);
+});
+test('display observed before lost ACK is never a terminal handoff',async()=>{
+ const data={},calls=[];
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=> 'owner-a',
+  createClient:()=>({generateReplies:async input=>{calls.push(input);return raw;},reportDisplayOutcome:async()=>{throw Error('network lost');}})});
+ await c.generateReplies({requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'});
+ await assert.rejects(c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'visible_candidate',surface:'inline'}));
+ await assert.rejects(c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'}),e=>e.code==='DISPLAY_ALREADY_OBSERVED');
+ await c.generateReplies({requestId:'12345678-1234-4234-8234-123456789abd',sourceText:'b',sourceUrl:'https://x.com/a/status/2'});
+ assert.deepEqual(calls[1].priorTerminalOutcomes,[]);
 });
