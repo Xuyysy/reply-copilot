@@ -8,24 +8,23 @@ import FeatureGrid from "../components/home/FeatureGrid.astro";
   <!-- First fold: all four capabilities, with AI replies and Creator Momentum distinguished as core. -->
   <section id="creator-momentum" class="momentum-v2-landing" aria-labelledby="momentum-v2-title">
     <div class="container momentum-v2-shell">
-      <div class="momentum-v2-eyebrow">
-        <span class="momentum-v2-pulse" aria-hidden="true"></span>
-        <span>X REPLY HELPER / AI + MOMENTUM</span>
-      </div>
-      <div class="momentum-v2-value-bar toolkit-core-value toolkit-home-overview" aria-label="Product capabilities / 产品功能一览">
-        <a href="/features/ai-reply/" data-home-feature="ai-reply" data-tier="core"><span data-zh="01 / 核心能力">01 / CORE</span><strong data-zh="AI 回复助手">AI reply assistant</strong><small data-zh="高效互动 · 个性化表达">Better replies · Your voice</small></a>
-        <a href="/features/creator-momentum/" data-home-feature="creator-momentum" data-tier="core"><span data-zh="02 / 核心能力 · PRO">02 / CORE · PRO</span><strong data-zh="互动势能引擎">Creator Momentum</strong><small data-zh="探索原创发布窗口">Explore publishing windows</small></a>
-        <a href="/features/account-insights/" data-home-feature="account-insights" data-tier="support"><span data-zh="03 / 辅助工具">03 / SUPPORT</span><strong data-zh="账号洞察">Account insights</strong><small data-zh="关注关系 · 粉丝信息">Relationships · Followers</small></a>
-        <a href="/features/post-insights/" data-home-feature="post-insights" data-tier="support"><span data-zh="04 / 辅助工具">04 / SUPPORT</span><strong data-zh="热帖雷达">Post insights</strong><small data-zh="发现值得参与的讨论">Find promising conversations</small></a>
-      </div>
       <div class="momentum-v2-grid">
         <div class="momentum-v2-copy">
-          <div class="momentum-v2-overline"><span data-zh="AI 回复助手 × 互动势能引擎">AI REPLY ASSISTANT × CREATOR MOMENTUM</span></div>
+          <div class="momentum-v2-eyebrow">
+            <span class="momentum-v2-pulse" aria-hidden="true"></span>
+            <span>X REPLY HELPER / AI + MOMENTUM</span>
+          </div>
           <h1 id="momentum-v2-title">
             <span data-zh="让回复更像你，">Reply in your voice.</span>
             <span class="momentum-v2-heading-accent" data-zh="为原创蓄势。">Build momentum.</span>
           </h1>
-          <p class="momentum-v2-lead" data-zh="AI 回复助手帮你更高效地参与真实讨论；互动势能引擎探索互动积累与原创发布窗口的关系。从每一次高质量回复，到为下一条原创蓄势。">Draft replies in your own voice with AI. Explore the relationship between engagement and original-post opportunities with Creator Momentum. From better replies to building momentum for your next post.</p>
+          <p class="momentum-v2-lead" data-zh="发现值得参与的讨论，了解互动对象，用 AI 表达真实观点，探索下一条原创的发布机会。">Discover worthwhile conversations, understand who you engage with, reply in your voice, and explore your next original-post opportunity.</p>
+          <div class="momentum-v2-value-bar toolkit-core-value toolkit-home-overview" aria-label="Product capabilities / 产品功能一览">
+            <a href="/features/ai-reply/" data-home-feature="ai-reply" data-tier="core"><span data-zh="01 / 核心能力">01 / CORE</span><strong data-zh="AI 回复助手">AI reply assistant</strong><small data-zh="高效互动 · 个性化表达">Better replies · Your voice</small></a>
+            <a href="/features/creator-momentum/" data-home-feature="creator-momentum" data-tier="core"><span data-zh="02 / 核心能力 · PRO">02 / CORE · PRO</span><strong data-zh="互动势能引擎">Creator Momentum</strong><small data-zh="探索原创发布窗口">Explore publishing windows</small></a>
+            <a href="/features/account-insights/" data-home-feature="account-insights" data-tier="support"><span data-zh="03 / 辅助工具">03 / SUPPORT</span><strong data-zh="账号洞察">Account insights</strong><small data-zh="关注关系 · 粉丝信息">Relationships · Followers</small></a>
+            <a href="/features/post-insights/" data-home-feature="post-insights" data-tier="support"><span data-zh="04 / 辅助工具">04 / SUPPORT</span><strong data-zh="热帖雷达">Post insights</strong><small data-zh="发现值得参与的讨论">Find promising conversations</small></a>
+          </div>
           <!-- Welcome offer: existing eligibility and device-bind requirements remain server controlled. -->
           <div class="momentum-v2-trial-callout">
             <span class="momentum-v2-trial-icon" aria-hidden="true">✦</span>
@@ -51,7 +50,6 @@ import FeatureGrid from "../components/home/FeatureGrid.astro";
         </div>
         <div class="momentum-v2-device toolkit-hero-device"><ProductDemo/></div>
       </div>
-      <div class="momentum-v2-bottom-link"><span data-zh="创作者工具 × 原创增长研究">CREATOR TOOLING × ORIGINAL FRAMEWORK</span><a href="#product-features" data-zh="探索全部功能 →">Explore all features →</a></div>
     </div>
   </section>
   <section id="product-features" class="container toolkit-inner"><div class="eyebrow" data-zh="创作者工具箱">CREATOR TOOLKIT</div><h2 data-zh="从发现机会，到互动，再到原创。">From discovering opportunities to your next original post.</h2><p class="lead" data-zh="AI 回复助手与互动势能引擎是两大核心能力，账号洞察与热帖雷达帮助你更快判断互动对象和机会。">AI replies and Creator Momentum are the two core capabilities; account and post insights help you discover worthwhile conversations.</p><FeatureGrid/><a class="toolkit-card-link" href="/features/" data-zh="全部功能 →">All features →</a></section>

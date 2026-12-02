@@ -47,6 +47,14 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
           const overview=await evaluate('Array.from(document.querySelectorAll("[data-home-feature]"),a=>({slug:a.dataset.homeFeature,href:a.getAttribute("href"),visible:a.getBoundingClientRect().width>0&&a.getBoundingClientRect().height>0,bottom:a.getBoundingClientRect().bottom}))');
           assert.deepEqual(overview.map(a=>a.slug),["ai-reply","creator-momentum","account-insights","post-insights"]);
           assert.ok(overview.every(a=>a.href==="/features/"+a.slug+"/"&&a.visible&&a.bottom<=850),route+"@"+width+": all four links visible in the initial viewport "+JSON.stringify(overview));
+          const hero=await evaluate('(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const h=r("#momentum-v2-title"),c=r(".momentum-v2-copy"),p=r(".toolkit-hero-device"),o=r(".toolkit-home-overview");return {titleTop:h.top,titleBottom:h.bottom,copyTop:c.top,copyHeight:c.height,previewTop:p.top,previewHeight:p.height,overviewTop:o.top,overviewBottom:o.bottom}})()');
+          assert.ok(hero.titleBottom<=hero.overviewTop,route+"@"+width+": headline precedes all four capabilities");
+          if(width===1280){
+            assert.ok(hero.previewHeight<=650, "compact desktop product illustration: "+JSON.stringify(hero));
+            assert.ok(Math.abs(hero.copyTop-hero.previewTop)<=100, "balanced desktop hero: "+JSON.stringify(hero));
+          }else if(width<=768){
+            assert.ok(hero.overviewBottom<=hero.previewTop, "mobile shows capabilities before illustration");
+          }
         }
       }
       if (route === "partners") {

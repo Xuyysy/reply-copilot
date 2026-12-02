@@ -36,7 +36,9 @@ test("AI reply and Creator Momentum are core; account and post insights are supp
  const tiers=[...data.matchAll(/slug:"([^"]+)"[^\n]*tier:"([^"]+)"/g)].map(m=>[m[1],m[2]]);
  assert.deepEqual(tiers,[["ai-reply","core"],["creator-momentum","core"],["account-insights","support"],["post-insights","support"]]);
  const home=read("pages/index.astro");
- assert.ok(home.indexOf('toolkit-home-overview')<home.indexOf('class="momentum-v2-grid"'));
+ assert.ok(home.indexOf('id="momentum-v2-title"')<home.indexOf('toolkit-home-overview'));
+ assert.ok(home.indexOf('toolkit-home-overview')<home.indexOf('class="momentum-v2-trial-callout"'));
+ assert.ok(home.indexOf('toolkit-home-overview')<home.indexOf('class="momentum-v2-device toolkit-hero-device"'));
  assert.deepEqual([...home.matchAll(/data-home-feature="([^"]+)" data-tier="([^"]+)"/g)].map(m=>[m[1],m[2]]),tiers);
  assert.ok(home.indexOf('id="product-features"')<home.indexOf('id="reply-assistant"'));
  assert.ok(home.indexOf('id="product-features"')<home.indexOf('id="momentum-framework"'));
