@@ -274,14 +274,22 @@ export class DeliveryCoordinator {
   async priorTerminalOutcomes(ownerId,excludeId,stored){
     if(!this.visibleDelivery||!ownerId)return [];
     const data=stored||await this.storage.get([PENDING,PENDING_INDEX]);
-    return pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock())
-      .filter(row=>row.ownerId===ownerId&&row.input.requestId!==excludeId&&!this.fenced.has(outcomeKey(ownerId,row.input.requestId)))
-      .map(row=>{
-        const memory=this.outcomeIntents.get(outcomeKey(ownerId,row.input.requestId));
-        const outcome=row.outcome?.eventType==='displayed'?row.outcome:memory||row.outcome;
-        return {requestId:row.input.requestId,outcome};
-      }).filter(x=>terminalOutcome(x.outcome)).slice(-4)
-      .map(x=>({requestId:x.requestId,reason:x.outcome.reason}));
+    const outcomes=new Map();
+    for(const row of pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock())){
+      if(row.ownerId!==ownerId)continue;
+      const key=outcomeKey(ownerId,row.input.requestId);
+      const outcome=row.outcome?.eventType==='displayed'?row.outcome:this.outcomeIntents.get(key)||row.outcome;
+      outcomes.set(row.input.requestId,outcome);
+    }
+    // A may register and close after B reads its storage snapshot. Its
+    // owner-bound intent is already synchronously staged in this worker.
+    // Include it even if B's older snapshot does not contain A at all.
+    for(const [key,outcome] of this.outcomeIntents){
+      if(key!==outcomeKey(ownerId,outcome.requestId)||outcomes.get(outcome.requestId)?.eventType==='displayed')continue;
+      outcomes.set(outcome.requestId,outcome);
+    }
+    return [...outcomes].filter(([id,outcome])=>id!==excludeId&&!this.fenced.has(outcomeKey(ownerId,id))&&terminalOutcome(outcome)).slice(-4)
+      .map(([requestId,outcome])=>({requestId,reason:outcome.reason}));
   }
   async hasPriorTerminalOutcomes(ownerId){return (await this.priorTerminalOutcomes(ownerId,null)).length>0;}
   async persistOutcome(record,outcome){
