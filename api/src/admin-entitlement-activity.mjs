@@ -40,8 +40,11 @@ export function createAdminEntitlementActivity({requireAdminSession,response,Api
   `SELECT 'display:'||d.id AS id,d.user_id,d.created_at AS occurred_at,d.quota_source AS source,
    'display_'||d.event_type AS event_type,0 AS free_delta,0 AS paid_delta,0 AS subscription_delta,
    NULL AS plan_code,NULL AS daily_limit,NULL AS day_index,NULL AS amount_fen,NULL AS order_status,d.request_id AS reference_id,
-   d.reason||' · '||d.surface||' · '||CASE WHEN d.consumed_at_report=1 THEN 'already_debited' ELSE 'not_debited_at_report' END AS reason
-   FROM ai_display_events d WHERE d.created_at>=? AND d.created_at<?`
+   d.reason||' · '||d.surface||' · '||CASE WHEN d.consumed_at_report=1 THEN 'already_debited' ELSE 'not_debited_at_report' END
+   ||' · '||CASE WHEN r.consumed=1 THEN 'settled_now' WHEN r.status='upstream_failed' THEN 'ended_without_debit'
+       WHEN r.status='reserved' THEN 'settlement_pending' ELSE 'settlement_unknown' END AS reason
+   FROM ai_display_events d JOIN ai_requests r ON r.user_id=d.user_id AND r.request_id=d.request_id
+   WHERE d.created_at>=? AND d.created_at<?`
  ];
  const VALID_SOURCES=['all','subscription','free','paid','mixed','unknown'];
  const CREDIT_SOURCE="CASE WHEN l.free_delta<>0 AND l.paid_delta<>0 THEN 'mixed' WHEN l.free_delta<>0 THEN 'free' WHEN l.paid_delta<>0 THEN 'paid' ELSE 'unknown' END";
