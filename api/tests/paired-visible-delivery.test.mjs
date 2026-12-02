@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {fixture} from './helpers/payment-v2.mjs';
 
-const CLIENT_SHA='63135f23d6097560dcb49cde00dacc9755b30f78';
+const CLIENT_SHA='5e9c50602fe6cae4e892bbff183a5cc5fb3e3bac';
 const SERVER_SHA='1f2d6f54643237676b865d1649f6ec4b2683fae9';
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const makeInput=n=>({requestId:randomUUID(),sourceText:'Synthetic public post '+n,sourceUrl:'https://x.com/example/status/'+n});
@@ -183,4 +183,30 @@ for(const schemaReady of [false,true])test('pinned Chrome legacy wire compatibil
  assert.equal(x.debitCount(),1);
  assert.ok(x.calls.some(c=>c.path==='/v1/ai/requests/'+a.requestId+'/delivered'));
  assert.deepEqual(x.balance(),{free_balance:1,free_generation_reserved:0});
+});
+
+for(const mode of ['lost-response','invalid-response'])test('P0: failed A at last credit, no explicit cancellation message, immediate B succeeds: '+mode,async t=>{
+ const x=await setup(t),a=makeInput(701),b=makeInput(702);
+ x.setIntercept(async({path,body,invoke})=>{
+  const response=await invoke();
+  if(path==='/v1/ai/generate'&&body.requestId===a.requestId){
+   assert.equal(response.status,200);
+   if(mode==='lost-response')throw Error('synthetic A response lost after provider success');
+   return Response.json({raw:'malformed synthetic result'},{status:200});
+  }
+  return response;
+ });
+ await assert.rejects(x.router.generateReplies(a));
+ assert.equal(x.row(a.requestId).status,'reserved');
+ assert.equal(x.debitCount(),0);
+ assert.equal((await x.states.getState({force:true})).status,'credits_exhausted');
+ // No UI cancellation, recovery, clock advance, retry of A, or separate receipt.
+ assert.equal(typeof await x.router.generateReplies(b),'string');
+ assert.deepEqual(x.calls.find(c=>c.path==='/v1/ai/generate'&&c.body.requestId===b.requestId).body.priorTerminalOutcomes,[{requestId:a.requestId,reason:'generation_error'}]);
+ assert.equal(x.calls.some(c=>c.path.endsWith('/'+a.requestId+'/display-outcome')),false);
+ assert.equal(x.row(a.requestId).consumed,0);
+ assert.equal(x.row(a.requestId).status,'upstream_failed');
+ assert.equal((await x.coordinator.reportDisplayOutcome(receipt(b.requestId))).ok,true);
+ assert.equal(x.debitCount(),1);
+ assert.deepEqual(x.balance(),{free_balance:0,free_generation_reserved:0});
 });
