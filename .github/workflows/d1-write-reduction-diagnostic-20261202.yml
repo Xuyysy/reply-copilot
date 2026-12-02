@@ -16,4 +16,4 @@ jobs:
         with:
           node-version: '24'
       - run: npm --prefix api ci
-      - run: node --test api/tests/d1-expiry-cleanup-write-ab.test.mjs
+      - run: node --test api/tests/d1-allocation-index-write-ab.test.mjs
