@@ -2,10 +2,24 @@
 import Base from "../../layouts/Base.astro";
 import ProductDemo from "../../components/home/ProductDemo.astro";
 import {features} from "../../data/features";
+import {founderNarrative} from "../../data/momentum-intro";
 export function getStaticPaths(){return features.map(feature=>({params:{slug:feature.slug},props:{feature}}));}
 const {feature}=Astro.props;
+const isMomentum=feature.slug==="creator-momentum";
 ---
 <Base title={feature.nameZh} titleEn={feature.nameEn} description={feature.summaryZh}>
- <section class="container toolkit-detail"><div><a class="toolkit-card-link" href="/features/" data-zh="← 全部功能">← All features</a><div class="eyebrow" data-zh={feature.tier==="core"?"核心能力":"辅助工具"}>{feature.tier==="core"?"CORE CAPABILITY":"SUPPORTING TOOL"}</div><h1 data-zh={feature.nameZh}>{feature.nameEn}</h1><p class="lead" data-zh={feature.summaryZh}>{feature.summaryEn}</p><div class="toolkit-actions"><a class="button" href={feature.slug==="creator-momentum"?"/momentum-terminal":"/guide"} data-zh={feature.slug==="creator-momentum"?"进入势能分析":"查看使用指南"}>{feature.slug==="creator-momentum"?"Open momentum analytics":"View guide"}</a><a class="button secondary" data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install extension</span></a></div></div><ProductDemo mode={feature.slug}/></section>
- <section class="container toolkit-inner"><h2 data-zh="功能说明">How it works</h2>{feature.details.map(([zh,en],i)=><article class="toolkit-update"><strong>0{i+1}</strong><p data-zh={zh}>{en}</p></article>)}<p><a class="toolkit-card-link" href={feature.slug==="creator-momentum"?"/#momentum-framework":"/privacy"} data-zh={feature.slug==="creator-momentum"?"了解原创理论 →":"了解隐私与数据处理 →"}>{feature.slug==="creator-momentum"?"Explore the framework →":"Privacy and data handling →"}</a></p></section>
+ <section class:list={["container toolkit-detail",{"toolkit-detail-core":feature.tier==="core"}]} aria-labelledby="feature-title">
+  <div class="toolkit-detail-copy">
+   <a class="toolkit-card-link" href="/features/" data-zh="← 全部功能">← All features</a>
+   <div class="eyebrow" data-zh={feature.tier==="core"?"核心能力":"辅助工具"}>{feature.tier==="core"?"CORE CAPABILITY":"SUPPORTING TOOL"}</div>
+   <h1 id="feature-title" data-zh={feature.nameZh}>{feature.nameEn}</h1><p class="lead" data-zh={feature.summaryZh}>{feature.summaryEn}</p>
+   <div class="toolkit-highlight-list" aria-label="Key capabilities / 核心介绍">
+    {feature.highlights.map(([titleZh,titleEn,bodyZh,bodyEn],i)=><article class="toolkit-highlight"><span class="toolkit-highlight-number" aria-hidden="true">0{i+1}</span><div><h2 data-zh={titleZh}>{titleEn}</h2><p data-zh={bodyZh}>{bodyEn}</p></div></article>)}
+   </div>
+   <div class="toolkit-actions"><a class="button" href={isMomentum?"/momentum-terminal":feature.tier==="support"?"/guide/#insights-guide":"/guide"} data-zh={isMomentum?"进入势能分析":"查看使用指南"}>{isMomentum?"Open momentum analytics":"View guide"}</a><a class="button secondary" data-site-link="chromeStoreUrl" aria-disabled="true"><span data-zh="安装插件">Install extension</span></a></div>
+  </div>
+  <ProductDemo mode={feature.slug}/>
+ </section>
+ {isMomentum&&<section class="container toolkit-founder" aria-labelledby="founder-title"><div class="eyebrow" data-zh="创始人研究主张">FOUNDER'S THESIS</div><h2 id="founder-title" data-zh="互动势能临界值">Creator Momentum Threshold</h2>{founderNarrative.map(([zh,en],i)=><p class:list={[{"toolkit-founder-lead":i===0,"toolkit-founder-signature":i===6}]} data-zh={zh}>{en}</p>)}</section>}
+ <section class="container toolkit-inner toolkit-detail-info"><h2 data-zh="使用细节与说明">Usage details</h2><div class="toolkit-usage-grid">{feature.details.map(([zh,en],i)=><article class="toolkit-usage-card"><span aria-hidden="true">0{i+1}</span><p data-zh={zh}>{en}</p></article>)}</div><p><a class="toolkit-card-link" href={isMomentum?"/#momentum-framework":"/privacy"} data-zh={isMomentum?"了解原创理论 →":"了解隐私与数据处理 →"}>{isMomentum?"Explore the framework →":"Privacy and data handling →"}</a></p></section>
 </Base>
