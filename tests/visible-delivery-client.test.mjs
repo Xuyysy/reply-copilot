@@ -132,3 +132,27 @@ test('hosted recovery and abandon transport are bound to the expected auth token
  assert.deepEqual(calls.map(x=>x.opts.expectedToken),['token-a','token-a']);
  assert.equal(calls[1].opts.method,'POST');
 });
+
+for(const mode of ['network','parser','timeout'])test('failed A stages terminal handoff before error escapes, B never waits for notification: '+mode,async()=>{
+ const data={},calls=[];
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const a={requestId:id,sourceText:'a',sourceUrl:'https://x.com/a/status/1'};
+ const b={requestId:'12345678-1234-4234-8234-123456789abd',sourceText:'b',sourceUrl:'https://x.com/a/status/2'};
+ let late;
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,waitTimeoutMs:mode==='timeout'?25:500,getAccountId:async()=> 'owner-a',
+  createClient:()=>({generateReplies:async input=>{
+    calls.push(input);
+    if(input.requestId===a.requestId){
+      if(mode==='timeout')return new Promise(resolve=>late=resolve);
+      if(mode==='parser'){const {InvalidAIResponseError}=await import('../utils/errors.js');throw new InvalidAIResponseError('invalid synthetic response');}
+      throw Object.assign(Error('lost synthetic response'),{code:'NETWORK_ERROR'});
+    }
+    return raw;
+  }})});
+ await assert.rejects(c.generateReplies(a));
+ // Deliberately no reportDisplayOutcome call between A and B.
+ assert.equal(await c.generateReplies(b),raw);
+ assert.deepEqual(calls[1].priorTerminalOutcomes,[{requestId:id,reason:'generation_error'}]);
+ if(late)late(raw);
+ assert.equal(calls.length,2);
+});
