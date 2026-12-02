@@ -17,5 +17,5 @@ export function normalizeAiInput(body) {
   // Protocol v2 opt-in is necessary for ja/ko. Keep v1 exactly unchanged so
   // existing request hashes and idempotent recovery remain byte-compatible.
   const v2 = body.outputSchemaVersion === 2;
-  return { requestId, post: { text, url }, profile, history, styleStats, replyStyle, ...(v2 ? {outputSchemaVersion:2} : {}) };
+  return { requestId, post: { text, url }, profile, history, styleStats, replyStyle, ...(v2 ? {outputSchemaVersion:2} : {}), ...(body.deliveryProtocol==="visible-v1" ? {deliveryProtocol:"visible-v1"} : {}) };
 }

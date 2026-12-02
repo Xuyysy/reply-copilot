@@ -399,3 +399,30 @@ test('Concurrent final subscription slot cannot overbook; concurrent overflow re
    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,2);
  }finally{f.sql.close();}
 });
+
+for(const phase of ['generating','awaiting_delivery'])test('visible terminal handoff on last subscription slot: '+phase,async()=>{
+ const f=fixture();try{
+  setup(f,{used:499});
+  f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
+  f.env.AI_VISIBLE_DELIVERY_SCHEMA_READY='1';
+  f.sql.exec("UPDATE credit_batches SET remaining_credits=0,consumed_credits=grant_credits WHERE bucket='free'; UPDATE credit_accounts SET free_balance=0; UPDATE sessions SET kind='extension'");
+  const headers={Authorization:'Bearer '+'b'.repeat(64),Origin:f.env.EXTENSION_ORIGIN};
+  const a=id(950),b=id(951),raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language:'en',reason:'Relevant.',quoteCandidate:null,replies:{natural:'One.',light_humor:'Two.',thoughtful:'Three.'}});
+  const usage={model:'mock',inputTokens:1,outputTokens:1,costMicroUsd:10};
+  await reserveGeneration(f.env,session,a,'hash-a',100,null,{deliveryProtocol:'visible-v1'});
+  if(phase==='awaiting_delivery')await finishGeneration(f.env,'test-user',a,raw,usage);
+  assert.deepEqual({...daily(f)},{used:499,reserved:1});
+  const result=await f.call('/v1/ai/generate',{headers,body:{requestId:b,deliveryProtocol:'visible-v1',post:{text:'Second post',url:'https://x.com/example/status/951'},priorTerminalOutcomes:[{requestId:a,reason:'reply_closed'}]}});
+  assert.equal(result.status,200,JSON.stringify(result.body));assert.deepEqual(result.body.releasedRequestIds,[a]);
+  assert.deepEqual({...daily(f)},{used:499,reserved:1});
+  assert.equal(f.sql.prepare('SELECT state FROM subscription_ai_allocations WHERE request_id=?').get(a).state,'released');
+  if(phase==='generating')await finishGeneration(f.env,'test-user',a,raw,usage);
+  assert.deepEqual({...daily(f)},{used:499,reserved:1});
+  const body={requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'};
+  for(let i=0;i<2;i++)assert.equal((await f.call('/v1/ai/requests/'+b+'/display-outcome',{headers,body})).status,200);
+  assert.deepEqual({...daily(f)},{used:500,reserved:0});
+  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM subscription_usage_events WHERE event_type='consume'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM subscription_usage_events WHERE event_type='release'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,0);
+ }finally{f.sql.close()}
+});
