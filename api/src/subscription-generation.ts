@@ -30,9 +30,11 @@ function invariant(env:Env,operationId:string,assertionSql:string,values:unknown
  */
 export async function reserveSubscribedGeneration(
   env:Env,userId:string,requestId:string,requestHash:string,
-  budgetReserve:number,providerSnapshot:{id:string;version:number}|null,now=nowMs()
+  budgetReserve:number,providerSnapshot:{id:string;version:number}|null,now=nowMs(),deliveryProtocol:"legacy"|"visible-v1"="legacy"
 ):Promise<boolean> {
   if(!subscriptionsEnabled(env))return false;
+  const visible=deliveryProtocol==='visible-v1';
+  if(visible&&env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1')throw new ApiFailure(503,'VISIBLE_DELIVERY_NOT_READY','新版回复交付暂不可用，请稍后重试。');
   if(!Number.isSafeInteger(budgetReserve)||budgetReserve<0)throw new ApiFailure(503,'BUDGET_NOT_CONFIGURED','AI 成本预算配置无效。');
   const subscription=await subscriptionAccount(env,userId,now);
   if(subscription.status!=='active'||subscription.remainingToday<=0)return false;
@@ -52,8 +54,8 @@ export async function reserveSubscribedGeneration(
   const cryptoReady=['staging','production'].includes(env.ENVIRONMENT)&&env.BOLTUTIL_SCHEMA_READY==='1';
   const proofSql=cryptoReady?'('+FIAT_PROOF_SQL+' OR '+CRYPTO_PROOF_SQL+')':FIAT_PROOF_SQL;
   const nonce=uuid(),allocationId=uuid(),eventId=uuid();
-  const requestInsert="INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,credit_source,budget_day,budget_reserved_micro_usd,generation_phase,provider_config_id,provider_config_version) "+
-    "SELECT ?,?,?,?,'reserved',0,?,?,NULL,?,?,'generating',?,? FROM subscription_periods p WHERE p.id=? AND p.user_id=? AND p.status='active' AND p.start_at<=? AND p.end_at>? "+
+  const requestInsert=`INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,credit_source,budget_day,budget_reserved_micro_usd,generation_phase,provider_config_id,provider_config_version${visible?",delivery_protocol":""}) `+
+    `SELECT ?,?,?,?,'reserved',0,?,?,NULL,?,?,'generating',?,?${visible?",?":""} FROM subscription_periods p WHERE p.id=? AND p.user_id=? AND p.status='active' AND p.start_at<=? AND p.end_at>? `+
     "AND "+proofSql+" AND EXISTS(SELECT 1 FROM users u WHERE u.id=p.user_id AND u.status='active' AND u.archived_at IS NULL) "+
     "AND EXISTS(SELECT 1 FROM ai_budget_days d WHERE d.budget_day=? AND d.reserved_micro_usd+d.settled_micro_usd+?<=?) "+
     "AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM ai_provider_runtime WHERE id=1 AND active_config_id IS NOT NULL)) OR EXISTS(SELECT 1 FROM ai_provider_runtime WHERE id=1 AND active_config_id=? AND active_version=?)) "+
@@ -65,7 +67,7 @@ export async function reserveSubscribedGeneration(
     env.DB.prepare("INSERT INTO site_daily_usage(quota_date,used) VALUES(?,0) ON CONFLICT(quota_date) DO NOTHING").bind(date),
     env.DB.prepare("INSERT INTO ai_budget_days(budget_day) VALUES(?) ON CONFLICT(budget_day) DO NOTHING").bind(budgetDay),
     env.DB.prepare(requestInsert).bind(requestId,userId,date,nonce,requestHash,now,budgetDay,budgetReserve,
-      providerSnapshot?.id??null,providerSnapshot?.version??null,period.id,userId,now,now,env.ENVIRONMENT,
+      providerSnapshot?.id??null,providerSnapshot?.version??null,...(visible?['visible-v1']:[]),period.id,userId,now,now,env.ENVIRONMENT,
       budgetDay,budgetReserve,budgetLimit,providerSnapshot?.id??null,providerSnapshot?.id??null,providerSnapshot?.version??null),
     env.DB.prepare("UPDATE subscription_daily_usage SET reserved=reserved+1,version=version+1,last_reservation_ref=?,updated_at=? WHERE period_id=? AND day_index=? AND used+reserved<(SELECT daily_limit FROM subscription_periods WHERE id=?) AND EXISTS(SELECT 1 FROM ai_requests WHERE user_id=? AND request_id=? AND reservation_nonce=? AND status='reserved')")
       .bind(nonce,now,period.id,day.dayIndex,period.id,userId,requestId,nonce),
@@ -127,26 +129,28 @@ export async function confirmSubscribedDelivery(env:Env,userId:string,requestId:
   }
 }
 
-type ReleaseMode = 'provider_failed' | 'provider_timeout' | 'provider_abandoned' | 'delivery_expired';
+type ReleaseMode = 'provider_failed' | 'provider_timeout' | 'provider_abandoned' | 'delivery_expired' | 'delivery_discarded';
 
 /** Atomic release; stale unknown provider requests conservatively settle budget. */
 async function releaseSubscribedAllocation(env:Env,userId:string,requestId:string,now:number,mode:ReleaseMode,cost?:RequestCost):Promise<boolean>{
   const a=await pendingSubscriptionAllocation(env,userId,requestId);
   if(!a)return false;
-  const claim=uuid(),isDelivery=mode==='delivery_expired',isTimeout=mode==='provider_timeout',isAbandoned=mode==='provider_abandoned';
+  const claim=uuid(),discarded=mode==='delivery_discarded',isDelivery=mode==='delivery_expired'||discarded,isTimeout=mode==='provider_timeout',isAbandoned=mode==='provider_abandoned';
   const reqWhere=isDelivery
-    ? "status='reserved' AND generation_phase='awaiting_delivery' AND response_expires_at IS NOT NULL AND response_expires_at<? AND delivery_confirmation_id IS NULL"
+    ? (discarded?"status='reserved' AND generation_phase='awaiting_delivery' AND delivery_protocol='visible-v1' AND consumed=0 AND delivery_confirmation_id IS NULL AND NOT EXISTS(SELECT 1 FROM ai_display_events e WHERE e.user_id=ai_requests.user_id AND e.request_id=ai_requests.request_id AND e.event_type='displayed')":"status='reserved' AND generation_phase='awaiting_delivery' AND response_expires_at IS NOT NULL AND response_expires_at<? AND delivery_confirmation_id IS NULL")
     : (isTimeout||isAbandoned)
     ? "status IN ('reserved','uncertain') AND generation_phase='generating' AND raw_response IS NULL AND response_expires_at IS NULL"+(isTimeout?" AND created_at<?":"")+" AND delivery_confirmation_id IS NULL AND budget_finalization_ref IS NULL"
     : "status='reserved' AND generation_phase='generating' AND raw_response IS NULL AND response_expires_at IS NULL AND delivery_confirmation_id IS NULL AND budget_finalization_ref IS NULL";
-  const reqArgs=isDelivery?[now]:isTimeout?[now-10*60_000]:[];
-  const reqStmt=isDelivery
+  const reqArgs=isDelivery?(discarded?[]:[now]):isTimeout?[now-10*60_000]:[];
+  const reqStmt=discarded
+    ? env.DB.prepare("UPDATE ai_requests SET status='upstream_failed',generation_phase='unknown',completed_at=?,refunded_at=?,undisplayed_release_ref=? WHERE user_id=? AND request_id=? AND "+reqWhere+" AND EXISTS(SELECT 1 FROM subscription_ai_allocations WHERE id=? AND state='reserved')").bind(now,now,claim,userId,requestId,...reqArgs,a.id)
+    : isDelivery
     ? env.DB.prepare("UPDATE ai_requests SET status='upstream_failed',generation_phase='unknown',completed_at=?,refunded_at=? WHERE user_id=? AND request_id=? AND "+reqWhere+" AND EXISTS(SELECT 1 FROM subscription_ai_allocations WHERE id=? AND state='reserved')").bind(now,now,userId,requestId,...reqArgs,a.id)
     : env.DB.prepare("UPDATE ai_requests SET status='upstream_failed',generation_phase='unknown',completed_at=?,refunded_at=?,budget_finalization_ref=? WHERE user_id=? AND request_id=? AND "+reqWhere+" AND EXISTS(SELECT 1 FROM subscription_ai_allocations WHERE id=? AND state='reserved')").bind(now,now,claim,userId,requestId,...reqArgs,a.id);
   const statements=[
     reqStmt,
-    env.DB.prepare("UPDATE subscription_ai_allocations SET state='released',released_at=?,finalization_ref=? WHERE id=? AND state='reserved' AND EXISTS(SELECT 1 FROM ai_requests r WHERE r.user_id=? AND r.request_id=? AND r.status='upstream_failed' AND r.completed_at=? AND "+(isDelivery?"r.response_expires_at<?":"r.budget_finalization_ref=?")+")")
-      .bind(now,claim,a.id,userId,requestId,now,isDelivery?now:claim),
+    env.DB.prepare("UPDATE subscription_ai_allocations SET state='released',released_at=?,finalization_ref=? WHERE id=? AND state='reserved' AND EXISTS(SELECT 1 FROM ai_requests r WHERE r.user_id=? AND r.request_id=? AND r.status='upstream_failed' AND r.completed_at=? AND "+(discarded?"r.undisplayed_release_ref=?":isDelivery?"r.response_expires_at<?":"r.budget_finalization_ref=?")+")")
+      .bind(now,claim,a.id,userId,requestId,now,isDelivery&&!discarded?now:claim),
     env.DB.prepare("UPDATE subscription_daily_usage SET reserved=reserved-1,version=version+1,last_finalization_ref=?,updated_at=? WHERE period_id=? AND day_index=? AND reserved>0 AND EXISTS(SELECT 1 FROM subscription_ai_allocations WHERE id=? AND state='released' AND finalization_ref=?)")
       .bind(claim,now,a.period_id,a.day_index,a.id,claim),
     env.DB.prepare("INSERT INTO subscription_usage_events(id,user_id,period_id,request_id,day_index,event_type,created_at) SELECT ?,user_id,period_id,request_id,day_index,'release',? FROM subscription_ai_allocations WHERE id=? AND state='released' AND finalization_ref=? AND EXISTS(SELECT 1 FROM subscription_daily_usage WHERE period_id=? AND day_index=? AND last_finalization_ref=?) ON CONFLICT(user_id,request_id,event_type) DO NOTHING")
@@ -210,4 +214,11 @@ export async function cleanupSubscribedReservations(env:Env,now=nowMs(),userId?:
 export async function abandonStaleSubscribedGeneration(env:Env,now:number,userId:string,requestId:string):Promise<void>{
   if(!subscriptionsEnabled(env))return;
   await cleanupSubscribedReservations(env,now,userId,requestId);
+}
+
+export async function discardUnshownSubscribedDelivery(env:Env,userId:string,requestId:string,now=nowMs()):Promise<boolean>{
+ if(!subscriptionsEnabled(env))return false;
+ const row=await env.DB.prepare("SELECT 1 FROM ai_requests WHERE user_id=? AND request_id=? AND status='reserved' AND generation_phase='awaiting_delivery' AND delivery_protocol='visible-v1' AND NOT EXISTS(SELECT 1 FROM ai_display_events e WHERE e.user_id=ai_requests.user_id AND e.request_id=ai_requests.request_id AND e.event_type='displayed')").bind(userId,requestId).first();
+ if(!row)return false;
+ return releaseSubscribedAllocation(env,userId,requestId,now,'delivery_discarded');
 }

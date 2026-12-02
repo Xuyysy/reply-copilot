@@ -6,6 +6,7 @@ import { jsonBody, nowMs, sha256 } from "./security";
 import { subscriptionsEnabled } from "./subscription-account";
 import { response } from "./http";
 import { finishGeneration, reserveGeneration, checkGenerationReplay, balance } from "./quota";
+import {applyPriorTerminalOutcomes} from "./display-outcome";
 import { buildPrompts } from "../../prompts/prompt-builder.js";
 import { buildProductionV55NoCorpusPrompts } from "../../prompts/prompt-v5-no-corpus.js";
 import { rerankV5DefaultStyle } from "../../prompts/reply-v5-quality.js";
@@ -105,7 +106,13 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   const hash = await sha256(JSON.stringify(input));
   const enabled = await env.DB.prepare("SELECT value FROM system_settings WHERE key='ai_enabled'").first<{value:string}>();
   if (enabled?.value !== "1") throw new ApiFailure(503,"AI_DISABLED","AI 服务暂时停止，请稍后再试。");
+  if(input.deliveryProtocol==='visible-v1'&&env.AI_VISIBLE_DELIVERY_SCHEMA_READY!=='1')throw new ApiFailure(503,'VISIBLE_DELIVERY_NOT_READY','新版回复交付暂不可用，请稍后重试。');
   const mode=aiMode(env);
+  // The handoff is transport metadata, not part of the immutable request hash.
+  // It runs only for an explicit new-protocol cancellation, before reserving B.
+  const releasedRequestIds=input.deliveryProtocol==="visible-v1"&&Array.isArray(body.priorTerminalOutcomes)
+    ?await applyPriorTerminalOutcomes(env,session.user_id,input.requestId,body.priorTerminalOutcomes):[];
+  const releaseFields=releasedRequestIds.length?{releasedRequestIds}:{};
   // Released clients cache quota.totalRemaining as generation eligibility.
   // Their parser accepts an absent quota on generation/ACK. Usage still carries
   // the original permanent balance fields and the server-owned status.
@@ -116,7 +123,7 @@ export async function generate(request: Request, env: Env): Promise<Response> {
     return {quota:await getQuota()};
   };
   const prior=await trace.measure("worker_replay",()=>checkGenerationReplay(env,session,input.requestId,hash,{omitSubscriptionReplayQuota:true}));
-  if(prior?.kind==="replay")return response(withTimings({requestId:input.requestId,raw:serializeModelOutput(prior.raw),...(prior.quota===undefined?{}:{quota:prior.quota})}),200,env,request);
+  if(prior?.kind==="replay")return response(withTimings({requestId:input.requestId,raw:serializeModelOutput(prior.raw),...releaseFields,...(prior.quota===undefined?{}:{quota:prior.quota})}),200,env,request);
   const promptBuilder=env.ENVIRONMENT==="production"&&input.outputSchemaVersion===2?buildProductionV55NoCorpusPrompts:buildPrompts;
   const prompts = promptBuilder({ postContext: input.post, voiceProfile: input.profile, recentHistory: input.history, styleStats: input.styleStats, replyStyle: input.replyStyle, outputSchemaVersion: input.outputSchemaVersion || 1 } as any);
   const configuredModel=mode==="real"?await trace.measure("worker_config",()=>activeProvider(env)):null;
@@ -124,7 +131,7 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   const budgetReserve=configuredModel?configuredReservation(configuredModel,prompts.system,prompts.user):reservationCost(env,prompts.system,prompts.user,mode);
   trace.addDurations({worker_prepare:performance.now()-started});
   const execution = await executeAiGeneration({
-    reserve: () => trace.measure("worker_reserve",()=>reserveGeneration(env, session, input.requestId, hash, budgetReserve, configuredModel?{id:configuredModel.config.configId,version:configuredModel.config.version}:null,{prechecked:true,omitNewQuota:true,omitSubscriptionReplayQuota:true})),
+    reserve: () => trace.measure("worker_reserve",()=>reserveGeneration(env, session, input.requestId, hash, budgetReserve, configuredModel?{id:configuredModel.config.configId,version:configuredModel.config.version}:null,{prechecked:true,omitNewQuota:true,omitSubscriptionReplayQuota:true,deliveryProtocol:input.deliveryProtocol==="visible-v1"?"visible-v1":"legacy"})),
     provider: () => configuredModel ? requestConfiguredModel({config:configuredModel.config,apiKey:configuredModel.apiKey,system:prompts.system,user:prompts.user,inputRateMicroUsdPerMillion:configuredModel.config.inputRateMicroUsdPerMillion,outputRateMicroUsdPerMillion:configuredModel.config.outputRateMicroUsdPerMillion,reservedCostMicroUsd:budgetReserve,validateOutput:true,performanceTrace:trace.enabled?trace:null}) : trace.measure("model",()=>provider(env, prompts.system, prompts.user, mode)),
     validate: (result: Awaited<ReturnType<typeof provider>>) => {
       if(mode==="real"&&!configuredModel) {
@@ -146,7 +153,7 @@ export async function generate(request: Request, env: Env): Promise<Response> {
     },
     finish: (raw: string | null, usage: {model:string;inputTokens:number;outputTokens:number;costMicroUsd:number}|undefined) => trace.measure("worker_finish",()=>finishGeneration(env, session.user_id, input.requestId, raw, usage)),
   });
-  if (execution.kind === "replay") return response(withTimings({ requestId: input.requestId, raw: serializeModelOutput(execution.raw), ...(execution.quota===undefined?{}:{quota:execution.quota}) }), 200, env, request);
+  if (execution.kind === "replay") return response(withTimings({ requestId: input.requestId, raw: serializeModelOutput(execution.raw), ...releaseFields, ...(execution.quota===undefined?{}:{quota:execution.quota}) }), 200, env, request);
   if (execution.kind === "abandoned") throw new ApiFailure(409,"GENERATION_ABANDONED","这次生成已结束，请使用新的回复请求。");
   if (execution.kind === "failed") {
     const error = execution.error;
@@ -158,5 +165,5 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   const quotaFields=funding==="subscription"?{}:
     funding==="free"||funding==="paid"?{quota:await balance(env,session.user_id)}:
     await wireQuota(()=>balance(env,session.user_id));
-  return response(withTimings({ requestId: input.requestId, raw: execution.raw, ...quotaFields }), 200, env, request);
+  return response(withTimings({ requestId: input.requestId, raw: execution.raw, ...quotaFields, ...releaseFields }), 200, env, request);
 }
