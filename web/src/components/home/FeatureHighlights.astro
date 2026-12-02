@@ -1,4 +1,7 @@
 ---
+interface Props {
+  highlights: readonly (readonly [string, string, string, string])[];
+}
 const {highlights}=Astro.props;
 ---
 <div class="toolkit-highlight-list" aria-label="Key capabilities / 核心介绍">
