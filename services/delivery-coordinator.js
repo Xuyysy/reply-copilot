@@ -58,7 +58,17 @@ export class DeliveryCoordinator {
     const previous=previousForId||(!this.fastPostSwitch?this.tail.catch(()=>{}):Promise.resolve());
     const run=previous.then(()=>{if(deadline.expired)throw fail('REQUEST_CANCELLED','等待已结束，请重新操作。');return this.run(frozen,signal,input.performanceTrace,()=>!deadline.expired&&(!this.visibleDelivery||!signal?.aborted));});
     let timer;
-    const bounded=Promise.race([run,new Promise((_,reject)=>{timer=setTimeout(()=>{deadline.expired=true;reject(fail('GENERATION_RECOVERY_REQUIRED','上一条生成未完成。可以恢复上一条，或放弃并重新生成。'));},this.waitTimeoutMs);})]).finally(()=>clearTimeout(timer));
+    const bounded=Promise.race([run,new Promise((_,reject)=>{timer=setTimeout(()=>{deadline.expired=true;reject(fail('GENERATION_RECOVERY_REQUIRED',this.visibleDelivery?'本条生成超时，可立即继续下一条。':'上一条生成未完成。可以恢复上一条，或放弃并重新生成。'));},this.waitTimeoutMs);})]).catch(error=>{
+      // A failed visible-mode generation never returned a usable draft to
+      // its caller. Stage the owner-bound terminal intent BEFORE exposing the
+      // rejection, not after a separate UI/background cancellation message.
+      // A same-ID replay that was already ready/displayed is not disposable.
+      const known=this.requestOwners.get(frozen.requestId);
+      if(this.visibleDelivery&&known&&!known.ready){
+        this.stageOutcome(known.ownerId,{requestId:frozen.requestId,eventType:'not_displayed',reason:signal?.aborted?'user_cancelled':'generation_error',surface:'none'});
+      }
+      throw error;
+    }).finally(()=>clearTimeout(timer));
     const settled=bounded.catch(()=>{});
     this.requestTails.set(frozen.requestId,settled);
     // Delete only our own entry; later retries may have replaced it.
@@ -196,7 +206,7 @@ export class DeliveryCoordinator {
         if(this.visibleDelivery&&Array.isArray(client.lastReleasedRequestIds)){
           const confirmed=new Set(client.lastReleasedRequestIds);
           for(const old of priorTerminalOutcomes)if(confirmed.has(old.requestId))
-            void this.clearResolved({ownerId:record.ownerId,input:{requestId:old.requestId}});
+            void this.clearResolved({ownerId:record.ownerId,input:{requestId:old.requestId}}).catch(()=>{});
         }
       }
       if(this.fenced.has(record.ownerId+':'+record.input.requestId))throw fail('GENERATION_ABANDONED','本次生成已结束。');
