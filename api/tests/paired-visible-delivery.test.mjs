@@ -8,10 +8,10 @@ import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {fixture} from './helpers/payment-v2.mjs';
 
-const CLIENT_SHA='725566384183001208eccc6e480ec7435181810d';
+const CLIENT_SHA='ea96cef9c9980641462f9e65240c0ac5bb73b585';
 const SERVER_SHA='b088c62ec2b79376cade06e06974715b378c4e87';
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const makeInput=n=>({requestId:randomUUID(),sourceText:'Synthetic public post '+n,sourceUrl:'https://x.com/example/status/'+n});
@@ -51,7 +51,7 @@ async function setup(t,credits=1){
  const row=id=>f.sql.prepare('SELECT status,consumed FROM ai_requests WHERE request_id=?').get(id);
  const balance=()=>({...f.sql.prepare('SELECT free_balance,free_generation_reserved FROM credit_accounts').get()});
  const debitCount=()=>f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n;
- return {f,states,router,coordinator,calls,row,balance,debitCount,setIntercept:fn=>intercept=fn};
+ return {f,states,router,coordinator,calls,row,balance,debitCount,setIntercept:fn=>intercept=fn, switchToken:token=>{data.replyCopilotAccountToken=token;states.invalidate();}};
 }
 test('pinned Chrome + Worker: last credit, lost A terminal HTTP, B handoff and idempotent visible debit',async t=>{
  const x=await setup(t),a=makeInput(101),b=makeInput(102);
@@ -121,4 +121,48 @@ test('pinned Chrome + Worker: A displayed but receipt pending, B with own credit
  assert.equal(x.debitCount(),2);
  assert.deepEqual(x.balance(),{free_balance:0,free_generation_reserved:0});
  console.log('Paired protocol source pins',SERVER_SHA,CLIENT_SHA);
+});
+
+test('pinned Chrome + Worker: lost successful displayed response can be retried without a second debit',async t=>{
+ const x=await setup(t,2),a=makeInput(401),b=makeInput(402);
+ await x.router.generateReplies(a);
+ let lost=false;
+ x.setIntercept(async({path,body,invoke})=>{
+  const response=await invoke();
+  if(path.endsWith('/display-outcome')&&body.requestId===a.requestId&&!lost){lost=true;assert.equal(response.status,200);throw Error('synthetic response lost after commit');}
+  return response;
+ });
+ await assert.rejects(x.coordinator.reportDisplayOutcome(receipt(a.requestId)),e=>e.code==='NETWORK_ERROR');
+ assert.equal(x.debitCount(),1);
+ await x.router.generateReplies(b);
+ assert.equal((await x.coordinator.reportDisplayOutcome(receipt(b.requestId))).ok,true);
+ assert.equal((await x.coordinator.reportDisplayOutcome(receipt(a.requestId))).ok,true);
+ assert.equal(x.debitCount(),2);
+ assert.deepEqual(x.balance(),{free_balance:0,free_generation_reserved:0});
+});
+test('pinned Chrome + Worker: new account recovery is independent of late old account response',async t=>{
+ const x=await setup(t),a=makeInput(501),b=makeInput(502);
+ await x.router.generateReplies(a);
+ const held=defer(),entered=defer(),token='c'.repeat(64);
+ x.f.sql.exec("INSERT INTO users(id,email,email_verified_at,created_at,username,password_hash) VALUES('other-user','other@example.test',1,1,'other-user','test-hash'); INSERT INTO credit_accounts(user_id,free_balance,paid_balance,created_at,updated_at) VALUES('other-user',1,0,1,1); INSERT INTO credit_batches(id,user_id,bucket,source_kind,grant_credits,remaining_credits,granted_at,history_confidence,status) VALUES('other-free','other-user','free','signup',1,1,1,'tracked','active')");
+ x.f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES('other-session',?,'other-user','extension',1,?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+600000);
+ x.setIntercept(async({path,invoke})=>{
+  const response=await invoke();
+  if(path.endsWith('/'+a.requestId)){entered.resolve();await held.promise;}
+  return response;
+ });
+ const stale=x.coordinator.recoverPending({requestId:a.requestId}).catch(e=>e);
+ await entered.promise;
+ try{
+  x.switchToken(token);
+  assert.equal(typeof await x.router.generateReplies(b),'string');
+  const fresh=await x.coordinator.recoverPending({requestId:b.requestId});
+  assert.equal(fresh.requestId,b.requestId);
+  assert.equal((await x.coordinator.reportDisplayOutcome(receipt(b.requestId))).ok,true);
+  assert.equal(x.row(a.requestId).consumed,0);
+  assert.equal(x.row(b.requestId).consumed,1);
+  assert.deepEqual((await x.coordinator.listPending()).map(r=>r.requestId),[]);
+ }finally{held.resolve();}
+ assert.equal((await stale).code,'AUTH_REQUIRED');
+ assert.equal(x.debitCount(),1);
 });
