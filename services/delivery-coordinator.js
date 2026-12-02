@@ -32,8 +32,8 @@ function envelope(input){
   return JSON.parse(JSON.stringify(Object.fromEntries(['requestId','sourceText','sourceUrl','voiceProfile','recentHistory','styleStats','replyStyle'].map(key=>[key,input[key]]))));
 }
 export class DeliveryCoordinator {
-  constructor({storage,createClient,getAccountId,clock=Date.now,waitTimeoutMs=35000,completion=null,fastPostSwitch=false}){
-    this.storage=storage;this.createClient=createClient;this.getAccountId=getAccountId;this.clock=clock;this.tail=Promise.resolve();this.lastQuota=null;this.lastSubscription=null;this.waitTimeoutMs=waitTimeoutMs;this.fenced=new Set();this.memory=[];this.storageTail=Promise.resolve();this.recoveries=new Map();this.pendingMemory=null;this.completion=completion;this.fastPostSwitch=fastPostSwitch;this.requestTails=new Map();
+  constructor({storage,createClient,getAccountId,clock=Date.now,waitTimeoutMs=35000,completion=null,fastPostSwitch=false,visibleDelivery=false,getSessionToken=null}){
+    this.storage=storage;this.createClient=createClient;this.getAccountId=getAccountId;this.clock=clock;this.tail=Promise.resolve();this.lastQuota=null;this.lastSubscription=null;this.waitTimeoutMs=waitTimeoutMs;this.fenced=new Set();this.memory=[];this.storageTail=Promise.resolve();this.recoveries=new Map();this.pendingMemory=null;this.completion=completion;this.fastPostSwitch=fastPostSwitch;this.requestTails=new Map();this.visibleDelivery=visibleDelivery;this.getSessionToken=getSessionToken;this.displayTails=new Map();
   }
   generateReplies(input){
     // Snapshot before awaiting: mutable settings/history must not change a replay.
@@ -153,6 +153,7 @@ export class DeliveryCoordinator {
       }
       throw error;
     }
+    if(this.visibleDelivery){await this.rememberReady(record,raw);return {completed};}
     this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
     const retained=[...completed.filter(row=>row.input.requestId!==record.input.requestId),
       {...record,raw,quota:this.lastQuota,completedAt:this.clock()}].slice(-4);
@@ -174,6 +175,10 @@ export class DeliveryCoordinator {
       if(raw===undefined&&!canStart())throw fail('REQUEST_CANCELLED','等待已结束，请重新操作。');
       if(raw===undefined)raw=await client.generateReplies({...record.input,...(performanceTrace ? {performanceTrace} : {})});
       if(this.fenced.has(record.ownerId+':'+record.input.requestId))throw fail('GENERATION_ABANDONED','本次生成已结束。');
+      if(this.visibleDelivery){
+        await this.rememberReady(record,raw);
+        return {raw,completed};
+      }
       this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
       const retained=[...completed.filter(row=>row.input.requestId!==record.input.requestId),{...record,raw,quota:this.lastQuota,completedAt:this.clock()}].slice(-4);
       await (performanceTrace?performanceTrace.measure("delivery_persist",()=>this.remember(record,retained)):this.remember(record,retained));
@@ -205,6 +210,55 @@ export class DeliveryCoordinator {
         throw fail('GENERATION_RECOVERY_REQUIRED','有过多尚待确认的回复，请先恢复或结束旧请求。');
       await this.storage.set({[PENDING_INDEX]:exists?index:[...index,record],[PENDING]:record});
     }));
+  }
+  async rememberReady(record,raw){
+    if(await this.getAccountId()!==record.ownerId)throw fail('AUTH_REQUIRED','账户已切换。');
+    await this.writeLocked(()=>withLocalRecordWrite(this.storage,async()=>{
+      const data=await this.storage.get([PENDING,PENDING_INDEX,COMPLETED]);
+      if((data[COMPLETED]||[]).some(row=>row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId))return;
+      if(this.fenced.has(record.ownerId+':'+record.input.requestId))throw fail('GENERATION_ABANDONED','本次生成已结束。');
+      const index=pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock());
+      const previous=index.find(row=>row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId);
+      if(!previous&&index.length>=MAX_PENDING)throw fail('GENERATION_RECOVERY_REQUIRED','有过多待恢复回复。');
+      const ready={...(previous||record),raw,readyAt:this.clock()};
+      const next=[...index.filter(row=>!(row.ownerId===record.ownerId&&row.input.requestId===record.input.requestId)),ready];
+      const latest=data[PENDING]?.ownerId===record.ownerId&&data[PENDING]?.input.requestId===record.input.requestId;
+      await this.storage.set({[PENDING_INDEX]:next,...(latest||!data[PENDING]?{[PENDING]:ready}:{})});
+      if(this.pendingMemory?.ownerId===record.ownerId&&this.pendingMemory?.input.requestId===record.input.requestId)this.pendingMemory=ready;
+    }));
+  }
+  reportDisplayOutcome(outcome){
+    if(!this.visibleDelivery)return Promise.resolve({ok:true,legacy:true});
+    const id=outcome?.requestId;
+    if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id))return Promise.reject(fail('INVALID_DISPLAY_OUTCOME','无效的展示记录。'));
+    const prior=this.displayTails.get(id)||Promise.resolve();
+    const task=prior.catch(()=>{}).then(()=>this.commitDisplayOutcome(outcome));
+    this.displayTails.set(id,task);
+    const clean=()=>{if(this.displayTails.get(id)===task)this.displayTails.delete(id)};
+    void task.then(clean,clean);
+    return task;
+  }
+  async commitDisplayOutcome({requestId,eventType,reason,surface}){
+    const token=this.getSessionToken?await this.getSessionToken():undefined;
+    const ownerId=await this.getAccountId();
+    if(!ownerId||(this.getSessionToken&&(!token||token!==await this.getSessionToken())))throw fail('AUTH_REQUIRED','账户已切换。');
+    const data=await this.storage.get([PENDING,PENDING_INDEX,COMPLETED]);
+    const matches=row=>row?.ownerId===ownerId&&row.input?.requestId===requestId;
+    const done=(data[COMPLETED]||[]).find(matches);
+    const record=pendingEntries(data[PENDING_INDEX],data[PENDING],this.clock()).find(matches)||done;
+    if(!record)throw fail('REQUEST_NOT_FOUND','找不到当前账号的回复记录。');
+    if(eventType==='displayed'&&!record.raw)throw fail('DISPLAY_REQUIRED','尚未取得可用回复。');
+    const client=this.createClient();
+    const receipt=await client.reportDisplayOutcome({requestId,eventType,reason,surface,expectedToken:token});
+    if(receipt?.ok!==true)throw fail('DELIVERY_CONFIRMATION_PENDING','额度确认暂未完成。');
+    if(eventType==='displayed'){
+      this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
+      if(!done){
+        const retained=[...(data[COMPLETED]||[]).filter(row=>!matches(row)),{...record,quota:this.lastQuota,completedAt:this.clock()}].slice(-4);
+        await this.remember(record,retained);
+      }
+    }
+    return receipt;
   }
   async listPending(){
     const ownerId=await this.getAccountId();
@@ -287,6 +341,11 @@ export class DeliveryCoordinator {
     if(abandon&&((state.state==='missing'&&record)||['running','expired'].includes(state.state)))state=await client.recoverGeneration(state.requestId||record.input.requestId,true);
     if(['ready','delivered'].includes(state.state)&&state.raw){
       const raw=await client.receiveDelivery(state);this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
+      if(this.visibleDelivery){
+        await this.rememberReady(record&&record.input.requestId===state.requestId?record:{ownerId,input:{requestId:state.requestId},createdAt:this.clock()},raw);
+        if(record&&record.input.requestId!==state.requestId&&abandon)await this.clearResolved(record);
+        this.tail=Promise.resolve();return {state:'ready',requestId:state.requestId,raw};
+      }
       if(record&&record.input.requestId===state.requestId)await this.remember(record,[...(data[COMPLETED]||[]),{...record,raw,quota:this.lastQuota,completedAt:this.clock()}].slice(-4));
       if(!record||record.input.requestId!==state.requestId)await this.completion?.recovered?.({ownerId,input:{requestId:state.requestId},raw,completedAt:this.clock()}).catch(()=>{});
       if(record&&record.input.requestId!==state.requestId&&abandon)await this.clearResolved(record);

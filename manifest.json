@@ -63,6 +63,7 @@
         "content/composer-adapter.js",
         "content/composer-association.js",
         "content/momentum-presenter.js",
+        "utils/visible-reply.js",
         "content/inline-assistant.js",
         "content/layout-diagnostics.js",
         "content/content-script.js",

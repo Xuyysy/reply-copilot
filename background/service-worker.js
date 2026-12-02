@@ -56,9 +56,11 @@ async function broadcastMomentum() {
 
 const deliveryCoordinator = new DeliveryCoordinator({
   fastPostSwitch: true,
+  visibleDelivery: true,
+  getSessionToken: () => accountClient.token(),
   storage: chrome.storage.local,
   getAccountId: () => accountStates.getOwnerId(),
-  createClient: () => new HostedAIClient({ accountClient }),
+  createClient: () => new HostedAIClient({ accountClient, visibleDelivery:true }),
   completion:{recovered:async receipt=>{const key=momentumReceiptKey(receipt.ownerId,receipt.input.requestId),old=await chrome.storage.local.get(key);await chrome.storage.local.set(momentumReceiptPatch(receipt,momentumView.policyFor(receipt.ownerId),old[key]));},keys:record=>[HISTORY_KEY,USAGE_KEY,momentumReceiptKey(record.ownerId,record.input.requestId)],patch:(data,receipt)=>{
     const meta={requestId:receipt.input.requestId,recommendation:JSON.parse(receipt.raw).recommendation,createdAt:new Date().toISOString()};
     return {...momentumReceiptPatch(receipt,momentumView.policyFor(receipt.ownerId),data[momentumReceiptKey(receipt.ownerId,receipt.input.requestId)]),[HISTORY_KEY]:generatedHistory(data[HISTORY_KEY]||[],meta),[USAGE_KEY]:generatedUsage(data[USAGE_KEY]||[],meta)};
@@ -277,6 +279,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void broadcastSettingsChanged();
     sendResponse({ ok: true }); return false;
   }
+  if(message?.type === "REPLY_COPILOT_DISPLAY_OUTCOME"){
+    const inlineSender=fromXPage&&sender.frameId===0;
+    const sidepanelSender=sender.url===chrome.runtime.getURL('sidepanel/sidepanel.html');
+    if(!inlineSender&&!sidepanelSender){sendResponse({ok:false});return false;}
+    if(message.surface==='sidepanel'&&!sidepanelSender||['inline','editor'].includes(message.surface)&&!inlineSender){sendResponse({ok:false});return false;}
+    const {requestId,eventType,reason,surface}=message;
+    void deliveryCoordinator.reportDisplayOutcome({requestId,eventType,reason,surface}).then(value=>{
+      if(eventType==='displayed')accountStates.invalidate();
+      sendResponse({ok:true,...value});
+    },error=>sendResponse({ok:false,error:error?.message||'展示记录未确认。',code:error?.code||'NETWORK_ERROR'}));
+    return true;
+  }
   if(message?.type === "REPLY_COPILOT_LIST_PENDING_GENERATIONS"){
     if(!fromExtensionPage){sendResponse({ok:false});return false;}
     void deliveryCoordinator.listPending().then(
@@ -301,8 +315,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           :Promise.all([profiles.get(),storage.getReplyStyle(),history.getGenerationContext(20)]));
         const engine = new ReplyEngine({ aiClient: aiProvider, historyService: history });
         const result = await engine.generateReplies({ postContext: { text: message.sourceText, url: message.sourceUrl }, voiceProfile, recentHistory:generationContext.recentHistory, requestId: message.requestId }, { styleStats:generationContext.styleStats, replyStyle, signal: controller.signal, performanceTrace: trace.enabled ? trace : undefined });
-        if (controller.signal.aborted) throw new Error("这条生成请求已取消。");
-        // ACK + receipt/history/usage have already been durably awaited together.
+        if (controller.signal.aborted) {
+          await deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:'not_displayed',reason:'user_cancelled',surface:'none'}).catch(()=>{});
+          throw new Error("这条生成请求已取消。");
+        }
+        // The result is only ready. Debit and generated history follow a visible receipt.
         // Labels are display-only: never start a refresh before returning a draft.
         const labelStarted=performance.now();
         const accountLabel=accountStatusLabel(accountStates.peekState()||{});
@@ -316,7 +333,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(sample) sample.durations.background_total=sample.elapsedMs;
         sendResponse({ ok: true, result, accountLabel, ...(sample ? {performance:sample} : {}) });
       } catch (error) {
-        if (!controller.signal.aborted) void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
+        if (!controller.signal.aborted){
+          void usage.track("api_failure", { requestId: message.requestId }).catch(() => {});
+          await deliveryCoordinator.reportDisplayOutcome({requestId:message.requestId,eventType:"not_displayed",reason:"generation_error",surface:"none"}).catch(()=>{});
+        }
         const sample = trace.snapshot(controller.signal.aborted ? "cancelled" : "failed");
         if(sample) sample.durations.background_total=sample.elapsedMs;
         sendResponse({ ok: false, error: error?.message || "生成失败，请打开侧边栏重试。", ...(typeof error?.code === "string" ? { code: error.code } : {}), ...(sample ? {performance:sample} : {}) });

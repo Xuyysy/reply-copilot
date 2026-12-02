@@ -621,7 +621,7 @@
     current.preferences = preferences;
     current.assistant = api.inlineAssistant.mount(current.anchor, handleAction, { preferences });
     if (current.appliedText) { current.assistant.showResult(current.result.replies, current.appliedStyle || "natural"); current.assistant.showApplied(); }
-    else if (current.result) current.assistant.showResult(current.result.replies, preferences.defaultReplyMode || current.result.defaultStyle || "natural");
+    else if (current.result){current.assistant.showResult(current.result.replies, preferences.defaultReplyMode || current.result.defaultStyle || "natural");current.displayResultId=current.requestId;void confirmInline(current,current.requestId);}
     else if (current.generating) current.assistant.showLoading();
     else if(current.momentumGate)current.assistant.showMomentumGate(current.momentumGate,current.momentumPolicy);
     else if (current.accountStatus === "credits_available") current.assistant.showReady(preferences.autoGenerateOnReply);
@@ -662,7 +662,7 @@
     const inserted = api.composerAdapter.insertOnce(current.editor, requestId, candidate, valid);
     current.applyingReply = false;
     if (!contextAlive || active !== current || current.requestId !== requestId || current.cancelled) return;
-    if (!inserted) { diagnosticTap('mark','fill','not_accepted'); current.assistant?.setStatus("X 回复框未接受自动填入，可复制建议后粘贴。"); return; }
+    if (!inserted) { void displayEvent(requestId,"fill_failed","fill_rejected","editor"); diagnosticTap('mark','fill','not_accepted'); current.assistant?.setStatus("X 回复框未接受自动填入，可复制建议后粘贴。"); return; }
     await new Promise((resolve) => setTimeout(resolve, 80));
     if (!contextAlive || active !== current || current.requestId !== requestId || current.cancelled) return;
     if (current.userTouchedComposer) {
@@ -683,6 +683,8 @@
     current.trace?.mark("editor_verified");
     completeTrace(current,"success");
     current.appliedText = candidate.trim(); current.appliedStyle = style;
+    await confirmEditor(current,requestId,insertedEditor,candidate);
+    if(active!==current||current.cancelled)return;
     current.assistant?.showApplied();
     record("applied", { style, reply: candidate });
   }
@@ -729,6 +731,7 @@
     current.applyingReply=false;
     if(active!==current||current.cancelled)return;
     if(!inserted){
+      void displayEvent(requestId,"fill_failed","fill_rejected","editor");
       diagnosticTap('mark','fill','not_accepted');
       current.assistant?.setStatus("X 未接受此次单次填入，请复制建议，不要反复尝试。");
       return;
@@ -744,6 +747,8 @@
     current.trace?.mark("editor_verified");
     if(causalAuto)completeTrace(current,"success");
     current.appliedText=reply.trim();current.appliedStyle=style;
+    await confirmEditor(current,requestId,editor,reply);
+    if(active!==current||current.cancelled)return;
     current.assistant?.showApplied();
     record("applied",{style,reply});
     traceAssociation(causalAuto?"auto_filled":"confirmed_fill",
@@ -778,6 +783,28 @@
         if (next && contextAlive && active === current && !current.cancelled) refreshMomentum(current, next);
       });
   }
+  function displayEvent(requestId,eventType,reason,surface){
+    return safeSend({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType,reason,surface});
+  }
+  async function confirmVisible(current,requestId,surface,reason,check){
+    if(!current||current.visibleRequestId===requestId||current.visiblePendingId===requestId)return current?.visibleRequestId===requestId;
+    current.visiblePendingId=requestId;
+    try{
+      if(!await globalThis.ReplyCopilotVisibleReply?.afterPaint(()=>contextAlive&&active===current&&!current.cancelled&&check()))return false;
+      current.displayEvidenceId=requestId;
+      const result=await displayEvent(requestId,'displayed',reason,surface);
+      if(result?.ok){current.visibleRequestId=requestId;return true;}
+      void displayEvent(requestId,'confirmation_failed','confirmation_error',surface);
+      if(active===current&&!current.cancelled){current.assistant?.setStatus('建议已展示，额度确认暂未完成。可以恢复同一条，不会重复扣次。');current.assistant?.showRecovery?.();}
+      return false;
+    }finally{if(current.visiblePendingId===requestId)current.visiblePendingId=null;}
+  }
+  function confirmInline(current,requestId,recovery=false){
+    return confirmVisible(current,requestId,'inline',recovery?'recovered_visible':'visible_candidate',()=>current.assistant?.hasVisibleReply?.()===true);
+  }
+  function confirmEditor(current,requestId,editor,value){
+    return confirmVisible(current,requestId,'editor','verified_editor',()=>current.requestId===requestId&&globalThis.ReplyCopilotVisibleReply?.visible(editor)===true&&api.composerAdapter.readText(editor)===value.trim());
+  }
   async function generateActive(requestId) {
     const current = active;
     if (!current || current.requestId !== requestId || current.cancelled || current.generating || current.generated || current.momentumGate) return;
@@ -802,7 +829,10 @@
       if (!contextAlive) return;
       if (!active || active.requestId !== requestId || active.cancelled ||
          (copyOnly ? !current.copyOnly||!current.copyOnlyEditor?.isConnected
-                    : !active.editor?.isConnected)) return;
+                    : !active.editor?.isConnected)) {
+        if(response?.ok)void displayEvent(requestId,'not_displayed','reply_closed','none');
+        return;
+      }
       if (!response?.ok) throw Object.assign(new Error(response?.error || "生成失败，请打开侧边栏重试。"), { code: response?.code || "" });
       diagnosticTap('mark','generation','succeeded');
       current.generated = true; current.generating = false; current.result = response.result;
@@ -810,6 +840,10 @@
       current.assistant?.setAccountLabel(response.accountLabel);
       const selectedStyle = current.preferences?.defaultReplyMode || response.result.defaultStyle || response.result.default_style || "natural";
       current.assistant?.showResult(response.result.replies, selectedStyle);
+      current.displayResultId=requestId;
+      // Confirm a paint before automatic insertion can hide the candidate.
+      await confirmInline(current,requestId);
+      if(active!==current||current.cancelled||current.requestId!==requestId){if(current.displayEvidenceId!==requestId)void displayEvent(requestId,"not_displayed","reply_closed","none");return;}
       current.trace?.mark("candidates_shown");
       void safeSend({ type: "REPLY_COPILOT_ACCOUNT_STATE" }).then((state) => { if (active === current && state?.ok) { current.accountStatus = state.status; current.assistant?.setAccountLabel(state.quota?.totalRemaining != null ? `剩余 ${state.quota.totalRemaining} 次` : response.accountLabel); } });
       if (response.result.recommendation === "skip") { diagnosticTap('mark','fill','recommendation_skip'); current.assistant?.setStatus(`建议先跳过：${response.result.reason}`); }
@@ -830,6 +864,7 @@
         }
       }
       else await autoFillCurrent(current, requestId, selectedStyle);
+      if(current.displayEvidenceId!==requestId)void displayEvent(requestId,"not_displayed",active!==current||current.cancelled?"reply_closed":"panel_hidden","none");
       // A protected draft, skip recommendation or unsafe focus is not a
       // successful automatic insertion. Count it separately, without text.
       completeTrace(current,"incomplete");
@@ -961,6 +996,7 @@
       void confirmQuoteCopyOnlyFill(current,data);
       return;
     }
+    if(action==="display_visibility_changed"){if(current.displayResultId)void confirmInline(current,current.displayResultId);return;}
     if (action === "generate") { void generateActive(current.requestId); return; }
     if(action==='recover-generation'||action==='abandon-generation'){
       if(current.recovering)return;
@@ -975,6 +1011,8 @@
           // A recovered result for a different post is copy-only. Never insert it
           // into the currently associated editor or mistake it for this request.
           current.assistant?.showResult(response.result.replies,response.result.defaultStyle||'natural');
+          current.displayResultId=response.requestId;
+          await confirmInline(current,response.requestId,true);
           refreshMomentum(current,{arm:true});
           current.assistant?.setStatus('上一条回复已恢复，仅供复制；当前帖子可点击重试生成。');current.assistant?.showRetry();return;
         }

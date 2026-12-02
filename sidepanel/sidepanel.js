@@ -5,6 +5,7 @@ import {AccountClient} from '../services/account-client.js';
 import {collectDiagnostics,diagnosticRows,diagnosticAdvice,armReproduction,finishReproduction,cancelReproduction,classifyFailure} from './diagnostics.js';
 import {fetchDiagnosticGrant} from './diagnostic-access.js';
 import {RUNTIME_CONFIG} from '../config/runtime.js';
+import '../utils/visible-reply.js';
 
 
 const storage=new StorageService(),profiles=new VoiceProfileService(),usage=new UsageService(),accountClient=new AccountClient();
@@ -160,7 +161,7 @@ document.addEventListener('click',async event=>{
   }
   if(button.dataset.recoverRequestId){
     const requestId=button.dataset.recoverRequestId;
-    button.disabled=true;$('pending-replies-status').textContent='正在查询原请求并确认额度…';
+    button.disabled=true;$('pending-replies-status').textContent='正在恢复原请求…';
     const epoch=pendingListEpoch;
     try{
       const result=await chrome.runtime.sendMessage({type:'REPLY_COPILOT_RECOVER_GENERATION',abandon:false,requestId});
@@ -168,7 +169,17 @@ document.addEventListener('click',async event=>{
       if(!result?.ok)throw new Error(result?.error||'旧请求尚未就绪，请稍后重试。');
       if(result.state==='ready'&&result.requestId===requestId&&result.result?.replies){
         showRecoveredReplies(result.result.replies);
-        $('pending-replies-status').textContent='旧草稿已恢复。仅可复制；不会填入当前 X 编辑框。';
+        $('pending-replies').classList.remove('hidden');
+        const visible=await globalThis.ReplyCopilotVisibleReply.afterPaint(()=>epoch===pendingListEpoch&&Array.from($('pending-replies-drafts').querySelectorAll('p')).some(node=>node.textContent.trim()&&globalThis.ReplyCopilotVisibleReply.visible(node)));
+        if(epoch!==pendingListEpoch)return;
+        if(visible){
+          const receipt=await chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'}).catch(()=>null);
+          if(epoch!==pendingListEpoch)return;
+          $('pending-replies-status').textContent=receipt?.ok?'旧草稿已恢复。仅可复制；不会填入当前 X 编辑框。':'草稿已展示，额度确认暂未完成。可再次恢复，不会重复扣次。';
+        }else{
+          void chrome.runtime.sendMessage({type:'REPLY_COPILOT_DISPLAY_OUTCOME',requestId,eventType:'not_displayed',reason:'panel_hidden',surface:'none'}).catch(()=>{});
+          $('pending-replies-status').textContent='旧草稿已恢复，等待可见展示确认。';
+        }
       }else $('pending-replies-status').textContent='原请求已结束，未恢复到可用草稿。';
       void refreshPendingReplies();
     }catch(error){$('pending-replies-status').textContent=error?.message||'恢复失败，请稍后再试。';}

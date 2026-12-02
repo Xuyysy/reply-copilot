@@ -206,7 +206,7 @@
       if((action==='abandon-generation'||(action==='retry'&&button.dataset.recovery))&&!event.isTrusted)return;
       if (action === "settings") { onAction("settings", {}); return; }
       if (["register", "login", "pricing", "check-account"].includes(action)) { onAction(action, {}); return; }
-      if (action === "minimize") { root.classList.toggle("collapsed"); button.textContent = root.classList.contains("collapsed") ? "+" : "−"; button.title = root.classList.contains("collapsed") ? "展开悬浮框" : "收起悬浮框"; button.setAttribute("aria-label", button.title); if(postReplyMode)onAction('linger_interaction',{}); return; }
+      if (action === "minimize") { root.classList.toggle("collapsed"); button.textContent = root.classList.contains("collapsed") ? "+" : "−"; button.title = root.classList.contains("collapsed") ? "展开悬浮框" : "收起悬浮框"; button.setAttribute("aria-label", button.title); if(postReplyMode)onAction('linger_interaction',{}); else if(!root.classList.contains('collapsed'))onAction('display_visibility_changed',{}); return; }
       if (action === "dismiss") { if (dismissTimer) clearTimeout(dismissTimer); host.remove(); onAction("dismiss", {}); return; }
       if(action==='momentum-gate-continue'||action==='momentum-gate-dnd'){
         if(gatePreview){hideMomentumGate();return;}
@@ -245,7 +245,7 @@
       }
       notice.textContent = message;
     }
-    return { enterPostReplyMode, showExperimentalFill, showPanelError, isMomentumPreview: () => gatePreview, previewMomentum: data => showMomentumGate(data, data, true), setMomentum(value, request) { try { momentum?.update(value, request); } catch {} }, showMomentumGate, resolveMomentumGate(){hideMomentumGate();}, momentumGateError(message){setGateBusy(false,message||'暂时无法确认，请重试。');}, host, showResult, showApplied, showReady, showLoading, showAccount, setAutoGenerate, setAccountLabel(value) { accountBadge.textContent = value || ""; }, setStatus(message) { setStatus(message); root.querySelector('[data-action="retry"]').classList.add("hidden"); }, showRetry, showRecovery, close() { if (dismissTimer) clearTimeout(dismissTimer); host.remove(); }, setPosition, setCollapsed(value) { root.classList.toggle("collapsed", value); } };
+    return { enterPostReplyMode, showExperimentalFill, showPanelError, isMomentumPreview: () => gatePreview, previewMomentum: data => showMomentumGate(data, data, true), setMomentum(value, request) { try { momentum?.update(value, request); } catch {} }, showMomentumGate, resolveMomentumGate(){hideMomentumGate();}, momentumGateError(message){setGateBusy(false,message||'暂时无法确认，请重试。');}, host, hasVisibleReply(){return !root.classList.contains('collapsed')&&!root.classList.contains('gate-open')&&Boolean(reply.textContent?.trim())&&globalThis.ReplyCopilotVisibleReply?.visible(reply)===true;}, showResult, showApplied, showReady, showLoading, showAccount, setAutoGenerate, setAccountLabel(value) { accountBadge.textContent = value || ""; }, setStatus(message) { setStatus(message); root.querySelector('[data-action="retry"]').classList.add("hidden"); }, showRetry, showRecovery, close() { if (dismissTimer) clearTimeout(dismissTimer); host.remove(); }, setPosition, setCollapsed(value) { root.classList.toggle("collapsed", value); } };
   }
   globalThis.ZaneReplyCopilotContent ||= {};
   globalThis.ZaneReplyCopilotContent.inlineAssistant = { mount, nextCandidateIndex };

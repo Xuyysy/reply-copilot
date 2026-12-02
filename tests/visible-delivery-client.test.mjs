@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {HostedAIClient} from '../services/hosted-ai-client.js';
+import {DeliveryCoordinator} from '../services/delivery-coordinator.js';
+const id='12345678-1234-4234-8234-123456789abc';
+const raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language:'en',reason:'Relevant.',quoteCandidate:null,replies:{natural:'One.',light_humor:'Two.',thoughtful:'Three.'}});
+test('visible mode: generation and recovery do not ACK; receipt endpoint only after display',async()=>{
+ const paths=[],accountClient={request:async(path,options)=>{paths.push({path,body:options.body});return path.endsWith('/display-outcome')?{ok:true}:{raw};}};
+ const c=new HostedAIClient({visibleDelivery:true,config:{hostedApiUrl:'https://example.test'},accountClient});
+ assert.equal(await c.generateReplies({requestId:id,sourceText:'post'}),raw);
+ assert.equal(paths[0].body.deliveryProtocol,'visible-v1');
+ assert.equal(await c.receiveDelivery({requestId:id,raw}),raw);
+ assert.equal(paths.length,1);
+ await c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'visible_candidate',surface:'inline'});
+ assert.equal(paths[1].path,'/v1/ai/requests/'+id+'/display-outcome');
+});
+test('ready generation stays recoverable and commits history only after display; wrong owner cannot settle',async()=>{
+ const data={},calls=[];let owner='owner-a',commits=0;
+ const storage={get:async()=>structuredClone(data),set:async x=>Object.assign(data,structuredClone(x))};
+ const c=new DeliveryCoordinator({storage,fastPostSwitch:true,visibleDelivery:true,getAccountId:async()=>owner,
+  createClient:()=>({generateReplies:async()=>raw,reportDisplayOutcome:async e=>{calls.push(e);return {ok:true}}}),
+  completion:{patch:()=>{commits++;return {}}}});
+ await c.generateReplies({requestId:id,sourceText:'post',sourceUrl:'https://x.com/example/status/1'});
+ assert.equal(commits,0);assert.equal(calls.length,0);assert.equal((await c.listPending()).length,1);
+ await c.reportDisplayOutcome({requestId:id,eventType:'not_displayed',reason:'reply_closed',surface:'none'});
+ assert.equal(commits,0);
+ owner='owner-b';await assert.rejects(c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'}),e=>e.code==='REQUEST_NOT_FOUND');
+ owner='owner-a';await c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'});
+ assert.equal(commits,1);assert.equal((await c.listPending()).length,0);assert.equal(calls.length,2);
+ await c.reportDisplayOutcome({requestId:id,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'});assert.equal(commits,1);
+});
