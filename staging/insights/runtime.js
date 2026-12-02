@@ -173,6 +173,13 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   // Native committed control transitions take precedence over stale timeline data, even after a hover card closes.
   for(const [h,rows] of relations){const dom=mergeFacts(rows),changed=changes.get(h),old=nativeRelations.get(h);if(changed?.size===1)nativeRelations.set(h,{following:[...changed][0],at:now});else if(changed?.size>1)nativeRelations.delete(h);else if(!old&&typeof dom.following==="boolean")nativeRelations.set(h,{following:dom.following,at:now});}
   priorSurfaces=nextSurfaces;
+  // Account-only or relationship-only mode also needs canonical visible
+  // post IDs to locate linked authors in the modern Relay provider.
+  if(!settings.posts&&(settings.accounts||settings.relationships))for(const s of surfaces){
+   if(!s.surface.matches("article")||!globalThis.ZaneReplyCopilotContent?.postExtractor?.isModernPost(s.surface))continue;
+   const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(s.surface);
+   if(identity?.statusId)postIds.push(identity.statusId);
+  }
   page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
