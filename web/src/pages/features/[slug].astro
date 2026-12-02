@@ -13,6 +13,7 @@ const isMomentum=feature.slug==="creator-momentum";
    <a class="toolkit-card-link" href="/features/" data-zh="← 全部功能">← All features</a>
    <div class="eyebrow" data-zh={feature.tier==="core"?"核心能力":"辅助工具"}>{feature.tier==="core"?"CORE CAPABILITY":"SUPPORTING TOOL"}</div>
    <h1 id="feature-title" data-zh={feature.nameZh}>{feature.nameEn}</h1><p class="lead" data-zh={feature.summaryZh}>{feature.summaryEn}</p>
+   <p class="toolkit-feature-promise" data-zh={feature.taglineZh}>{feature.taglineEn}</p>
    <div class="toolkit-highlight-list" aria-label="Key capabilities / 核心介绍">
     {feature.highlights.map(([titleZh,titleEn,bodyZh,bodyEn],i)=><article class="toolkit-highlight"><span class="toolkit-highlight-number" aria-hidden="true">0{i+1}</span><div><h2 data-zh={titleZh}>{titleEn}</h2><p data-zh={bodyZh}>{bodyEn}</p></div></article>)}
    </div>
@@ -21,5 +22,5 @@ const isMomentum=feature.slug==="creator-momentum";
   <ProductDemo mode={feature.slug}/>
  </section>
  {isMomentum&&<section class="container toolkit-founder" aria-labelledby="founder-title"><div class="eyebrow" data-zh="创始人研究主张">FOUNDER'S THESIS</div><h2 id="founder-title" data-zh="互动势能临界值">Creator Momentum Threshold</h2>{founderNarrative.map(([zh,en],i)=><p class:list={[{"toolkit-founder-lead":i===0,"toolkit-founder-signature":i===6}]} data-zh={zh}>{en}</p>)}</section>}
- <section class="container toolkit-inner toolkit-detail-info"><h2 data-zh="使用细节与说明">Usage details</h2><div class="toolkit-usage-grid">{feature.details.map(([zh,en],i)=><article class="toolkit-usage-card"><span aria-hidden="true">0{i+1}</span><p data-zh={zh}>{en}</p></article>)}</div><p><a class="toolkit-card-link" href={isMomentum?"/#momentum-framework":"/privacy"} data-zh={isMomentum?"了解原创理论 →":"了解隐私与数据处理 →"}>{isMomentum?"Explore the framework →":"Privacy and data handling →"}</a></p></section>
+ <section class="container toolkit-inner toolkit-detail-info"><h2 data-zh="让它成为你的创作优势">Make it part of your creator workflow</h2><div class="toolkit-usage-grid">{feature.details.map(([zh,en],i)=><article class="toolkit-usage-card"><span aria-hidden="true">0{i+1}</span><p data-zh={zh}>{en}</p></article>)}</div><p><a class="toolkit-card-link" href={isMomentum?"/#momentum-framework":"/privacy"} data-zh={isMomentum?"了解原创理论 →":"了解隐私与数据处理 →"}>{isMomentum?"Explore the framework →":"Privacy and data handling →"}</a></p></section>
 </Base>

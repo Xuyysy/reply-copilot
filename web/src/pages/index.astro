@@ -1,6 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import ProductDemo from "../components/home/ProductDemo.astro";
+import FloatingReplyPreview from "../components/home/FloatingReplyPreview.astro";
 import FeatureGrid from "../components/home/FeatureGrid.astro";
 import LatestUpdates from "../components/home/LatestUpdates.astro";
 ---
@@ -67,11 +68,7 @@ import LatestUpdates from "../components/home/LatestUpdates.astro";
       <div class="hero-actions"><a class="button" data-site-primary href="/guide" data-site-text="homeCta" hidden></a><a class="button" data-default-primary data-account-cta href="/login?mode=register" hidden><span data-zh="免费领取 200 次">Get 200 free generations</span> →</a><a class="button secondary" data-site-internal="homeSecondaryCtaHref" href="/guide"><span data-site-text="homeSecondaryCta" data-zh="了解如何使用">How it works</span></a><a class="button momentum-hero-link" href="#momentum-framework"><span data-zh="探索互动势能">Explore Creator Momentum</span><span aria-hidden="true">↗</span></a></div>
       <p class="fineprint"><span data-zh="无需 API Key · 无需信用卡 · 免费额度不主动过期">No API key · No credit card · Free credits do not expire</span></p>
     </div>
-    <div class="product-frame home-product-preview" aria-label="Illustrative product preview">
-      <div class="frame-head"><span>● ● ● &nbsp; x.com</span><span data-zh="示意界面，非真实录屏">Illustrative preview · not a video</span></div>
-      <div class="frame-post"><span class="avatar">A</span><strong>@alexbuilds</strong><p style="margin:14px 0 0" data-zh="做产品最难的部分，不是开始，而是每天回来再做一点。">The hardest part of building isn't starting. It's showing up again tomorrow.</p></div>
-      <div class="reply-card"><div class="reply-card-head"><img class="brand-mark" src="/favicon.svg" alt="" /><strong data-zh="x-Reply-Helper · 建议草稿">x-Reply-Helper · Suggested draft</strong></div><div class="reply-tabs"><span data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div><p style="line-height:1.7;margin:0" data-zh="太真实了。真正拉开差距的，往往就是那些没人看见、但你还是继续做的日子。">This hits. The quiet days when nobody's watching are usually where the real progress happens.</p><div class="preview-actions"><span data-zh="换一个">Regenerate</span><span data-zh="复制">Copy</span><span data-zh="填入回复框">Fill reply</span></div><div class="fineprint" style="margin-top:14px" data-zh="产品交互示意 · 草稿可编辑 · 发送由你决定">Illustrative preview · Editable draft · You choose whether to send</div></div>
-    </div>
+    <div class="product-frame home-product-preview floating-home-preview" aria-label="Illustrative floating reply assistant"><FloatingReplyPreview/></div>
   </section>
   <div class="benefit-bar"><div class="container benefit-inner"><span data-zh="新用户获赠 200 次">200 credits for new users</span><span data-zh="一次生成，三种风格">Three styles per generation</span><span data-zh="只在确认后发送">You decide when to post</span></div></div>
 
