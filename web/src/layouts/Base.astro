@@ -1,7 +1,7 @@
 ---
 import "../styles/global.css";
 import "../styles/creator-toolkit.css";
-const { title = "x-Reply-Helper", titleEn = title, description = "x-Reply-Helper · 专为 X 创作者打造的智能增长工具箱。" } = Astro.props;
+const { title = "x-Reply-Helper", titleEn = title, description = "x-Reply-Helper · AI 回复助手与互动势能引擎，专为 X 创作者打造。" } = Astro.props;
 const pageTitle = `${title} · x-Reply-Helper`;
 const isAdminPage = Astro.url.pathname.startsWith("/admin");
 const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
@@ -78,7 +78,7 @@ const isGuidePage = /^\/guide\/?$/.test(Astro.url.pathname);
     <main id="site-main"><slot /></main>
     <footer class="footer">
       <div class="container footer-inner">
-        <span>© {new Date().getFullYear()} x-Reply-Helper · <span data-site-text="footerText" data-zh="X 创作者工具箱 · 由你决定如何互动">Creator toolkit for X · You decide how to engage.</span></span>
+        <span>© {new Date().getFullYear()} x-Reply-Helper · <span data-site-text="footerText" data-zh="AI 回复 × 互动势能 · 由你决定如何互动">AI replies × Creator Momentum · You decide how to engage.</span></span>
         <div class="footer-links">
           {!isAdminPage && <a href="/features/" data-zh="产品功能">Features</a>}
           {!isAdminPage && <a href="/changelog/" data-zh="更新日志">Changelog</a>}

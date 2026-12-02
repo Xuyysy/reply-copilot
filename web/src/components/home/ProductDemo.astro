@@ -1,11 +1,34 @@
-<div class="toolkit-demo" aria-label="Illustrative product preview / 产品交互示意">
- <div class="toolkit-demo-top"><span aria-hidden="true">● ● ●</span><strong>x.com</strong><span data-zh="虚构示例">Illustration</span></div>
- <div class="toolkit-post">
-  <div class="toolkit-author"><span class="toolkit-avatar" aria-hidden="true">T</span><div><strong>TechFlow</strong><small>@techflow_demo · 26m</small></div></div>
-  <div class="toolkit-signal" aria-label="Example insight label" data-zh="↔ 🔥⚡ 216/m 2.3×粉 2.4K">↔ 🔥⚡ 216/m 2.3× followers 2.4K</div>
+---
+const {mode="core"}=Astro.props;
+const ai=mode==="core"||mode==="ai-reply";
+const momentum=mode==="core"||mode==="creator-momentum";
+const insights=mode==="account-insights"||mode==="post-insights";
+---
+<div class="toolkit-demo" data-demo-mode={mode} aria-label="Illustrative product preview / 产品交互示意">
+ <div class="toolkit-demo-top"><span aria-hidden="true">● ● ●</span><strong>X REPLY HELPER</strong><span data-zh="虚构示例">Illustration</span></div>
+ {ai&&<section class="toolkit-ai-panel" data-demo-core="ai-reply">
+  <div class="toolkit-panel-title"><span>✦</span><strong data-zh="01 / AI 回复助手">01 / AI REPLY ASSISTANT</strong></div>
+  <div class="toolkit-post"><div class="toolkit-author"><span class="toolkit-avatar" aria-hidden="true">T</span><div><strong>TechFlow</strong><small>@techflow_demo · 26m</small></div></div><p data-zh="AI 改变的不只是开发效率，还有我们创造产品的方式。">AI is changing not just how fast we build, but how we build products.</p></div>
+  <div class="toolkit-draft"><div class="toolkit-panel-title"><span>✦</span><strong data-zh="AI 建议草稿">AI suggested draft</strong></div><div class="toolkit-tones"><span data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div><p data-zh="以前拼的是开发速度，现在更考验发现真实需求的能力。">Building fast used to be the edge. Now finding the right problem matters even more.</p><small data-zh="可编辑草稿 · 由你确认发送">Editable draft · You decide to send</small></div>
+ </section>}
+ {momentum&&<section class="toolkit-momentum-panel" data-demo-core="creator-momentum">
+  <div class="toolkit-panel-title"><span>⚡</span><strong data-zh="02 / 互动势能引擎">02 / CREATOR MOMENTUM</strong><span class="toolkit-pro">PRO</span></div>
+  <svg viewBox="0 0 320 116" width="100%" role="img" aria-label="Conceptual momentum threshold research curve">
+   <path d="M8 28H312M8 55H312M8 82H312M8 108H312" stroke="#405575" stroke-width=".7"/>
+   <path d="M8 104 C65 101 92 93 133 78 S182 65 211 47 S274 23 310 8 L310 108H8Z" fill="#294572"/>
+   <path d="M8 104 C65 101 92 93 133 78 S182 65 211 47 S274 23 310 8" fill="none" stroke="#9bbaff" stroke-width="3" stroke-linecap="round"/>
+   <path d="M211 12V108" stroke="#8ab7ed" stroke-dasharray="4 4"/><circle cx="211" cy="47" r="5" fill="#b9dbff"/>
+  </svg>
+  <div class="toolkit-momentum-labels"><span data-zh="互动积累">Engagement</span><span data-zh="临界信号">Threshold</span><span data-zh="原创窗口">Publishing window</span></div>
+  <small data-zh="原创研究框架 · 概念示意，不保证流量">Original research framework · conceptual illustration, not guaranteed reach</small>
+ </section>}
+ {insights&&<section class="toolkit-insight" data-demo-support={mode}>
+  <div class="toolkit-panel-title"><span>{mode==="account-insights"?"↔":"🔥"}</span><strong data-zh={mode==="account-insights"?"账号洞察":"热帖雷达"}>{mode==="account-insights"?"Account insights":"Post insights"}</strong></div>
+  <div class="toolkit-post"><div class="toolkit-author"><span class="toolkit-avatar" aria-hidden="true">T</span><div><strong>TechFlow</strong><small>@techflow_demo · 26m</small></div></div>
+  <div class="toolkit-signal" aria-label="Example insight label" data-zh={mode==="account-insights"?"↔ 2.4K":"🔥⚡ 216/m 2.3×粉"}>{mode==="account-insights"?"↔ 2.4K":"🔥⚡ 216/m 2.3× followers"}</div>
   <p data-zh="AI 改变的不只是开发效率，还有我们创造产品的方式。">AI is changing not just how fast we build, but how we build products.</p>
-  <div class="toolkit-stats"><span>↩ 12</span><span>↻ 46</span><span>♡ 186</span><span>▥ 5.6K</span></div>
- </div>
- <div class="toolkit-insight"><div class="toolkit-panel-title"><span>⚡</span><strong data-zh="值得优先考虑回复">Consider replying first</strong></div><p data-zh="浏览较快，回复相对较少 · 指标仅供参考">Strong pace, relatively few replies · reference only</p><div class="toolkit-data"><div><small data-zh="平均流速">Avg. pace</small><b>216/m</b></div><div><small data-zh="粉丝数">Followers</small><b>2.4K</b></div><div><small data-zh="传播倍数">Views/followers</small><b>2.3×</b></div></div></div>
- <div class="toolkit-draft"><div class="toolkit-panel-title"><span>✦</span><strong data-zh="AI 建议草稿">AI suggested draft</strong></div><div class="toolkit-tones"><span data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div><p data-zh="以前拼的是开发速度，现在更考验发现真实需求的能力。">Building fast used to be the edge. Now finding the right problem matters even more.</p><small data-zh="可编辑草稿 · 由你确认发送">Editable draft · You decide to send</small></div>
+  {mode==="post-insights"&&<div class="toolkit-stats"><span>↩ 12</span><span>↻ 46</span><span>♡ 186</span><span>▥ 5.6K</span></div>}</div>
+  {mode==="account-insights"?<div class="toolkit-data"><div><small data-zh="关注关系">Relationship</small><b data-zh="互关">Mutual</b></div><div><small data-zh="粉丝数">Followers</small><b>2.4K</b></div><div><small data-zh="粉关比">Follower ratio</small><b>8:1</b></div></div>:<div class="toolkit-data"><div><small data-zh="平均流速">Avg. pace</small><b>216/m</b></div><div><small data-zh="粉丝数">Followers</small><b>2.4K</b></div><div><small data-zh="传播倍数">Views/followers</small><b>2.3×</b></div></div>}
+  <small data-zh="辅助互动判断 · 指标仅供参考">Supporting engagement decisions · reference only</small>
+ </section>}
 </div>
