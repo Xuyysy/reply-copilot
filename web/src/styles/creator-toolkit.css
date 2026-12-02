@@ -184,3 +184,29 @@
  .public-refresh #creator-momentum .toolkit-home-overview > a small {font-size:10px;}
  .public-refresh #creator-momentum .toolkit-demo {padding:9px;}
 }
+
+/* Short feature demonstrations should not leave an empty right column below them.
+   Keep the complete AI floating-window detail in its existing two-column layout. */
+.public-refresh .toolkit-detail-wide-benefits {
+  grid-template-areas:"intro preview" "benefits benefits";
+  column-gap:clamp(24px,4vw,52px);
+  row-gap:clamp(20px,2.5vw,32px);
+  align-items:center;
+}
+.public-refresh .toolkit-detail-wide-benefits > .toolkit-detail-copy {grid-area:intro;}
+.public-refresh .toolkit-detail-wide-benefits > .toolkit-demo {grid-area:preview;align-self:center;}
+.public-refresh .toolkit-detail-wide-benefits > .toolkit-highlight-list {
+  grid-area:benefits;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:14px;margin:0;
+}
+.public-refresh .toolkit-detail-wide-benefits .toolkit-highlight {flex-direction:column;gap:11px;padding:18px 20px;}
+.public-refresh .toolkit-detail-wide-benefits .toolkit-highlight-number {width:30px;flex:none;}
+.public-refresh .toolkit-detail-wide-benefits .toolkit-highlight h2 {margin-bottom:8px;}
+.public-refresh .toolkit-detail-wide-benefits .toolkit-actions {margin-top:20px;}
+@media(max-width:820px) {
+  .public-refresh .toolkit-detail-wide-benefits {
+    grid-template-areas:"intro" "benefits" "preview";grid-template-columns:minmax(0,1fr);row-gap:20px;
+  }
+  .public-refresh .toolkit-detail-wide-benefits > .toolkit-highlight-list {grid-template-columns:minmax(0,1fr);gap:10px;}
+  .public-refresh .toolkit-detail-wide-benefits .toolkit-highlight {flex-direction:row;gap:12px;padding:14px 16px;}
+  .public-refresh .toolkit-detail-wide-benefits .toolkit-highlight h2 {margin-bottom:5px;}
+}

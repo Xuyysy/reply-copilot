@@ -43,6 +43,21 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
         assert.ok(result.body <= result.view + 1, route+"@"+width+": body overflows "+JSON.stringify(result));
         assert.ok(result.main, route+": missing accessible main landmark");
         assert.equal(result.nav === "none", width > 820, route+"@"+width+": mobile nav");
+        if(route.startsWith("features/")&&route!=="features/ai-reply"){
+          const geometry=await evaluate('(()=>{const rect=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height}};const root=document.querySelector(".toolkit-detail");return {copy:rect(root.querySelector(".toolkit-detail-copy")),demo:rect(root.querySelector(".toolkit-demo")),benefits:rect(root.querySelector(".toolkit-highlight-list")),cards:Array.from(root.querySelectorAll(".toolkit-highlight"),rect)}})()');
+          const {copy,demo,benefits,cards}=geometry;
+          assert.equal(cards.length,3,route+": retain all benefits");
+          if(width===1280){
+            assert.ok(Math.abs((copy.top+copy.bottom)/2-(demo.top+demo.bottom)/2)<=2,route+": aligned introduction and illustration "+JSON.stringify(geometry));
+            assert.ok(benefits.top>=Math.max(copy.bottom,demo.bottom)-1,route+": full-width benefits below hero");
+            assert.ok(Math.abs(benefits.left-copy.left)<=2&&Math.abs(benefits.right-demo.right)<=2,route+": benefits span both columns");
+            assert.ok(cards.every(c=>Math.abs(c.top-cards[0].top)<=1&&Math.abs(c.height-cards[0].height)<=1),route+": equal-height benefit cards");
+            assert.ok(cards[0].right<=cards[1].left&&cards[1].right<=cards[2].left,route+": three horizontal benefit cards");
+          }else if(width<=768){
+            assert.ok(copy.bottom<=benefits.top&&benefits.bottom<=demo.top,route+": mobile introduction, benefits, illustration order");
+            assert.ok(cards[0].bottom<=cards[1].top&&cards[1].bottom<=cards[2].top,route+": stacked benefits");
+          }
+        }
         if(route==="index"){
           const overview=await evaluate('Array.from(document.querySelectorAll("[data-home-feature]"),a=>({slug:a.dataset.homeFeature,href:a.getAttribute("href"),visible:a.getBoundingClientRect().width>0&&a.getBoundingClientRect().height>0,bottom:a.getBoundingClientRect().bottom}))');
           assert.deepEqual(overview.map(a=>a.slug),["ai-reply","creator-momentum","account-insights","post-insights"]);
@@ -83,7 +98,8 @@ test("real built user pages fit phone, tablet and desktop viewports", { timeout:
       if (route.startsWith("features/")) {
         assert.equal(await evaluate('document.querySelector(".toolkit-demo").dataset.demoMode'),route.split("/")[1]);
         assert.equal(await evaluate('document.querySelectorAll(".toolkit-detail .toolkit-highlight").length'),3);
-        assert.equal(await evaluate('document.querySelector(".toolkit-highlight-list").compareDocumentPosition(document.querySelector(".toolkit-detail .toolkit-actions")) & Node.DOCUMENT_POSITION_FOLLOWING'),4);
+        assert.equal(await evaluate('document.querySelector(".toolkit-detail").classList.contains("toolkit-detail-wide-benefits")'),route!=="features/ai-reply");
+        assert.equal(await evaluate('document.querySelector(".toolkit-highlight-list").compareDocumentPosition(document.querySelector(".toolkit-detail .toolkit-actions")) & Node.DOCUMENT_POSITION_FOLLOWING'),route==="features/ai-reply"?4:0);
         assert.equal(await evaluate('document.querySelectorAll(".toolkit-detail [data-floating-window]").length'),route==="features/ai-reply"?1:0);
         if(route==="features/creator-momentum")assert.equal(await evaluate('document.querySelectorAll(".toolkit-founder p").length'),7);
 
