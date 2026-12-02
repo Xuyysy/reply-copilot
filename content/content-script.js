@@ -390,6 +390,21 @@
     clearTimeout(session.acquireTimer);clearTimeout(session.copyOnlyTimer);clearTimeout(session.copyOnlyFastTimer);
     session.anchor=document.documentElement||document.body;
     traceAssociation('copy_only',reason);
+    if(session.post.modernButtonReply){
+      // Unlike an anchor, a modern native button has no verified target href.
+      // Even copy-only switching must wait for the exact fresh B route; the
+      // old A editor is never evidence for B, nor a condition for B to proceed.
+      const started=performance.now();
+      const verifyRoute=()=>{
+        if(active!==session||session.cancelled||!hasRuntimeContext())return;
+        if(location.href!==session.initialUrl&&api.replyDetector.replyRouteId(location.href,session.initialUrl)===session.post.statusId){
+          session.acquireTimer=null;void prepareCurrent(session.requestId);return;
+        }
+        if(performance.now()-started>=9000){rejectAssociation('association_expired');return;}
+        session.acquireTimer=setTimeout(verifyRoute,50);
+      };
+      verifyRoute();return;
+    }
     void prepareCurrent(session.requestId);
   }
   function begin(control, post, activation) {
@@ -1214,7 +1229,7 @@
         traceAssociation('capture_failed','post-context-incomplete');pendingActivation=null;return;
       }
       post.replyRouteVerified=true;
-    } else if(post.modernLayout&&!location.pathname.startsWith('/compose/')&&
+    } else if(post.modernLayout&&(active||recoveryRequired||!new URL(location.href).pathname.startsWith('/compose/'))&&
               api.replyDetector.isModernNativeReplyButton(control)){
       // A button has no href: freeze its click evidence without claiming
       // that the reply route is already verified.
