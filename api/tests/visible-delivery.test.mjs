@@ -125,3 +125,21 @@ test('handoff cannot release a displayed or legacy request; B uses its own indep
  assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,2);
  }finally{f.sql.close()}
 });
+
+test('last purchased credit: terminal A handoff releases only the paid reservation and B debits exactly once',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_batches SET remaining_credits=0,consumed_credits=grant_credits WHERE bucket='free'; UPDATE credit_accounts SET free_balance=0,paid_balance=1; INSERT INTO credit_batches(id,user_id,bucket,source_kind,grant_credits,remaining_credits,granted_at,history_confidence,status) VALUES('paid-batch','test-user','paid','legacy_paid',1,1,1,'tracked','active')");
+ const a=randomUUID(),b=randomUUID();
+ await f.reserve(a);await finishGeneration(f.env,'test-user',a,raw,usage);
+ const result=await f.generate(b,[{requestId:a,reason:'reply_closed'}]);
+ assert.equal(result.status,200,JSON.stringify(result.body));assert.deepEqual(result.body.releasedRequestIds,[a]);
+ assert.equal(f.sql.prepare('SELECT paid_balance FROM credit_accounts').get().paid_balance,1);
+ assert.equal(f.sql.prepare('SELECT paid_generation_reserved FROM credit_accounts').get().paid_generation_reserved,1);
+ assert.equal(f.sql.prepare('SELECT state FROM ai_credit_allocations WHERE request_id=?').get(a).state,'released');
+ const receipt={requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'};
+ for(let i=0;i<2;i++)assert.equal((await f.request(b,'display-outcome',receipt)).status,200);
+ assert.equal(f.sql.prepare('SELECT paid_balance FROM credit_accounts').get().paid_balance,0);
+ assert.equal(f.sql.prepare('SELECT paid_generation_reserved FROM credit_accounts').get().paid_generation_reserved,0);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit' AND paid_delta=-1").get().n,1);
+ }finally{f.sql.close()}
+});
