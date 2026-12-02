@@ -1,0 +1,68 @@
+name: Guarded Staging zero-write flag (review required)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staging-zero-write-flag-20261202.yml'
+      - 'scripts/guarded-staging-zero-write-20261202.py'
+      - 'tests/test_staging_zero_write_guard.py'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, deploy]
+        default: check
+        required: true
+      confirmation:
+        type: string
+        description: CHECK_ONLY or ENABLE_STAGING_ZERO_WRITE_ASSERTIONS
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: xrh-staging-worker-release
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_staging_zero_write_guard.py
+  release:
+    needs: offline
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Xuyysy/reply-copilot' && github.actor == 'Xuyysy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://api-staging.x-reply-helper.top
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify existing complete CI and immutable deployed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46134885349 | jq -e '.head_sha=="15765c7cc62bff992745879c2f48410a5bccf3ed" and .event=="push" and .path==".github/workflows/ci.yml" and .conclusion=="success" and .status=="completed" and .head_repository.full_name=="Xuyysy/reply-copilot"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46134885349/jobs | jq -e 'any(.jobs[]; .conclusion=="success" and any(.steps[]; .name=="Run full suite and preserve the exit code" and .conclusion=="success") and any(.steps[]; .name=="Upload immutable Staging Pages bundle" and .conclusion=="success"))'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46136225824 | jq -e '.head_sha=="010afe38d53611e875bb818354ce3e01a427dcfb" and .head_branch=="main" and .event=="workflow_dispatch" and .actor.login=="Xuyysy" and .conclusion=="success" and .status=="completed" and .path==".github/workflows/staging-partner-applications-20261128.yml"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46136225824/artifacts | jq -e 'any(.artifacts[]; .id==15259492877 and .name=="partner-staging-worker-15765c7cc62bff992745879c2f48410a5bccf3ed" and .expired==false and .digest=="sha256:634ebb71b3fa760ea9a41d2c8c36357d34e60060d5be5e2e33292979ce2c3d8a")'
+      - uses: actions/download-artifact@v4
+        with:
+          name: partner-staging-worker-15765c7cc62bff992745879c2f48410a5bccf3ed
+          run-id: 46136225824
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/worker-artifact
+      - name: One flag only; no D1 SQL or Production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        run: python3 scripts/guarded-staging-zero-write-20261202.py
