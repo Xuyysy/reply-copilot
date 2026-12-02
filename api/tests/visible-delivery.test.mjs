@@ -143,3 +143,43 @@ test('last purchased credit: terminal A handoff releases only the paid reservati
  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit' AND paid_delta=-1").get().n,1);
  }finally{f.sql.close()}
 });
+
+test('durable display evidence with failed debit and expiry remains auditable without charging or blocking B',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_accounts SET free_balance=1 WHERE user_id='test-user'; UPDATE credit_batches SET grant_credits=1,remaining_credits=1 WHERE user_id='test-user'");
+ const a=randomUUID(),b=randomUUID(),shown=id=>({requestId:id,eventType:'displayed',reason:'visible_candidate',surface:'inline'});
+ await f.reserve(a);await finishGeneration(f.env,'test-user',a,raw,usage);
+ const batch=f.DB.batch.bind(f.DB);
+ f.DB.batch=async statements=>{
+  if(statements.some(s=>/UPDATE ai_requests SET status='succeeded',consumed=1/.test(s.query)))throw Error('synthetic debit transaction unavailable');
+  return batch(statements);
+ };
+ const failed=await f.request(a,'display-outcome',shown(a));
+ assert.equal(failed.status,409);assert.equal(failed.body.code,'DELIVERY_CONFIRMATION_CONFLICT');
+ f.DB.batch=batch;
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM ai_display_events WHERE request_id=? AND event_type='displayed'").get(a).n,1);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,0);
+ f.env.ADMIN_PORTAL_ENABLED='1';
+ f.sql.exec("UPDATE users SET role='admin' WHERE id='test-user'; INSERT INTO site_administrator(id,user_id,bound_at) VALUES(1,'test-user',1)");
+ const audit=()=>f.call('/v1/admin/entitlement-activity?include_display=1',{method:'GET'});
+ let activity=await audit();assert.equal(activity.status,200);
+ assert.match(activity.body.items.find(e=>e.reference_id===a&&e.event_type==='display_displayed').reason,/not_debited_at_report · settlement_pending/);
+ // No indefinite hold. Preserve the receipt, allow bounded expiry, and
+ // do not attempt a retrospective charge after its reservation was released.
+ f.sql.prepare('UPDATE ai_requests SET response_expires_at=? WHERE request_id=?').run(Date.now()-1,a);
+ await releaseExpiredDeliveryReservations(f.env,Date.now(),'test-user');
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,0);
+ assert.equal((await f.request(a,'display-outcome',shown(a))).status,409);
+ const next=await f.generate(b);assert.equal(next.status,200,JSON.stringify(next.body));
+ assert.equal((await f.request(b,'display-outcome',shown(b))).status,200);
+ activity=await audit();assert.equal(activity.status,200);
+ const old=activity.body.items.find(e=>e.reference_id===a&&e.event_type==='display_displayed');
+ const fresh=activity.body.items.find(e=>e.reference_id===b&&e.event_type==='display_displayed');
+ assert.match(old.reason,/not_debited_at_report · ended_without_debit/);
+ assert.match(fresh.reason,/not_debited_at_report · settled_now/);
+ assert.equal(old.free_delta,0);assert.equal(fresh.free_delta,0);
+ assert.ok(activity.body.items.some(e=>e.reference_id==='test-user:'+a&&e.event_type==='generation_release'&&e.free_delta===0));
+ assert.ok(activity.body.items.some(e=>e.reference_id==='test-user:'+b&&e.event_type==='generation_debit'&&e.free_delta===-1));
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+ }finally{f.sql.close()}
+});
