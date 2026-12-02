@@ -213,7 +213,7 @@
   }
   function quarantineActivation(post) {
     if (!post?.statusId || typeof post.sourceText !== 'string') return;
-    const retained = { statusId: post.statusId, sourceText: post.sourceText, hasCapturedPhoto: Boolean(post.hasCapturedPhoto), hasCapturedMedia: Boolean(post.hasCapturedMedia), detailPreviewSource:post.detailPreviewSource };
+    const retained = { statusId: post.statusId, sourceText: post.sourceText, modernLayout:post.modernLayout===true, hasCapturedPhoto: Boolean(post.hasCapturedPhoto), hasCapturedMedia: Boolean(post.hasCapturedMedia), detailPreviewSource:post.detailPreviewSource };
     const withoutSame = quarantinedPosts.filter(item => item.statusId !== retained.statusId);
     withoutSame.unshift(retained);
     quarantinedPosts.splice(0, quarantinedPosts.length, ...withoutSame.slice(0, 8));

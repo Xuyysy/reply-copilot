@@ -38,8 +38,41 @@ test('real Chrome DOM snapshots handle nested no-link modals, hidden editors, id
    document.querySelector('#modals').replaceChildren();const e=modal();e.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]').textContent='same text'+suffix;e.focus();
    const facts=api.composerAssociation.snapshot(document,mediaPost,initial,initial,10);results.push({name,ok:facts.editors[0].contextMatches===expected});
   }
+  // Production 0.3.25 V3 report: bind the standard contenteditable in
+  // nested dialogs first, then the linkless preview changes its text.
+  // Both screenshot variants (space/newline and adjacent pic reference).
+  document.querySelector('#modals').replaceChildren();
+  const nativeVideo=source('114');nativeVideo.insertAdjacentHTML('beforeend','<video preload="none"></video>');
+  const nativePost=api.composerAssociation.capturePost(api.postExtractor.extractPost(nativeVideo),initial);
+  const lateSession=api.composerAssociation.create({trusted:true,statusId:'114',requestId:'late-media',now:0,...api.composerAssociation.baseline(document,nativePost)});
+  const lateEditor=modal();lateEditor.focus();
+  const lateBody=lateEditor.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]');
+  const lateFacts=()=>api.composerAssociation.snapshot(document,nativePost,initial,'https://x.com/compose/post',20);
+  results.push({name:'native_video_is_owned_media',ok:nativePost.hasCapturedMedia===true});
+  results.push({name:'legacy_media_initially_binds_nested_dialog',ok:lateSession.evaluate(lateFacts()).editor===lateEditor});
+  lateBody.textContent='same textpic.x.com/Ab123';
+  results.push({name:'legacy_media_late_adjacent_suffix_keeps_same_editor',ok:lateSession.evaluate(lateFacts()).editor===lateEditor});
+  lateBody.textContent='same text https:// pic.x.com/Ab123';
+  results.push({name:'legacy_media_late_spaced_suffix_keeps_same_editor',ok:lateSession.evaluate(lateFacts()).editor===lateEditor});
+  for(const [name,suffix,expected] of [['adjacent_photo_suffix','pic.x.com/Ab123',true],['adjacent_https_suffix','https://pic.x.com/Ab123',true],['adjacent_multiple_suffixes','pic.x.com/A pic.x.com/B',true],['newline_equivalent',' pic.x.com/A',true],['evil_host_suffix','pic.x.com.evil.example/A',false],['media_extra_prose','pic.x.com/A extra',false],['media_path_suffix','pic.x.com/A/other',false],['media_query_suffix','pic.x.com/A?extra=1',false],['too_many_media_suffixes','pic.x.com/A pic.x.com/B pic.x.com/C pic.x.com/D pic.x.com/E',false],['other_caption_suffix','different pic.x.com/A',false]]){
+    lateBody.textContent='same text'+suffix;
+    results.push({name,ok:lateFacts().editors[0].contextMatches===expected});
+  }
+  lateBody.textContent='same textpic.x.com/Ab123';
+  const quarantine=api.composerAssociation.snapshot(document,nativePost,initial,'https://x.com/compose/post',20,[{...nativePost,statusId:'999'}]);
+  results.push({name:'media_suffix_quarantine_still_conflicts',ok:quarantine.editors[0].quarantinedContextMatch===true});
+  const modernFence=api.composerAssociation.snapshot(document,{...nativePost,modernLayout:true},initial,'https://x.com/compose/post',20);
+  results.push({name:'modern_context_not_relaxed',ok:modernFence.editors[0].contextMatches!==true});
+  lateEditor.closest('[role="dialog"]').querySelector('article').insertAdjacentHTML('afterbegin','<a href="https://x.com/other/status/999">other</a>');
+  results.push({name:'late_other_identity_rejects_even_media_suffix',ok:lateSession.evaluate(lateFacts()).reason==='context_identity_conflict'});
+  const nestedMedia=source('115');nestedMedia.insertAdjacentHTML('beforeend','<div data-testid="quoteTweet"><video preload="none"></video><a href="https://x.com/example/status/115/photo/1">nested</a><div data-testid="tweetText">quoted</div></div>');
+  const nestedPost=api.composerAssociation.capturePost(api.postExtractor.extractPost(nestedMedia),initial);
+  results.push({name:'nested_quote_media_not_outer_evidence',ok:!nestedPost.hasCapturedMedia&&!nestedPost.hasCapturedPhoto});
   document.querySelector('#modals').replaceChildren();const nonMedia=api.postExtractor.extractPost(source('105')),e=modal();e.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]').textContent='same text https:// pic.x.com/Ab123';e.focus();
   results.push({name:'no_captured_photo_rejects_suffix',ok:api.composerAssociation.snapshot(document,nonMedia,initial,initial,10).editors[0].contextMatches===false});
+  e.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]').textContent='same textpic.x.com/Ab123';
+  results.push({name:'nonmedia_adjacent_suffix_still_rejects',ok:api.composerAssociation.snapshot(document,nonMedia,initial,initial,10).editors[0].contextMatches===false});
+  e.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]').textContent='same text https:// pic.x.com/Ab123';
   const wrongPhoto=source('106');wrongPhoto.insertAdjacentHTML('beforeend','<a href="https://x.com/example/status/999/photo/1">photo</a>');
   const wrongPost=api.composerAssociation.capturePost?.(api.postExtractor.extractPost(wrongPhoto))||api.postExtractor.extractPost(wrongPhoto);
   results.push({name:'another_status_photo_is_not_evidence',ok:api.composerAssociation.snapshot(document,wrongPost,initial,initial,10).editors[0].contextMatches===false});
@@ -125,6 +158,6 @@ test('real Chrome DOM snapshots handle nested no-link modals, hidden editors, id
   const result=spawnSync(chrome,['--headless=new','--disable-gpu',`--user-data-dir=${path.join(dir,'profile')}`,'--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:30000});
   assert.equal(result.status,0,`${result.stderr} ${result.error?.message||''} ${result.signal||''}`);
   const output=result.stdout.match(/<output id="result">([^<]+)<\/output>/)?.[1];assert.ok(output,'fixture must finish');
-  const results=JSON.parse(output);assert.equal(results.length,24);for(const r of results)assert.equal(r.ok,true,r.name);
+  const results=JSON.parse(output);assert.equal(results.length,43);for(const r of results)assert.equal(r.ok,true,r.name);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

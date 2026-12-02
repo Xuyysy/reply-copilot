@@ -162,9 +162,15 @@
       .some(card=>card.querySelector?.('[data-testid="User-Name"]')&&card.querySelector?.('[data-testid="tweetText"]'));
     const hasCapturedQuote=markedQuote||roleLinkQuote||
       Boolean(post.modernLayout&&post.article?.querySelector?.('[data-slot="embedded-tweet-frame"]'));
-    const hasCapturedMedia=Boolean(post.article?.querySelector?.('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]'));
+    const mediaSelector='[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"]';
+    const hasCapturedMedia=post.modernLayout
+      ?Boolean(post.article?.querySelector?.(mediaSelector))
+      :[...(post.article?.querySelectorAll?.(mediaSelector+',video')||[])].some(node=>
+        node.closest('article')===post.article&&
+        !globalThis.ZaneReplyCopilotContent.postExtractor.isQuoteContent(node,post.article)&&
+        !node.closest('form,[contenteditable="true"],[hidden],[aria-hidden="true"],[data-testid="card.wrapper"]'));
     const hasCapturedPhoto=[...(post.article?.querySelectorAll?.('a[href*="/photo/"]')||[])].some(a=>{
-      if(a.closest('article')!==post.article)return false;
+      if(a.closest('article')!==post.article||globalThis.ZaneReplyCopilotContent.postExtractor.isQuoteContent(a,post.article))return false;
       try {const u=new URL(a.href);return u.protocol==='https:' && /^(?:www\.)?(?:x\.com|twitter\.com)$/.test(u.hostname) && new RegExp('^/[^/]+/status/'+post.statusId+'/photo/\\d+$').test(u.pathname);}catch{return false;}
     });
     // The rebuilt feed marks the quoted card, but its reply dialog may
@@ -210,11 +216,15 @@
   function sameContext(post,text) {
     const source=normalized(post.sourceText),copy=normalized(text);
     if(copy===source)return true;
-    if(!(post.hasCapturedPhoto||post.hasCapturedMedia) || !source || !copy.startsWith(source+' '))return false;
-    // X's modal can append a plain picture reference absent from feed text,
-    // including a presentation space after https://. This is auxiliary text
-    // comparison only: never navigate to it or treat it as identity evidence.
-    return /^(?:(?:https:\/\/ ?)?pic\.x\.com\/[A-Za-z0-9]+\s*){1,4}$/.test(copy.slice(source.length).trim());
+    if(!(post.hasCapturedPhoto||post.hasCapturedMedia) || !source || !copy.startsWith(source))return false;
+    const suffix=copy.slice(source.length);
+    // Legacy X can append the media reference without any separating
+    // whitespace (observed in a user report). Keep modern rules unchanged.
+    // Require the complete frozen caption plus ONLY 1–4 known picture
+    // references, separated from each other. No arbitrary URL stripping,
+    // substring matching, media fetch, or change to the target ID fences.
+    if(post.modernLayout&&!suffix.startsWith(' '))return false;
+    return /^(?:https:\/\/ ?)?pic\.x\.com\/[A-Za-z0-9]+(?:\s+(?:https:\/\/ ?)?pic\.x\.com\/[A-Za-z0-9]+){0,3}$/.test(suffix.trim());
   }
   // A legacy reply preview may omit the parent permalink and render only
   // a shortened caption plus the media's presentation URL. Capture the
