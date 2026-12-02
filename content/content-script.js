@@ -210,7 +210,7 @@
     if(current.displayEvidenceId!==current.requestId&&(current.generating||current.result))void displayEvent(current.requestId,'not_displayed','reply_closed','none');
     void safeSend({type:"REPLY_COPILOT_CANCEL",requestId:current.requestId});
     active=null;pendingActivation=null;
-    if (reason === 'quiescent_recovery' || reason === 'reply_closed') { recoveryRequired=false; recoveryReason=null; }
+    if (reason === 'quiescent_recovery' || reason === 'reply_closed' || reason === 'switched_post') { recoveryRequired=false; recoveryReason=null; }
   }
   function quarantineActivation(post) {
     if (!post?.statusId || typeof post.sourceText !== 'string') return;
@@ -253,7 +253,7 @@
     // applied state with an internal teardown message.
     if (current.appliedText) return;
     const messages={
-      competing_activation:"检测到另一个回复操作，已暂停本次操作。请关闭其他回复框后重新点击。",
+      competing_activation:"检测到另一个回复操作，已暂停本次自动填入。新帖子可独立生成建议。",
       association_expired:"未能找到本次点击对应的回复框，请重新点击帖子下方的回复按钮。",
       operation_expired:"本次回复操作已结束，请重新点击回复按钮开始。",
       editor_replaced_or_closed:"回复框已关闭或发生变化，本次没有继续写入。",
@@ -264,7 +264,7 @@
     current.assistant?.setStatus(messages[reason]||"当前回复操作已停止，请重新点击回复按钮。 "+(recoveryRequired?"请先关闭当前回复框后重试。":""));
   }
   function matchedComposer(post) {
-    if (!hasRuntimeContext() || active?.post!==post || active.cancelled) return {editor:null,matchedPost:false};
+    if (!hasRuntimeContext() || active?.post!==post || active.cancelled || active.detachedCopyOnly) return {editor:null,matchedPost:false};
     const facts=api.composerAssociation.snapshot(document,post,active.initialUrl,location.href,performance.now(),quarantinedPosts,recorder?.wantsFacts?.()===true);
     diagnosticTap('facts',facts);
     const result=active.association.evaluate(facts);
@@ -340,7 +340,7 @@
     session.preferences=response.preferences;
     session.anchor=still.node.parentElement||still.node;
     session.initializing=false;
-    session.assistant=api.inlineAssistant.mount(session.anchor,handleAction,{preferences:response.preferences});
+    session.assistant=api.inlineAssistant.mount(session.anchor,(action,data)=>{if(active===session)handleAction(action,data);},{preferences:response.preferences});
     traceAssociation('window',session.assistant?.host?.isConnected?'mounted':'mount_missing');
     session.assistant?.setStatus("原帖已捕获，但 X 回复框身份尚未确认。可手动生成并复制；不会自动填入。");
     traceAssociation("copy_only","new_editor_unverified_parent");
@@ -379,8 +379,14 @@
   function begin(control, post, activation) {
     if (active?.post?.statusId === post.statusId && active.editor?.isConnected && !active.cancelled && (active.initializing || active.generating || active.assistant?.host?.isConnected)) return;
     if (!hasRuntimeContext()) return;
+    // The second trusted, revalidated click owns a fresh request. Retire
+    // the prior session only after validation, never on a pointerdown alone.
+    if(active){
+      quarantineActivation(active.post);
+      endSession('switched_post');
+    }
+    recoveryRequired=false;recoveryReason=null;
     clearLingeringHost(); // A new reply always starts with a clean visual surface.
-    if (active?.requestId) void safeSend({ type: "REPLY_COPILOT_CANCEL", requestId: active.requestId });
     if (bindingTimer) { clearInterval(bindingTimer); bindingTimer = null; }
     try { active?.editor?.removeEventListener("input", active.onComposerInput, true); } catch {}
     if (active?.observer) active.observer.disconnect();
@@ -404,6 +410,15 @@
       account:safeSend({type:"REPLY_COPILOT_ACCOUNT_STATE"})
         .then(r=>r?.ok?r:safeSend({type:"REPLY_COPILOT_ACCOUNT_STATE"}))
     };
+    if(activation.detachedCopyOnly){
+      // Source identity is verified by both trusted gestures. Editor identity
+      // is NOT verified: never bind, focus, insert or manually confirm fill.
+      session.detachedCopyOnly=true;
+      session.anchor=document.documentElement||document.body;
+      traceAssociation('copy_only','independent_competing_reply');
+      void prepareCurrent(requestId);
+      return;
+    }
     active.association=api.composerAssociation.create({trusted:true,statusId:post.statusId,requestId,now:activation.at,...activation.baseline});
     active.acquireTimer=setTimeout(()=>{
       if (active===session && !session.editor && !session.copyOnly) rejectAssociation("association_expired");
@@ -560,14 +575,14 @@
       if (!contextAlive) return;
       if (active !== current || current.requestId !== requestId || current.cancelled) return;
       if (!response?.ok) throw new Error("无法读取插件设置");
-      if((current.post.modernLayout||current.post.legacyDetailIdentity||current.post.detailPreviewSource||current.editor?.localName==='textarea')&&matchedComposer(current.post).editor!==current.editor){
+      if(!current.detachedCopyOnly&&(current.post.modernLayout||current.post.legacyDetailIdentity||current.post.detailPreviewSource||current.editor?.localName==='textarea')&&matchedComposer(current.post).editor!==current.editor){
         if(active===current&&!current.cancelled)rejectAssociation('reply_context_unconfirmed');
         return;
       }
       current.preferences = response.preferences; current.initializing = false;
       diagnosticTap('mark','prepare','settings_received');
       if (current.preferences.showFloatingWindow) {
-        current.assistant = api.inlineAssistant.mount(current.anchor, handleAction, { preferences: current.preferences });
+        current.assistant = api.inlineAssistant.mount(current.anchor, (action,data)=>{if(active===current)handleAction(action,data);else if(!active&&lingeringSession?.requestId===current.requestId)handleLingeringAction(action,data);}, { preferences: current.preferences });
         traceAssociation('window',current.assistant?.host?.isConnected?'mounted':'mount_missing');
       } else traceAssociation('window','disabled_by_setting');
       const account = await refreshAccount(current, accountPending);
@@ -581,7 +596,7 @@
           current.stagingMomentumGate=true;
           current.momentumGate={id:`staging:${sample.stage}`,stage:sample.stage,lease:`staging-${crypto.randomUUID()}`};
           current.momentumPolicy=sample;
-          if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,handleAction,{preferences:current.preferences});
+          if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,(action,data)=>{if(active===current)handleAction(action,data);},{preferences:current.preferences});
           current.assistant?.showMomentumGate?.(current.momentumGate,current.momentumPolicy);
           current.trace?.mark('momentum_gate_shown');
           return;
@@ -592,7 +607,7 @@
           if(gate?.reminder){
             current.momentumGate=gate.reminder;
             current.momentumPolicy=gate.policy;
-            if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,handleAction,{preferences:current.preferences});
+            if(!current.assistant)current.assistant=api.inlineAssistant.mount(current.anchor,(action,data)=>{if(active===current)handleAction(action,data);},{preferences:current.preferences});
             current.assistant?.showMomentumGate?.(gate.reminder,current.momentumPolicy);
             return;
           }
@@ -821,8 +836,11 @@
     const current = active;
     if (!current || current.requestId !== requestId || current.cancelled || current.generating || current.generated || current.momentumGate) return;
     if (!canGenerateAccount(current)) { void refreshAccount(current); return; }
+    const detached=Boolean(current.detachedCopyOnly);
     const copyOnly=Boolean(current.copyOnly&&!current.editor&&current.post.hasCapturedQuote);
-    if(copyOnly){
+    if(detached){
+      if(!current.assistant?.host?.isConnected)return;
+    }else if(copyOnly){
       if(!current.copyOnlyEditor?.isConnected||!current.assistant?.host?.isConnected){
         current.assistant?.setStatus("回复框已关闭，请重新点击 Reply。");
         return;
@@ -840,7 +858,8 @@
       current.trace?.addDurations(response?.performance?.durations);
       if (!contextAlive) return;
       if (!active || active.requestId !== requestId || active.cancelled ||
-         (copyOnly ? !current.copyOnly||!current.copyOnlyEditor?.isConnected
+         (detached ? !current.assistant?.host?.isConnected
+          : copyOnly ? !current.copyOnly||!current.copyOnlyEditor?.isConnected
                     : !active.editor?.isConnected)) {
         if(response?.ok)void displayEvent(requestId,'not_displayed','reply_closed','none');
         return;
@@ -859,6 +878,10 @@
       current.trace?.mark("candidates_shown");
       void safeSend({ type: "REPLY_COPILOT_ACCOUNT_STATE" }).then((state) => { if (active === current && state?.ok) { current.accountStatus = state.status; current.assistant?.setAccountLabel(state.quota?.totalRemaining != null ? `剩余 ${state.quota.totalRemaining} 次` : response.accountLabel); } });
       if (response.result.recommendation === "skip") { diagnosticTap('mark','fill','recommendation_skip'); current.assistant?.setStatus(`建议先跳过：${response.result.reason}`); }
+      else if(detached){
+        current.assistant?.showExperimentalFill?.(false);
+        current.assistant?.setStatus("本条建议对应刚点击的帖子；回复框身份未确认，仅可复制，不会自动填入。");
+      }
       else if(copyOnly) {
         if(current.causalQuoteAuto) {
           const applied=await confirmQuoteCopyOnlyFill(current,{
@@ -987,8 +1010,8 @@
         if(active!==current||current.cancelled)return;
         if(!response?.confirmed){current.assistant?.momentumGateError?.('暂时无法保存选择，请保持页面开启后重试。');return;}
         current.momentumGate=null;current.assistant?.resolveMomentumGate?.();
-        if(!current.editor?.isConnected||matchedComposer(current.post).editor!==current.editor)return;
-        if(current.userTouchedComposer||api.composerAdapter.hasContent(current.editor)){
+        if(!current.detachedCopyOnly&&(!current.editor?.isConnected||matchedComposer(current.post).editor!==current.editor))return;
+        if(!current.detachedCopyOnly&&(current.userTouchedComposer||api.composerAdapter.hasContent(current.editor))){
           current.assistant?.setStatus('已保留你正在编辑的草稿，本次不会自动填入。');return;
         }
         if(current.preferences?.autoGenerateOnReply&&current.accountStatus==='credits_available')void generateActive(current.requestId);
@@ -1008,6 +1031,7 @@
     if (action === "check-account") { void refreshAccount(current); return; }
     if (action === "position_changed") { void safeSend({ type: "REPLY_COPILOT_SET_FLOATING_POSITION", left: data.left, top: data.top }); return; }
     if (action === "confirm-fill") {
+      if(current.detachedCopyOnly)return;
       void confirmQuoteCopyOnlyFill(current,data);
       return;
     }
@@ -1137,7 +1161,8 @@
         else refreshAssociation();
       } else refreshAssociation();
     }
-    if (recoveryRequired && control) {traceAssociation('blocked','recovery_required');pendingActivation=null;return;}
+    // A stale/ambiguous native editor may prohibit insertion, not a new
+    // verified post's generation. The next validated click gets copy-only.
     if (!control || control.closest('[data-zane-reply-copilot]')) {
       pendingActivation=null;
       // Observe only the user's navigation gesture, never scan the feed.
@@ -1153,18 +1178,11 @@
       }
       // Translation overlays and unrelated page clicks must not poison the
       // pending reply. A second real composer action still cancels safely.
-      if(active&&!active.cancelled&&!active.editor&&
+      if(active&&!active.cancelled&&!active.editor&&!active.detachedCopyOnly&&
          (event.target?.closest?.('[contenteditable="true"][role="textbox"],[data-testid="tweetTextarea_0"][contenteditable="true"]')||
           ((active.post?.modernLayout||active.post?.replyRouteVerified)&&event.target?.closest?.('[role="dialog"] textarea'))))
         rejectAssociation('competing_activation');
       return;
-    }
-    if (active&&!active.cancelled) {
-      recoveryRequired=true;
-      recoveryReason='competing_activation';
-      if (!active.editor) quarantineActivation(active.post);
-      rejectAssociation('competing_activation');
-      pendingActivation={control,blocked:true};return;
     }
     const post=api.postExtractor.extractPost(control.closest('article'));
     if (!post.ok) {
@@ -1195,7 +1213,9 @@
           timelinePreview=preview;
       }catch{}
     }
-    pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline:api.composerAssociation.baseline(document,post),at:performance.now(),initialUrl:location.href};
+    const baseline=api.composerAssociation.baseline(document,post);
+    const detachedCopyOnly=Boolean(recoveryRequired||(active&&!active.cancelled)||baseline.baselineModalCount>0);
+    pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline,detachedCopyOnly,at:performance.now(),initialUrl:location.href};
   }
   function onDocumentClick(event) {
     const clickAt = performance.now();
@@ -1224,7 +1244,7 @@
     // Do not let translator/search-field input cancel an awaiting reply.
     // Real DOM events identify a reply dialog editor; synthetic/custom editor
     // nodes without .closest still use the original baseline identity fence.
-    if(!event.isTrusted||!active||active.cancelled||active.editor)return;
+    if(!event.isTrusted||!active||active.cancelled||active.editor||active.detachedCopyOnly)return;
     const editor=event.target?.closest?.('[contenteditable="true"][role="textbox"],[data-testid="tweetTextarea_0"][contenteditable="true"]')||
       (active.post?.modernLayout?event.target?.closest?.('[role="dialog"] textarea'):null);
     if(active.copyOnly && editor===active.copyOnlyEditor){
