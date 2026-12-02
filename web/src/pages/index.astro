@@ -1,27 +1,30 @@
 ---
 import Base from "../layouts/Base.astro";
+import ProductDemo from "../components/home/ProductDemo.astro";
+import FloatingReplyPreview from "../components/home/FloatingReplyPreview.astro";
+import FeatureGrid from "../components/home/FeatureGrid.astro";
 ---
-<Base title="互动势能临界值 · X 创作者增长研究" titleEn="Creator Momentum Threshold · X creator growth research" description="原创帖的传播机会，并不只取决于发布的那一刻。探索互动势能临界值与 X Reply Helper 创作者工具。">
-  <!-- First fold: the founder's thesis is the product's central brand idea. -->
+<Base title="AI 回复助手 × 互动势能引擎" titleEn="AI replies × Creator Momentum" description="AI 回复助手与互动势能引擎，帮助 X 创作者高质量互动，为原创蓄势。账号与帖子洞察提供辅助参考。">
+  <!-- First fold: all four capabilities, with AI replies and Creator Momentum distinguished as core. -->
   <section id="creator-momentum" class="momentum-v2-landing" aria-labelledby="momentum-v2-title">
     <div class="container momentum-v2-shell">
-      <div class="momentum-v2-eyebrow">
-        <span class="momentum-v2-pulse" aria-hidden="true"></span>
-        <span>X REPLY HELPER / CREATOR MOMENTUM</span>
-        <span class="momentum-v2-pro">PRO</span>
-      </div>
       <div class="momentum-v2-grid">
         <div class="momentum-v2-copy">
-          <div class="momentum-v2-overline"><span data-zh="原创理论 · CREATOR MOMENTUM THRESHOLD">ORIGINAL FRAMEWORK · CREATOR MOMENTUM THRESHOLD</span></div>
-          <h1 id="momentum-v2-title">
-            <span data-zh="互动势能">Creator</span>
-            <span class="momentum-v2-heading-accent" data-zh="临界值。">Momentum.</span>
-          </h1>
-          <div class="momentum-v2-claim">
-            <span class="momentum-v2-quote-mark" aria-hidden="true">“</span>
-            <p data-zh="我认为，原创帖的传播机会，并不只取决于发布的那一刻。">I believe an original post's reach is shaped by more than the moment it's published.</p>
+          <div class="momentum-v2-eyebrow">
+            <span class="momentum-v2-pulse" aria-hidden="true"></span>
+            <span>X REPLY HELPER / AI + MOMENTUM</span>
           </div>
-          <p class="momentum-v2-lead" data-zh="X Reply Helper 帮你更自然地参与高质量讨论；互动势能临界值引擎，则探索互动积累与原创传播窗口之间的关系。一套工具，从回复开始，为原创蓄势。">X Reply Helper helps you join meaningful conversations in your own voice. Creator Momentum explores how accumulated engagement may relate to promising moments for original posts. Two capabilities, one creator workflow.</p>
+          <h1 id="momentum-v2-title">
+            <span data-zh="让回复更像你，">Reply in your voice.</span>
+            <span class="momentum-v2-heading-accent" data-zh="为原创蓄势。">Build momentum.</span>
+          </h1>
+          <p class="momentum-v2-lead" data-zh="发现值得参与的讨论，了解互动对象，用 AI 表达真实观点，探索下一条原创的发布机会。">Discover worthwhile conversations, understand who you engage with, reply in your voice, and explore your next original-post opportunity.</p>
+          <div class="momentum-v2-value-bar toolkit-core-value toolkit-home-overview" aria-label="Product capabilities / 产品功能一览">
+            <a href="/features/ai-reply/" data-home-feature="ai-reply" data-tier="core"><span data-zh="01 / 核心能力">01 / CORE</span><strong data-zh="AI 回复助手">AI reply assistant</strong><small data-zh="高效互动 · 个性化表达">Better replies · Your voice</small></a>
+            <a href="/features/creator-momentum/" data-home-feature="creator-momentum" data-tier="core"><span data-zh="02 / 核心能力 · PRO">02 / CORE · PRO</span><strong data-zh="互动势能引擎">Creator Momentum</strong><small data-zh="探索原创发布窗口">Explore publishing windows</small></a>
+            <a href="/features/account-insights/" data-home-feature="account-insights" data-tier="support"><span data-zh="03 / 辅助工具">03 / SUPPORT</span><strong data-zh="账号洞察">Account insights</strong><small data-zh="关注关系 · 粉丝信息">Relationships · Followers</small></a>
+            <a href="/features/post-insights/" data-home-feature="post-insights" data-tier="support"><span data-zh="04 / 辅助工具">04 / SUPPORT</span><strong data-zh="热帖雷达">Post insights</strong><small data-zh="发现值得参与的讨论">Find promising conversations</small></a>
+          </div>
           <!-- Welcome offer: existing eligibility and device-bind requirements remain server controlled. -->
           <div class="momentum-v2-trial-callout">
             <span class="momentum-v2-trial-icon" aria-hidden="true">✦</span>
@@ -32,11 +35,11 @@ import Base from "../layouts/Base.astro";
           </div>
           <div class="momentum-v2-actions">
             <a href="/account/" data-reply-assistant-cta class="button momentum-v2-primary">
-              <span data-zh="免费体验 AI 回复助手">Start with AI replies</span>
+              <span data-zh="免费开始使用">Get started free</span>
               <span aria-hidden="true">↗</span>
             </a>
-            <a href="#momentum-framework" class="button secondary momentum-v2-secondary">
-              <span data-zh="了解互动势能理论">Explore the theory</span>
+            <a href="#product-features" class="button secondary momentum-v2-secondary">
+              <span data-zh="探索全部功能">Explore all features</span>
               <span aria-hidden="true">→</span>
             </a>
           </div>
@@ -45,61 +48,11 @@ import Base from "../layouts/Base.astro";
             <span data-zh="互动是蓄势 · 临界是信号 · 原创是释放">ENGAGE · DETECT · RELEASE</span>
           </div>
         </div>
-        <div class="momentum-v2-device" aria-label="Creator Momentum conceptual threshold research visualization">
-          <div class="momentum-v2-device-bar">
-            <div class="momentum-v2-device-brand"><span class="momentum-v2-brand-mark">✦</span><div><strong>X REPLY HELPER</strong><small data-zh="创作者双引擎工作台">CREATOR WORKSPACE / TWO ENGINES</small></div></div>
-            <div class="momentum-v2-device-state"><span></span> SIGNAL MAP</div>
-          </div>
-          <div class="momentum-v2-display">
-            <div class="momentum-v2-chart-title"><span><b class="mv2-engine-code">01</b> <span data-zh="互动势能 · 临界信号研究">MOMENTUM / THRESHOLD SIGNALS</span></span><span>01 — 03</span></div>
-            <svg class="momentum-v2-chart" viewBox="0 0 520 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Conceptual rising engagement momentum curve with a threshold transition and publishing window">
-              <defs>
-                <linearGradient id="mv2-line" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#6186f4"/><stop offset=".56" stop-color="#9bbaff"/><stop offset="1" stop-color="#7ce8eb"/></linearGradient>
-                <linearGradient id="mv2-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#477df8" stop-opacity=".32"/><stop offset="1" stop-color="#477df8" stop-opacity="0"/></linearGradient>
-                <filter id="mv2-glow"><feGaussianBlur stdDeviation="5"/></filter>
-              </defs>
-              <path d="M20 245H504M20 188H504M20 131H504M20 74H504" stroke="#6d84ae" stroke-opacity=".16"/>
-              <path d="M20 36V260M110 36V260M200 36V260M290 36V260M380 36V260M470 36V260" stroke="#6d84ae" stroke-opacity=".11"/>
-              <path d="M24 243 C106 239 154 224 216 216 S294 185 331 155 S409 78 489 35 L489 260 L24 260 Z" fill="url(#mv2-fill)"/>
-              <path d="M24 243 C106 239 154 224 216 216 S294 185 331 155 S409 78 489 35" stroke="#4678ee" stroke-opacity=".5" stroke-width="12" filter="url(#mv2-glow)" fill="none"/>
-              <path d="M24 243 C106 239 154 224 216 216 S294 185 331 155 S409 78 489 35" stroke="url(#mv2-line)" stroke-width="4.5" stroke-linecap="round" fill="none"/>
-              <path d="M331 39V260" stroke="#82b7f8" stroke-width="1.7" stroke-dasharray="5 7" stroke-opacity=".62"/>
-              <circle cx="331" cy="155" r="16" fill="#608afd" fill-opacity=".26"/><circle cx="331" cy="155" r="6" fill="#b9d7ff"/>
-              <circle cx="489" cy="35" r="10" fill="#7ce8eb" fill-opacity=".2"/><circle cx="489" cy="35" r="4.5" fill="#b3ffff"/>
-              <rect x="272" y="102" width="126" height="31" rx="9" fill="#294b8c" stroke="#507bbb"/>
-              <text x="335" y="123" text-anchor="middle" font-size="11" fill="#e1ecff" font-family="sans-serif" font-weight="700">THRESHOLD</text>
-              <text x="30" y="277" font-size="10" fill="#90aed9" font-family="sans-serif">ENGAGEMENT</text>
-              <text x="406" y="277" font-size="10" fill="#9fdde9" font-family="sans-serif">RELEASE</text>
-            </svg>
-            <div class="momentum-v2-reply-module" aria-label="Illustrative AI reply assistant preview">
-              <div class="mv2-reply-head">
-                <span><b class="mv2-engine-code mv2-reply-code">02</b> <span data-zh="AI 回复助手 · 实用功能">AI REPLY ASSISTANT</span></span>
-                <span class="mv2-reply-badge">AI · X</span>
-              </div>
-              <div class="mv2-reply-content">
-                <div class="mv2-reply-original">
-                  <span class="mv2-reply-avatar">X</span>
-                  <p data-zh="“坚持做有价值的事，真的能被看见吗？”">“Does showing up consistently ever pay off?”</p>
-                </div>
-                <div class="mv2-reply-draft">
-                  <div class="mv2-reply-choices"><span data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div>
-                  <p data-zh="有人看到之前，先别停止。真正的区别是那些安静的日子里，你还在继续。">Even before anyone notices, keep going. The quiet days make the difference.</p>
-                  <span class="mv2-reply-disclaimer" data-zh="示意草稿 · 由你确认发送">Illustrative draft · You decide to send</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="momentum-v2-device-foot"><span class="momentum-v2-foot-dot" aria-hidden="true"></span><span data-zh="多维信号 · 互动时序 · 非线性临界">MULTI-SIGNAL · TIME SERIES · NONLINEARITY</span><span class="mv2-foot-star" aria-hidden="true">✧</span></div>
-        </div>
+        <div class="momentum-v2-device toolkit-hero-device"><ProductDemo/></div>
       </div>
-      <div class="momentum-v2-value-bar">
-        <div><span>01 / ENGAGE</span><strong data-zh="高质量互动积累">Quality engagement</strong><small data-zh="话题关联与受众连接">Topic and audience connections</small></div>
-        <div><span>02 / DETECT</span><strong data-zh="非线性临界识别">Inflection detection</strong><small data-zh="时序行为信号研究">Time-series signal analysis</small></div>
-        <div><span>03 / RELEASE</span><strong data-zh="原创发布窗口">Original publishing window</strong><small data-zh="值得尝试的关键时刻">A meaningful moment to publish</small></div>
-      </div>
-      <div class="momentum-v2-bottom-link"><span data-zh="创始人理论 × AI 创作者工具">FOUNDER'S FRAMEWORK × CREATOR TOOLING</span><a href="#reply-assistant" data-zh="了解 X 回复助手 ↓">Discover the reply assistant ↓</a></div>
     </div>
   </section>
+  <section id="product-features" class="container toolkit-inner"><div class="eyebrow" data-zh="创作者工具箱">CREATOR TOOLKIT</div><h2 data-zh="从发现机会，到互动，再到原创。">From discovering opportunities to your next original post.</h2><p class="lead" data-zh="AI 回复助手与互动势能引擎是两大核心能力，账号洞察与热帖雷达帮助你更快判断互动对象和机会。">AI replies and Creator Momentum are the two core capabilities; account and post insights help you discover worthwhile conversations.</p><FeatureGrid/><a class="toolkit-card-link" href="/features/" data-zh="全部功能 →">All features →</a></section>
   <div id="reply-assistant" class="container home-product-section-title">
     <div class="home-product-section-eyebrow"><span data-zh="01 / 从每次真实讨论开始">01 / YOUR EVERYDAY TOOL</span></div>
     <h2 data-zh="把每一次回复，变成一次更好的表达。">Every reply deserves your real voice.</h2>
@@ -110,16 +63,12 @@ import Base from "../layouts/Base.astro";
     <div class="home-hero-glow" aria-hidden="true"></div>
     <div>
       <div class="eyebrow home-hero-eyebrow"><span class="hero-eyebrow-dot" aria-hidden="true"></span><span data-site-text="homeSubtitle" data-zh="适用于 X 创作者的回复助手">Thoughtful replies for X</span></div>
-      <h1 id="home-heading"><span data-site-text="homeTitle" data-zh="让你的每条 X 回复，更像你自己。">Make every X reply sound more like you.</span></h1>
+      <h2 id="home-heading"><span data-site-text="homeTitle" data-zh="让你的每条 X 回复，更像你自己。">Make every X reply sound more like you.</span></h2>
       <p class="lead"><span data-site-text="homeBody" data-zh="读懂对话，参考你的写作风格，生成自然、幽默或有观点的回复草稿。你可以修改、复制或填入 X 回复框，发送始终由你决定。">x-Reply-Helper reads the conversation and your writing style to suggest natural, playful, or thoughtful drafts. Edit and send only when they feel right.</span></p>
-      <div class="hero-actions"><a class="button" data-site-primary href="/guide" data-site-text="homeCta" hidden></a><a class="button" data-default-primary data-account-cta href="/login?mode=register" hidden><span data-zh="免费领取 200 次">Get 200 free generations</span> →</a><a class="button secondary" data-site-internal="homeSecondaryCtaHref" href="/guide"><span data-site-text="homeSecondaryCta" data-zh="了解如何使用">How it works</span></a><a class="button momentum-hero-link" href="#creator-momentum"><span data-zh="探索互动势能">Explore Creator Momentum</span><span aria-hidden="true">↗</span></a></div>
+      <div class="hero-actions"><a class="button" data-site-primary href="/guide" data-site-text="homeCta" hidden></a><a class="button" data-default-primary data-account-cta href="/login?mode=register" hidden><span data-zh="免费领取 200 次">Get 200 free generations</span> →</a><a class="button secondary" data-site-internal="homeSecondaryCtaHref" href="/guide"><span data-site-text="homeSecondaryCta" data-zh="了解如何使用">How it works</span></a><a class="button momentum-hero-link" href="#momentum-framework"><span data-zh="探索互动势能">Explore Creator Momentum</span><span aria-hidden="true">↗</span></a></div>
       <p class="fineprint"><span data-zh="无需 API Key · 无需信用卡 · 免费额度不主动过期">No API key · No credit card · Free credits do not expire</span></p>
     </div>
-    <div class="product-frame home-product-preview" aria-label="Illustrative product preview">
-      <div class="frame-head"><span>● ● ● &nbsp; x.com</span><span data-zh="示意界面，非真实录屏">Illustrative preview · not a video</span></div>
-      <div class="frame-post"><span class="avatar">A</span><strong>@alexbuilds</strong><p style="margin:14px 0 0" data-zh="做产品最难的部分，不是开始，而是每天回来再做一点。">The hardest part of building isn't starting. It's showing up again tomorrow.</p></div>
-      <div class="reply-card"><div class="reply-card-head"><img class="brand-mark" src="/favicon.svg" alt="" /><strong data-zh="x-Reply-Helper · 建议草稿">x-Reply-Helper · Suggested draft</strong></div><div class="reply-tabs"><span data-zh="自然">Natural</span><span data-zh="幽默">Playful</span><span data-zh="观点">Thoughtful</span></div><p style="line-height:1.7;margin:0" data-zh="太真实了。真正拉开差距的，往往就是那些没人看见、但你还是继续做的日子。">This hits. The quiet days when nobody's watching are usually where the real progress happens.</p><div class="preview-actions"><span data-zh="换一个">Regenerate</span><span data-zh="复制">Copy</span><span data-zh="填入回复框">Fill reply</span></div><div class="fineprint" style="margin-top:14px" data-zh="产品交互示意 · 草稿可编辑 · 发送由你决定">Illustrative preview · Editable draft · You choose whether to send</div></div>
-    </div>
+    <div class="product-frame home-product-preview floating-home-preview" aria-label="Illustrative floating reply assistant"><FloatingReplyPreview/></div>
   </section>
   <div class="benefit-bar"><div class="container benefit-inner"><span data-zh="新用户获赠 200 次">200 credits for new users</span><span data-zh="一次生成，三种风格">Three styles per generation</span><span data-zh="只在确认后发送">You decide when to post</span></div></div>
 

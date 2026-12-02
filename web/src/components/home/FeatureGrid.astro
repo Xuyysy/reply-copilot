@@ -1,0 +1,14 @@
+---
+import {features} from "../../data/features";
+const {tier="all"}=Astro.props;
+const groups=[{key:"core",zh:"两大核心能力",en:"Two core capabilities"},{key:"support",zh:"辅助互动工具",en:"Supporting engagement tools"}] as const;
+---
+{groups.filter(group=>tier==="all"||tier===group.key).map(group=><div class:list={["toolkit-feature-group","toolkit-"+group.key]} data-tier={group.key}>
+ <h3 class="toolkit-group-heading" data-zh={group.zh}>{group.en}</h3>
+ <div class="toolkit-grid">
+ {features.filter(feature=>feature.tier===group.key).map(feature=><a class:list={["toolkit-card",{"toolkit-core-card":group.key==="core"}]} href={"/features/"+feature.slug+"/"} data-feature={feature.slug}>
+   <div class="toolkit-card-head"><span class="toolkit-icon" aria-hidden="true">{feature.icon}</span><span class="toolkit-category" data-zh={feature.categoryZh}>{feature.categoryEn}</span></div>
+   <h4 data-zh={feature.nameZh}>{feature.nameEn}</h4><p data-zh={feature.summaryZh}>{feature.summaryEn}</p><div class="toolkit-example" data-zh={feature.exampleZh}>{feature.example}</div><span class="toolkit-card-link" data-zh="了解功能 →">Explore feature →</span>
+ </a>)}
+ </div>
+ </div>)}
