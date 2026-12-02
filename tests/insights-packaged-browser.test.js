@@ -97,3 +97,61 @@ test("official Production package defaults to insights and supports exact help n
   assert.ok(!fixtureRequests.some(u=>u.includes("/i/api/graphql/")));
  },{extensionPath,fixtureUrl:url});
 });
+
+// Modern-only evidence with no legacy testid/time and a normalized Tweet record.
+test("packaged modern insights read owned metrics and pause Relay work during compose",{timeout:90000},async()=>{
+ const root=fileURLToPath(new URL("../",import.meta.url)),extensionPath=fileURLToPath(new URL("../dist/staging",import.meta.url));
+ execFileSync(process.execPath,["scripts/build.js","staging"],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:"https://staging.x-reply-helper.top",REPLY_COPILOT_API_URL:"https://api-staging.x-reply-helper.top"},stdio:"pipe"});
+ const id=String((BigInt(Date.now()-10*60000)-1288834974657n)<<22n),url="https://x.com/home";
+ const records=[["user:44",{__typename:"User",core:{__ref:"core:44"},relationship_counts:{__ref:"counts:44"},relationship_perspectives:{__ref:"rel:44"}}],["core:44",{screen_name:"carol"}],["counts:44",{followers:4200,following:200}],["rel:44",{following:true,followed_by:false}]];
+ const html='<nav><a aria-label="Profile" href="/viewer">Profile</a></nav><main><div role="link" data-href="/carol/status/'+id+'"><article style="width:700px"><div style="display:flex;align-items:center;height:24px;gap:4px"><a href="/carol">Carol</a><a href="/carol">@carol</a></div><div dir="auto" class="whitespace-pre-wrap">native modern post</div><div role="group"><button data-engagement-action="reply" aria-label="8 replies">8</button><button data-engagement-action="like" aria-label="100 likes">100</button><button data-engagement-action="retweet" aria-label="10 reposts">10</button><button data-engagement-action="bookmark" aria-label="2 bookmarks">2</button><div data-engagement-action="generic"><button aria-label="20000 views">20000</button></div></div></article></div></main><script>window.relayScans=0;const records=window.fixtureRecords=new Map('+JSON.stringify(records)+');const environment={getStore:()=>({getSource:()=>({getRecordIDs:()=>{window.relayScans++;return Array.from(records.keys())},get:k=>records.get(k)})})};Object.defineProperty(document.querySelector("article"),"__reactFiber$fixture",{value:{memoizedState:{memoizedState:{environment,snapshot:{data:{__id:"tweet"}}}}}});window.momentumReady=true</script>';
+ await withMomentumBrowser(html,async({evaluate,evaluateExtension,fixtureRequests,call})=>{
+  await call("Page.bringToFront");
+  const wait=async expr=>{for(let i=0;i<300;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Modern insights not ready: "+expr+" "+await evaluate('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label")'));};
+  await evaluateExtension('chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"}).then(()=>true)');
+  await wait('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label").includes("4.2K 粉丝")');
+  await wait('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label").includes("浏览/回复 2500")');
+  assert.equal(await evaluate('document.querySelector(".xrh-insight-v1").textContent.includes("⚡")'),true);
+  assert.equal(await evaluate('document.querySelector(".xrh-insight-v1").getAttribute("aria-label").includes("可见互动率 0.6%")'),true);
+  // Replace DOM evidence with different linked Tweet counts. The changed
+  // ratio proves that neither cached DOM metrics nor stale UI can pass.
+  await evaluate('(()=>{fixtureRecords.set("tweet:'+id+'",{__typename:"Tweet",rest_id:"'+id+'",counts:{__ref:"metrics"},views:{__ref:"views"}});fixtureRecords.set("metrics",{reply_count:8,favorite_count:100,retweet_count:10,bookmark_count:2});fixtureRecords.set("views",{count:24000});document.querySelector("[role=group]").remove();return true})()');
+  await wait('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label").includes("浏览/回复 3000")');
+  await evaluate('history.pushState({},"","/compose/post?in_reply_to='+id+'");window.dispatchEvent(new PopStateEvent("popstate"));window.beforeScans=window.relayScans;true');
+  await new Promise(r=>setTimeout(r,5300));
+  assert.equal(await evaluate('window.relayScans===window.beforeScans'),true,"no Relay enumeration during composer");
+  await evaluate('history.pushState({},"","/home");window.dispatchEvent(new PopStateEvent("popstate"));true');
+  await wait('window.relayScans>window.beforeScans');
+  assert.ok(!fixtureRequests.some(u=>u.includes("/graphql/")),"insights must not issue requests");
+ },{extensionPath,fixtureUrl:url});
+});
+
+test("packaged modern insights cold reload finds late root Relay provider and directly reads canonical posts",{timeout:90000},async()=>{
+ const root=fileURLToPath(new URL("../",import.meta.url)),extensionPath=fileURLToPath(new URL("../dist/staging",import.meta.url));
+ execFileSync(process.execPath,["scripts/build.js","staging"],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:"https://staging.x-reply-helper.top",REPLY_COPILOT_API_URL:"https://api-staging.x-reply-helper.top"},stdio:"pipe"});
+ const id=String((BigInt(Date.now()-2*60000)-1288834974657n)<<22n),url="https://x.com/home";
+ const data=[[Buffer.from("Tweet:"+id).toString("base64"),{__typename:"Tweet",rest_id:id,core:{__ref:"tc"},counts:{__ref:"metrics"},views:{__ref:"views"}}],["tc",{user_results:{__ref:"ur"}}],["ur",{result:{__ref:"user"}}],["user",{__typename:"User",rest_id:"42",core:{__ref:"uc"},relationship_counts:{__ref:"counts"},relationship_perspectives:{__ref:"rel"}}],["uc",{screen_name:"carol"}],["counts",{followers:4200,following:200}],["rel",{following:true,followed_by:false}],["metrics",{reply_count:8,favorite_count:3,retweet_count:0,bookmark_count:0}],["views",{count:43}]];
+ const html='<nav><a aria-label="Profile" href="/viewer">Profile</a></nav><main><div role="link" data-href="/carol/status/'+id+'"><article style="width:700px"><div style="display:flex;align-items:center;height:24px;gap:4px"><a href="/carol">Carol</a><a href="/carol">@carol</a></div><div dir="auto" class="whitespace-pre-wrap">native modern post</div><div role="group"><button data-engagement-action="reply" aria-label="8 replies">8</button><div data-engagement-action="generic"><button aria-label="43 views">43</button></div></div></article></div></main><script>window.relayScans=0;window.directReads=0;window.installProvider=()=>{const records=new Map('+JSON.stringify(data)+');const src={getRecordIDs:()=>{window.relayScans++;return Array.from(records.keys())},get:k=>{window.directReads++;return records.get(k)}};const router={options:{context:{viewerScreenName:"viewer",relayEnvironment:{getStore:()=>({getSource:()=>src})}}}};const provider={memoizedProps:{router}},root={child:provider};const host={stateNode:{current:root}};Object.defineProperty(document.querySelector("main"),"__reactFiber$root",{value:host,configurable:true});window.providerInstalled=true;};window.momentumReady=true;</script>';
+ await withMomentumBrowser(html,async({evaluate,evaluateExtension,fixtureRequests,call})=>{
+  await call("Page.bringToFront");
+  const wait=async expr=>{for(let i=0;i<400;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Cold reload state not reached: "+expr+" "+await evaluate('document.querySelector(".xrh-insight-v1")?.getAttribute("aria-label")'));};
+  await evaluateExtension('chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"}).then(()=>true)');
+  const badge='document.querySelector(".xrh-insight-v1")';
+  for(let pass=0;pass<2;pass++){
+   if(pass){await call("Page.reload",{ignoreCache:true});await wait('window.momentumReady&&!window.providerInstalled');}
+   await wait(badge+'?.textContent.includes("?")');
+   assert.equal(await evaluate('window.directReads'),0);
+   await evaluate('installProvider();true');
+   await wait(badge+'?.getAttribute("aria-label").includes("4.2K 粉丝")');
+   assert.equal(await evaluate(badge+'.getAttribute("aria-label").includes("我关注他")'),true);
+   assert.equal(await evaluate(badge+'.getAttribute("aria-label").includes("浏览/回复 5")'),true);
+   assert.match(await evaluate(badge+'.textContent'),/\/m/);
+   assert.equal(await evaluate('window.relayScans'),0,"canonical source must avoid enumeration");
+   assert.ok(await evaluate('window.directReads>0'));
+  }
+  await evaluate('document.querySelector("nav a").href="/other";true');
+  await wait(badge+'?.textContent.includes("?")');
+  assert.equal(await evaluate(badge+'.getAttribute("aria-label").includes("4.2K 粉丝")'),false);
+  assert.ok(!fixtureRequests.some(u=>u.includes("/graphql/")),"no new network requests");
+ },{extensionPath,fixtureUrl:url});
+});

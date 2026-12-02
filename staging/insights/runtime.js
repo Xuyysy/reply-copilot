@@ -2,7 +2,7 @@ import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
-import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals} from "./metrics.js";
+import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
 const blocked='[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."],[data-testid="UserDescription"]';
 const owned=(node,article)=>node.closest("article")===article&&!node.closest(blocked)&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(node,article);
@@ -30,12 +30,21 @@ function postFacts(article,now){
  const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(article);
  if(!identity?.statusId||article.parentElement?.closest('article,[data-slot="embedded-tweet-frame"]')||article.closest('[data-testid="placementTracking"]'))return null;
  const own=selector=>[...article.querySelectorAll(selector)].filter(n=>owned(n,article));
- const get=(legacy,modern)=>oneCount(own('button[data-testid="'+legacy+'"],[role="button"][data-testid="'+legacy+'"],[data-engagement-action="'+modern+'"] a,[data-engagement-action="'+modern+'"] button'));
- const views=oneCount(own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'));
+ const get=(legacy,modern)=>oneCount(own('button[data-testid="'+legacy+'"],[role="button"][data-testid="'+legacy+'"],[data-engagement-action="'+modern+'"] a,[data-engagement-action="'+modern+'"] button,button[data-engagement-action="'+modern+'"]'));
+ const modern=globalThis.ZaneReplyCopilotContent?.postExtractor?.isModernPost(article)===true;
+ // Native generic is not necessarily a view count: require the owned chart
+ // sprite or an explicit view label, in the same engagement group as Reply.
+ const generic=modern?own('[data-engagement-action="generic"]').filter(n=>{
+  const group=n.closest('[role="group"]'),control=n.matches('a,button')?n:n.querySelector('a,button')||n;
+  return group&&group.closest('article')===article&&owned(control,article)&&group.querySelector('[data-engagement-action="reply"]')&&
+   (n.querySelector('use[href="#icon-bar-chart"]')||/(?:\bviews?\b|浏览|瀏覽|表示回数)/i.test(control.getAttribute("aria-label")||n.getAttribute("aria-label")||n.textContent||""));
+ }).map(n=>n.matches('a,button')?n:n.querySelector('a,button')||n):[];
+ const views=oneCount([...new Set([...own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'),...generic])]);
  const times=own("time[datetime]").filter(n=>{const a=n.closest("a[href]");try{return new URL(a.href).pathname.endsWith("/status/"+identity.statusId);}catch{return false;}});
- const createdAt=times.length===1?Date.parse(times[0].getAttribute("datetime")):NaN;
+ const nativeTime=times.length===1?Date.parse(times[0].getAttribute("datetime")):NaN;
+ const createdAt=Number.isFinite(nativeTime)?nativeTime:modern?postIdTime(identity.statusId,now):NaN;
  let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
- return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a')),bookmarks:get("bookmark","bookmark"),createdAt,now};
+ return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a,button[data-engagement-action="like"]')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a,button[data-engagement-action="retweet"]')),bookmarks:get("bookmark","bookmark"),createdAt,now};
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
@@ -142,8 +151,11 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const multiple=signals.hotKind==="relative"?baseline.multiple.toFixed(1)+"×":signals.hotKind==="breakout"?(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(1)+"×粉":"";
   return {detail:parts.join("\n"),short:[signal,pace,multiple].filter(Boolean).join(" "),signal,hotKind:signals.hotKind};
  }
+ // Do not run feed-wide DOM/layout work while a native compose surface is open.
+ // This is a display-only guard; never intercept, delay or cancel Reply.
+ function replyBusy(){return win.location.pathname==='/compose/post'||Boolean(doc.querySelector('[role="dialog"] [data-media-upload-dropzone] form,[role="dialog"] [data-testid="tweetTextarea_0"],[role="dialog"] [contenteditable="true"][role="textbox"]'));}
  function sync(){
-  if(disposed||!Object.values(settings).some(Boolean))return;
+  if(disposed||!Object.values(settings).some(Boolean)||replyBusy())return;
   href=win.location.href;const owner=visibleViewerHandle(doc);
   if(owner!==viewer){clear();viewer=owner;}
   if(!owner){clear();report("no_viewer");return;}
@@ -161,6 +173,13 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   // Native committed control transitions take precedence over stale timeline data, even after a hover card closes.
   for(const [h,rows] of relations){const dom=mergeFacts(rows),changed=changes.get(h),old=nativeRelations.get(h);if(changed?.size===1)nativeRelations.set(h,{following:[...changed][0],at:now});else if(changed?.size>1)nativeRelations.delete(h);else if(!old&&typeof dom.following==="boolean")nativeRelations.set(h,{following:dom.following,at:now});}
   priorSurfaces=nextSurfaces;
+  // Account-only or relationship-only mode also needs canonical visible
+  // post IDs to locate linked authors in the modern Relay provider.
+  if(!settings.posts&&(settings.accounts||settings.relationships))for(const s of surfaces){
+   if(!s.surface.matches("article")||!globalThis.ZaneReplyCopilotContent?.postExtractor?.isModernPost(s.surface))continue;
+   const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(s.surface);
+   if(identity?.statusId)postIds.push(identity.statusId);
+  }
   page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};

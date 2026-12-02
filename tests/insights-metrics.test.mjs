@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals} from "../staging/insights/metrics.js";
+import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals,postIdTime} from "../staging/insights/metrics.js";
 test("count parsing preserves rounded estimates and refuses ambiguity",()=>{
  assert.deepEqual(parseCount("12,800 Followers"),{value:12800,approx:false});
  assert.deepEqual(parseCount("1.2万 粉丝"),{value:12000,approx:true});
@@ -74,4 +74,10 @@ test("sensitive default flags useful first-observation posts at low volumes but 
  assert.equal(s(600,0,5,10).hot,false);
  assert.equal(s(600,null,5,500).priority,false);
  assert.equal(s(600,1,361,500).priority,false);
+});
+
+test("modern canonical snowflake timestamp is exact and rejects short, future and overflow IDs",()=>{
+ const now=Date.UTC(2026,11,2,4,0),created=now-600000,encode=t=>String((BigInt(t)-1288834974657n)<<22n);
+ assert.equal(postIdTime(encode(created),now),created);
+ for(const id of ["789","not-a-post","9223372036854775808",encode(now+120000)])assert.ok(Number.isNaN(postIdTime(id,now)));
 });

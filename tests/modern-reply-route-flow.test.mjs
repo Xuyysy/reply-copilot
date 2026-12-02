@@ -12,7 +12,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // native SPA reply route, Base UI portal, linkless original-post preview.
 // Controlled textarea and visual mirror emulate public XDS evidence.
 // No actual X network, credentials, backend, debit or submit.
-test('real Chromium trusted click through content script, portal, generation and controlled textarea', {timeout:150000}, async()=>{
+test('real Chromium trusted click through content script, portal, generation and controlled textarea', {timeout:180000}, async()=>{
   const dir=mkdtempSync(path.join(tmpdir(),'xrh-modern-flow-'));
   const browser=process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const code=['utils/generation-performance.js','content/post-extractor.js','content/reply-detector.js','content/composer-adapter.js','content/composer-association.js','content/inline-assistant.js','content/content-script.js'].map(read).join('\n');
@@ -41,6 +41,19 @@ test('real Chromium trusted click through content script, portal, generation and
       link.replaceWith(button);link=button;
       if(mode==='unmarked')button.parentElement.removeAttribute('data-engagement-action');
     }
+
+    const mediaMode=mode.includes('media-');
+    const noText=mode.endsWith('media-only')||mode.endsWith('media-no-text');
+    // Structural fixtures only: no image bytes, video URLs, OCR or media requests.
+    // The distinct alt and control labels must never become generation text.
+    function mediaMarkup(owner,id){
+      if(mode.includes('video'))return '<div data-press-control><video preload="none" aria-label="Video label must not be sent"></video><div data-slot="xds-context-menu-trigger"><div role="group"><div role="slider" aria-label="Playback position"></div></div></div></div>';
+      return Array.from({length:mode.includes('multi')?3:1},(_,i)=>'<div data-slot="xds-context-menu-trigger"><a data-engagement-action="media" aria-label="Image label must not be sent" href="/'+owner+'/status/'+id+'/photo/'+(i+1)+'"><img alt="Image ALT must not be sent" width="40" height="30"></a></div>').join('');
+    }
+    if(mediaMode&&!mode.startsWith('caption-quote')&&!mode.startsWith('quote-only')){
+      link.closest('[data-engagement-action]').insertAdjacentHTML('beforebegin',mediaMarkup('fixture','202'));
+      if(noText)link.closest('article').querySelector('[dir="auto"]').remove();
+    }
     if(mode==='wrong-link')link.href='/compose/post?in_reply_to=999';
     if(mode.startsWith('focal-active')){
       const article=link.closest('article'),wrapper=article.parentElement,body=article.querySelector('[dir="auto"]');
@@ -53,6 +66,10 @@ test('real Chromium trusted click through content script, portal, generation and
     if(mode.startsWith('caption-quote')||mode.startsWith('quote-only')){
       const frame=document.createElement('div');frame.setAttribute('role','link');frame.setAttribute('data-slot','embedded-tweet-frame');frame.setAttribute('data-href','/quoted/status/303');
       frame.innerHTML='<a aria-hidden="true" href="/quoted/status/303"></a><article><div dir="auto" class="whitespace-pre-wrap">Synthetic quoted content</div></article>';
+      if(mediaMode){
+        frame.querySelector('article').insertAdjacentHTML('beforeend',mediaMarkup('quoted','303'));
+        if(noText)frame.querySelector('[dir="auto"]').remove();
+      }
       link.closest('[data-engagement-action]').before(frame);
     }
     link.addEventListener('click',event=>{
@@ -69,8 +86,17 @@ test('real Chromium trusted click through content script, portal, generation and
           const preview=portal.querySelector('#preview');preview.setAttribute('data-testid','tweetText');preview.removeAttribute('class');
           if(mode==='hybrid-no-proof')portal.querySelector('[role="dialog"]').removeAttribute('data-slot');
         }
+        if(mediaMode&&!mode.startsWith('caption-quote')&&!mode.startsWith('quote-only')){
+          const preview=portal.querySelector('#preview');
+          preview.insertAdjacentHTML('afterend','<div id="original-media">'+mediaMarkup('fixture','202')+'</div>');
+          if(noText)preview.remove();
+        }
         if(mode.startsWith('caption-quote')||mode.startsWith('quote-only')){
           const quote=document.createElement('article');quote.innerHTML='<div dir="auto" class="whitespace-pre-wrap">'+(mode.endsWith('conflict')?'Unrelated embedded content':'Synthetic quoted content')+'</div>';
+          if(mediaMode){
+            quote.insertAdjacentHTML('beforeend',mediaMarkup('quoted','303'));
+            if(noText)quote.querySelector('[dir="auto"]').remove();
+          }
           const preview=portal.querySelector('#preview');preview.after(quote);
           if(mode.startsWith('quote-only'))preview.remove();
         }
@@ -91,6 +117,10 @@ test('real Chromium trusted click through content script, portal, generation and
         });
         portal.querySelector('form').addEventListener('submit',event=>{event.preventDefault();f.submits++});
         f.editor=editor;
+        f.remountOriginalMedia=()=>{
+          const old=portal.querySelector('#original-media');
+          if(old)old.replaceWith(old.cloneNode(true));
+        };
         f.addMedia=()=>{const image=document.createElement('img');image.src=URL.createObjectURL(new Blob(['fixture'],{type:'image/png'}));portal.querySelector('#uploads').append(image);};
         if(mode==='draft')editor.value='user draft';
         if(mode==='attachment')f.addMedia();
@@ -152,15 +182,19 @@ test('real Chromium trusted click through content script, portal, generation and
       if(mode.startsWith('button-')&&!shouldGenerate)assert.equal(state.host,false,mode+JSON.stringify(state));
       return state;
     }
+    const mediaGood=['media-photo-good','media-multi-good','media-video-good','media-video-remount-good','caption-quote-media-photo-good','caption-quote-media-video-good','quote-only-media-photo-good','quote-only-media-video-good'];
+    const mediaReject=['media-photo-media-only','media-video-media-only','quote-only-media-no-text','caption-quote-media-photo-conflict','quote-only-media-video-conflict'];
+    const successful=['good','caption-quote-good','hybrid-good','quote-only-good','focal-active-good',...mediaGood];
     for(const scenario of ['good','wrong-link','wrong-route','duplicate-route','missing-route','stale-preview','draft','attachment','late-draft','late-media','late-route','mirror-reject','caption-quote-good','caption-quote-conflict','hybrid-good','hybrid-no-proof','quote-only-good','quote-only-conflict','focal-active-good','focal-active-conflict','late-competing-class',
-      'button-good','button-wrong-route','button-duplicate-route','button-missing-route','button-stale-preview','button-draft','button-attachment','button-no-proof','button-unmarked','button-late-route','button-late-competing-class','button-caption-quote-good','button-caption-quote-conflict','button-quote-only-good','button-quote-only-conflict']){
+      'button-good','button-wrong-route','button-duplicate-route','button-missing-route','button-stale-preview','button-draft','button-attachment','button-no-proof','button-unmarked','button-late-route','button-late-competing-class','button-caption-quote-good','button-caption-quote-conflict','button-quote-only-good','button-quote-only-conflict',...mediaGood,...mediaReject,...mediaGood.map(m=>'button-'+m),...mediaReject.map(m=>'button-'+m)]){
       const mode=scenario.startsWith('button-')?scenario.slice(7):scenario;
-      const shouldGenerate=['good','late-draft','late-media','late-route','mirror-reject','caption-quote-good','hybrid-good','quote-only-good','focal-active-good','late-competing-class'].includes(mode);
+      const shouldGenerate=successful.includes(mode)||['late-draft','late-media','late-route','mirror-reject','late-competing-class'].includes(mode);
       const before=await open(scenario,shouldGenerate);
       if(shouldGenerate){
         assert.equal(before.host,true,mode);
         if(mode==='late-draft')await evalIn("fixture.editor.value='user draft';fixture.editor.dispatchEvent(new InputEvent('input',{bubbles:true}))");
         if(mode==='late-media')await evalIn('fixture.addMedia()');
+        if(mode==='media-video-remount-good')await evalIn('fixture.remountOriginalMedia()');
         if(mode==='late-route')await evalIn("history.pushState({},'', '/compose/post?in_reply_to=999');window.dispatchEvent(new PopStateEvent('popstate'))");
         if(mode==='late-competing-class'){
           await evalIn("(()=>{const style=document.createElement('style');style.textContent='.fixture-hidden{display:none}';document.head.append(style);const d=document.createElement('div');d.setAttribute('role','dialog');d.className='fixture-hidden';d.innerHTML='<textarea aria-label=\"Other reply\"></textarea>';document.body.append(d);window.fixture.other=d;})()");
@@ -171,9 +205,10 @@ test('real Chromium trusted click through content script, portal, generation and
         await evalIn('fixture.resolve()');await wait(240);
       }
       const state=await evalIn('fixture.result()');
-      assert.equal(state.submits,0,mode);assert.equal(state.generated,shouldGenerate?1:0,mode);if(!['good','caption-quote-good','hybrid-good','quote-only-good','focal-active-good'].includes(mode))assert.equal(state.applied,0,mode);
+      assert.equal(state.submits,0,mode);assert.equal(state.generated,shouldGenerate?1:0,mode);if(!successful.includes(mode))assert.equal(state.applied,0,mode);
       assert.equal(state.sourceMatches,true,mode);
-      if(['good','caption-quote-good','hybrid-good','quote-only-good','focal-active-good'].includes(mode)){
+      if(mediaReject.includes(mode))assert.equal(state.host,false,mode+" must not mount an unsafe media/quote target");
+      if(successful.includes(mode)){
         const answer=await evalIn('fixture.answer');
         assert.equal(state.inputs,1,JSON.stringify(state));assert.equal(state.value,answer);
         assert.equal(state.model,answer);assert.equal(state.mirror,answer);assert.equal(state.applied,1);assert.match(state.status,/已填入/);
