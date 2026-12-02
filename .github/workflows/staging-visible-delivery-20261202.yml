@@ -33,7 +33,11 @@ jobs:
       - run: python3 tests/test_staging_visible_delivery_guard.py
   build:
     needs: offline
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Xuyysy/reply-copilot' && github.actor == 'Xuyysy'
+    # PR builds are credential-free; release remains owner-only on main.
+    if: >-
+      github.repository == 'Xuyysy/reply-copilot' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'Xuyysy'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -44,10 +48,14 @@ jobs:
       - name: Verify exact CI and owner intent
         run: |
           set -euo pipefail
-          case "$MODE:$CONFIRMATION" in
-            check:CHECK_ONLY|deploy:DEPLOY_STAGING_VISIBLE_DELIVERY) ;;
-            *) exit 1 ;;
-          esac
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$MODE:$CONFIRMATION" in
+              check:CHECK_ONLY|deploy:DEPLOY_STAGING_VISIBLE_DELIVERY) ;;
+              *) exit 1 ;;
+            esac
+          else
+            test "$GITHUB_EVENT_NAME" = pull_request
+          fi
           gh api repos/Xuyysy/reply-copilot/actions/runs/46849267547 | jq -e '.head_sha=="1f2d6f54643237676b865d1649f6ec4b2683fae9" and .head_branch=="chatgpt/visible-reply-billing-api-latest-20261202" and .head_repository.full_name=="Xuyysy/reply-copilot" and .event=="push" and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
           gh api repos/Xuyysy/reply-copilot/actions/runs/46878879774 | jq -e '.head_sha=="975acf9cd66b268156aeec6d0b83a72eeeddd0cd" and .event=="push" and .conclusion=="success" and .status=="completed"'
       - uses: actions/checkout@v4
