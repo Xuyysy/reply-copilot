@@ -181,7 +181,7 @@ export class DeliveryCoordinator {
       // bounded hosted request finish its original delivery handshake.
       let raw;
       if(recover&&client.recoverGeneration){
-        const state=await client.recoverGeneration(record.input.requestId);
+        const state=await client.recoverGeneration(record.input.requestId,false,expectedToken);
         if(['ready','delivered'].includes(state.state))raw=await client.receiveDelivery(state);
         else if(['released','expired'].includes(state.state))throw fail('GENERATION_FAILED','上一次生成已结束，可以重新生成。');
         else if(state.state==='running')throw fail('GENERATION_RECOVERY_REQUIRED','上一条生成未完成。可以恢复上一条，或放弃并重新生成。');
@@ -405,13 +405,22 @@ export class DeliveryCoordinator {
     }
   }
   recoverPending({abandon=false,requestId=null}={}){
+    // Visible-mode recovery is an explicit operation. Never share a pending
+    // promise across auth epochs (not even the account-independent "latest").
+    // The server deduplicates settlement; no account-wide recovery lock.
+    if(this.visibleDelivery&&this.getSessionToken)return this.doRecover(abandon,requestId);
     const key=String(requestId||'latest')+':'+String(abandon);
     if(this.recoveries.has(key))return this.recoveries.get(key);
     const action=this.doRecover(abandon,requestId).finally(()=>{this.recoveries.delete(key);});
     this.recoveries.set(key,action);return action;
   }
   async doRecover(abandon,requestId=null){
+    const token=this.visibleDelivery&&this.getSessionToken?await this.getSessionToken():undefined;
+    const verifySession=async()=>{
+      if(token!==undefined&&(!token||token!==await this.getSessionToken()))throw fail('AUTH_REQUIRED','账户已切换。');
+    };
     const ownerId=await this.getAccountId();if(!ownerId)throw fail('AUTH_REQUIRED','请重新连接账户。');
+    await verifySession();
     const data=await this.storage.get([PENDING,COMPLETED,...(this.fastPostSwitch?[PENDING_INDEX]:[])]);
     const index=this.fastPostSwitch?pendingEntries(data[PENDING_INDEX],data[PENDING]||this.pendingMemory,this.clock())
       .filter(row=>row.ownerId===ownerId):[];
@@ -420,24 +429,33 @@ export class DeliveryCoordinator {
         (data[PENDING]?.input?.requestId===requestId?data[PENDING]:null)
       :index.at(-1)||data[PENDING]||this.pendingMemory;
     const record=saved?.ownerId===ownerId?saved:null;
-    const client=this.createClient();let state=await client.recoverGeneration(requestId||record?.input.requestId);
+    const client=this.createClient();
+    const recover=async(id,abandon=false)=>{
+      await verifySession();
+      const result=await client.recoverGeneration(id,abandon,token);
+      await verifySession();
+      return result;
+    };
+    let state=await recover(requestId||record?.input.requestId);
     // A fresh POST can conflict with another server request after local state
     // was lost. Resolve the actual blocker only on this explicit recovery path.
     if(!requestId&&record&&['missing','released'].includes(state.state)){
-      const active=await client.recoverGeneration();
+      const active=await recover();
       if(active.requestId&&active.requestId!==record.input.requestId)state=active;
     }
     if(abandon&&record&&state.requestId!==record.input.requestId){
       // Fence the possibly delayed new envelope as well as the foreign blocker.
       // Both operations are server-confirmed/idempotent and remain rate-limited.
-      const primary=await client.recoverGeneration(record.input.requestId,true);
+      const primary=await recover(record.input.requestId,true);
       if(!['released','delivered'].includes(primary.state))state=primary;
     }
-    if(abandon&&((state.state==='missing'&&record)||['running','expired'].includes(state.state)))state=await client.recoverGeneration(state.requestId||record.input.requestId,true);
+    if(abandon&&((state.state==='missing'&&record)||['running','expired'].includes(state.state)))state=await recover(state.requestId||record.input.requestId,true);
     if(['ready','delivered'].includes(state.state)&&state.raw){
       const raw=await client.receiveDelivery(state);this.lastQuota=client.lastQuota||null;this.lastSubscription=client.lastSubscription??null;
       if(this.visibleDelivery){
+        await verifySession();
         await this.rememberReady(record&&record.input.requestId===state.requestId?record:{ownerId,input:{requestId:state.requestId},createdAt:this.clock()},raw);
+        await verifySession();
         if(record&&record.input.requestId!==state.requestId&&abandon)await this.clearResolved(record);
         this.tail=Promise.resolve();return {state:'ready',requestId:state.requestId,raw};
       }
