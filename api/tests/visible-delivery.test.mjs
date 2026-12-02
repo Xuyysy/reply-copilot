@@ -59,3 +59,37 @@ test('terminal unshown A releases the last free credit; B can generate without r
  assert.equal((await f.request(a,'display-outcome',{requestId:a,eventType:'displayed',reason:'recovered_visible',surface:'sidepanel'})).status,409);
  }finally{f.sql.close()}
 });
+
+test('terminal receipt arriving before reservation fences only A and preserves last credit for B',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_accounts SET free_balance=1 WHERE user_id='test-user'; UPDATE credit_batches SET grant_credits=1,remaining_credits=1 WHERE user_id='test-user'");
+ const a=randomUUID(),b=randomUUID();
+ const closed={requestId:a,eventType:'not_displayed',reason:'user_cancelled',surface:'none'};
+ for(let i=0;i<2;i++){
+  const result=await f.request(a,'display-outcome',closed);
+  assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.released,true);
+ }
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM ai_display_events WHERE request_id=?').get(a).n,1);
+ await assert.rejects(f.reserve(a),e=>e.code==='GENERATION_FAILED');
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,0);
+ await f.reserve(b);await finishGeneration(f.env,'test-user',b,raw,usage);
+ assert.equal((await f.request(b,'display-outcome',{requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,0);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+ }finally{f.sql.close()}
+});
+test('cancelling a running A releases quota without waiting for provider; late output cannot debit B',async()=>{
+ const f=setup();try{
+ f.sql.exec("UPDATE credit_accounts SET free_balance=1 WHERE user_id='test-user'; UPDATE credit_batches SET grant_credits=1,remaining_credits=1 WHERE user_id='test-user'");
+ const a=randomUUID(),b=randomUUID();await f.reserve(a);
+ const result=await f.request(a,'display-outcome',{requestId:a,eventType:'not_displayed',reason:'user_cancelled',surface:'none'});
+ assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.released,true);
+ await f.reserve(b);await finishGeneration(f.env,'test-user',a,raw,usage);
+ assert.equal(f.sql.prepare('SELECT status FROM ai_requests WHERE request_id=?').get(a).status,'upstream_failed');
+ assert.equal(f.sql.prepare('SELECT free_generation_reserved FROM credit_accounts').get().free_generation_reserved,1);
+ await finishGeneration(f.env,'test-user',b,raw,usage);
+ assert.equal((await f.request(b,'display-outcome',{requestId:b,eventType:'displayed',reason:'visible_candidate',surface:'inline'})).status,200);
+ assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,0);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+ }finally{f.sql.close()}
+});
