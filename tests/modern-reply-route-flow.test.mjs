@@ -221,18 +221,28 @@ test('real Chromium trusted click through content script, portal, generation and
     }
     // Actual trusted CDP gesture for B while A's provider promise and native
     // editor are both live. B must show its own candidate, never type in A.
+    for(const switchMode of ['anchor','button','button-wrong-route']){
     await open('good',true);
     await evalIn(`(()=>{
       const wrapper=document.createElement('div');wrapper.setAttribute('role','link');
       wrapper.setAttribute('data-href','/fixture/status/404');
       wrapper.style.cssText='position:fixed;top:420px;left:20px;z-index:101;background:white';
-      wrapper.innerHTML='<a aria-hidden="true" href="/fixture/status/404" style="display:none"></a><article><div dir="auto" class="whitespace-pre-wrap">Second independent original</div><div data-engagement-action="reply"><a id="replyB" href="/compose/post?in_reply_to=404" aria-label="0 Replies. Reply" style="display:inline-block;padding:16px">Reply B</a></div></article>';
+      const button=${JSON.stringify(switchMode)}!=='anchor',wrong=${JSON.stringify(switchMode)}==='button-wrong-route';
+      wrapper.innerHTML='<a aria-hidden="true" href="/fixture/status/404" style="display:none"></a><article><div dir="auto" class="whitespace-pre-wrap">Second independent original</div><div data-engagement-action="reply">'+(button?'<button type="button" id="replyB" aria-label="0 Replies. Reply" style="display:inline-block;padding:16px">Reply B</button>':'<a id="replyB" href="/compose/post?in_reply_to=404" aria-label="0 Replies. Reply" style="display:inline-block;padding:16px">Reply B</a>')+'</div></article>';
       document.body.append(wrapper);
-      wrapper.querySelector('#replyB').addEventListener('click',e=>{e.preventDefault();fixture.secondTrusted=e.isTrusted;history.pushState({},'', '/compose/post?in_reply_to=404')});
+      wrapper.querySelector('#replyB').addEventListener('click',e=>{e.preventDefault();fixture.secondTrusted=e.isTrusted;history.pushState({},'', '/compose/post?in_reply_to='+(wrong?'999':'404'))});
     })()`);
     const ptB=await evalIn('(()=>{const r=document.querySelector("#replyB").getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()');
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...ptB,button:'left',clickCount:1});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...ptB,button:'left',clickCount:1});
+    if(switchMode==='button-wrong-route'){
+      await wait(350);
+      assert.equal(await evalIn('fixture.secondTrusted'),true);
+      assert.equal(await evalIn('fixture.requests.filter(m=>m.type==="REPLY_COPILOT_GENERATE").length'),1,'wrong B native button route must never generate');
+      await evalIn('fixture.resolve()');await wait(120);
+      assert.equal((await evalIn('fixture.result()')).inputs,0);
+      continue;
+    }
     await until(()=>evalIn('fixture.pending.length===2'),'independent B generate');
     const requests=await evalIn('fixture.requests.filter(m=>m.type==="REPLY_COPILOT_GENERATE")');
     assert.equal(await evalIn('fixture.secondTrusted'),true);
@@ -252,6 +262,7 @@ test('real Chromium trusted click through content script, portal, generation and
     const receipts=await evalIn('fixture.requests.filter(m=>m.type==="REPLY_COPILOT_DISPLAY_OUTCOME")');
     assert.ok(receipts.some(m=>m.requestId===requests[0].requestId&&m.eventType==='not_displayed'));
     assert.ok(!receipts.some(m=>m.requestId===requests[0].requestId&&m.eventType==='displayed'));
+    }
     assert.deepEqual(errors,[]);
   }finally{
     try{await call('Browser.close',{},null)}catch{}child.kill();await wait(120);rmSync(dir,{recursive:true,force:true});
