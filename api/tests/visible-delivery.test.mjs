@@ -10,7 +10,7 @@ const raw=JSON.stringify({recommendation:'reply',defaultStyle:'natural',language
 const usage={model:'mock',inputTokens:1,outputTokens:1,costMicroUsd:1};
 function setup(){
  const f=fixture(),token='a'.repeat(64);
- f.env.ENVIRONMENT='production';
+ f.env.ENVIRONMENT='staging';
  f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES('visible-session',?,'test-user','extension',1,?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+600000);
  const headers={Cookie:'',Origin:f.env.EXTENSION_ORIGIN,Authorization:'Bearer '+token};
  return {...f,generate:async(id,priorTerminalOutcomes)=>f.call('/v1/ai/generate',{headers,body:{requestId:id,deliveryProtocol:'visible-v1',post:{text:'A small update',url:'https://x.com/example/status/123'},priorTerminalOutcomes}}),request:async(id,endpoint,body={requestId:id})=>f.call('/v1/ai/requests/'+id+'/'+endpoint,{headers,body}),reserve:async(id,protocol='visible-v1')=>reserveGeneration(f.env,{user_id:'test-user'},id,'hash',100,null,{deliveryProtocol:protocol})};
