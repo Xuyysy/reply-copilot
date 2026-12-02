@@ -38,6 +38,7 @@ import {cancelLocalFiatSubscription,cancelLocalFiatCredits} from "./fiat-local-c
 import { approveDevice, deviceCodeStatus, exchangeDevice, requestDeviceCode } from "./device";
 import { generate } from "./ai";
 import { acknowledgeDelivery, recoverGeneration } from "./quota";
+import {reportDisplayOutcome} from "./display-outcome";
 import { jsonBody, nowMs, uuid } from "./security";
 import { cleanup } from "./cleanup";
 import { xiaodouConnectivityDiagnostic } from "./xiaodou-connectivity-diagnostic";
@@ -179,6 +180,8 @@ export default {
       if(recovery&&((request.method==='GET'&&!recovery[2])||(request.method==='POST'&&recovery[2])))return await recoverGeneration(request,env,recovery[1],Boolean(recovery[2]));
       const deliveryAck=path.match(/^\/v1\/ai\/requests\/([0-9a-f-]{36})\/delivered$/i);
       if(request.method==="POST"&&deliveryAck)return await acknowledgeDelivery(request,env,deliveryAck[1]);
+      const displayOutcome=path.match(/^\/v1\/ai\/requests\/([0-9a-f-]{36})\/display-outcome$/i);
+      if(request.method==="POST"&&displayOutcome)return await reportDisplayOutcome(request,env,displayOutcome[1]);
       if (request.method === "POST" && path === "/v1/feedback") return await feedback(request, env);
       if (request.method === "GET" && path === "/v1/referrals/me") return await myReferrals(request,env);
       if (request.method === "POST" && path === "/v1/referrals/link") return await createReferralLink(request,env);
