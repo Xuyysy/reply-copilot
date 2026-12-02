@@ -35,9 +35,9 @@ function postFacts(article,now){
  // Native generic is not necessarily a view count: require the owned chart
  // sprite or an explicit view label, in the same engagement group as Reply.
  const generic=modern?own('[data-engagement-action="generic"]').filter(n=>{
-  const group=n.closest('[role="group"]');
-  return group&&group.closest('article')===article&&group.querySelector('[data-engagement-action="reply"]')&&
-   (n.querySelector('use[href="#icon-bar-chart"]')||/(?:\bviews?\b|浏览|瀏覽|表示回数)/i.test(n.getAttribute("aria-label")||n.textContent||""));
+  const group=n.closest('[role="group"]'),control=n.matches('a,button')?n:n.querySelector('a,button')||n;
+  return group&&group.closest('article')===article&&owned(control,article)&&group.querySelector('[data-engagement-action="reply"]')&&
+   (n.querySelector('use[href="#icon-bar-chart"]')||/(?:\bviews?\b|浏览|瀏覽|表示回数)/i.test(control.getAttribute("aria-label")||n.getAttribute("aria-label")||n.textContent||""));
  }).map(n=>n.matches('a,button')?n:n.querySelector('a,button')||n):[];
  const views=oneCount([...new Set([...own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'),...generic])]);
  const times=own("time[datetime]").filter(n=>{const a=n.closest("a[href]");try{return new URL(a.href).pathname.endsWith("/status/"+identity.statusId);}catch{return false;}});
