@@ -1,3 +1,9 @@
+# Superseding Chrome candidate — 2026-12-02
+
+Owner reported publication of Chrome 0.3.26. All previous 0.3.23 Chrome candidate pins, artifacts and release instructions below are historical only. Use new draft PR #296 based on release/chrome-0326-modern-x-compat-production-20261202 at 35c20c2347a7a3cc4a5b7dcd0332a0a18da782c9. New candidate Chrome SHA 877cafb942c4351a87a9355717fdf7fbb6b18c5a; manifest remains 0.3.26 for development/Staging only, never upload over the already published Store release. Previous #291 remains historical. The 19-file port preserves every unchanged new-base blob, including account/post insights, and integrates overlapping native Reply button checks and expanded media/quote Chromium tests. Added a fresh exact native button route requirement for independent copy-only switches, with positive and wrong-route Chromium tests. API PR #290 remains b088c62ec2b79376cade06e06974715b378c4e87. Old final paired CI 46809671790 passed 1589/1589 (seven paired scenarios) against ea96cef9c9980641462f9e65240c0ac5bb73b585, NOT the new Chrome candidate. New exact-pinned full Chrome and paired CI must pass before any new artifact is trusted. No Store upload, version bump, deployment or remote D1 access is authorized.
+
+---
+
 # P0 visible-delivery acceptance handoff — 2026-12-02
 
 Status: **NO-GO for any deployment**. This is a source/test handoff only. Neither Draft PR is merged. No remote SQL (including SELECT), Worker/config/Pages change, real provider call, real customer balance adjustment, or compensation is authorized by this record.
