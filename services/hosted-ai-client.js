@@ -35,9 +35,9 @@ export class HostedAIClient {
       return data.raw;
     } finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
   }
-  async recoverGeneration(requestId, abandon = false) {
+  async recoverGeneration(requestId, abandon = false, expectedToken) {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
-    try{return await this.accountClient.request(requestId ? `/v1/ai/requests/${requestId}${abandon?'/abandon':''}`:'/v1/ai/requests/active',{method:abandon?'POST':'GET',...(abandon?{body:{requestId}}:{}),signal:controller.signal});}
+    try{return await this.accountClient.request(requestId ? `/v1/ai/requests/${requestId}${abandon?'/abandon':''}`:'/v1/ai/requests/active',{method:abandon?'POST':'GET',...(abandon?{body:{requestId}}:{}),signal:controller.signal,expectedToken});}
     finally{clearTimeout(timer);}
   }
   async receiveDelivery(state){
