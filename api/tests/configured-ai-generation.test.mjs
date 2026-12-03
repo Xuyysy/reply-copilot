@@ -30,6 +30,12 @@ async function saveModel(f, overrides={}){
 
 test('managed AI generation pins its provider version through a switch, charges once, and replays without another call',async()=>{
  const f=setup();await saveModel(f);const requestId=randomUUID(),headers={Cookie:'',Authorization:`Bearer ${extensionToken}`};let switched=false,modelCalls=0;const original=globalThis.fetch;
+ let configReads=0;
+ const prepare=f.env.DB.prepare.bind(f.env.DB);
+ f.env.DB={...f.env.DB,prepare(query){
+  if(/\bFROM ai_provider_(runtime|configs|config_versions)\b/i.test(query))configReads++;
+  return prepare(query);
+ }};
  globalThis.fetch=async(url,init={})=>{
   const parsed=new URL(String(url));
   if(parsed.hostname==='cloudflare-dns.com'){
@@ -44,6 +50,7 @@ test('managed AI generation pins its provider version through a switch, charges 
  try{
   const body={requestId,post:{text:'A representative public post for the Staging model test.',url:'https://x.com/example/status/123'}};
   const generated=await f.call('/v1/ai/generate',{headers,body});assert.equal(generated.status,200,JSON.stringify(generated.body));assert.equal(modelCalls,1);assert.equal(switched,true);
+  assert.equal(configReads,1,'fresh generation reads one versioned provider snapshot');
   assert.equal(generated.body.performance,undefined,'diagnostics are absent by default');
   const pinned=f.sql.prepare('SELECT provider_config_id,provider_config_version,status,generation_phase FROM ai_requests WHERE request_id=?').get(requestId);
   assert.deepEqual({...pinned},{provider_config_id:configId,provider_config_version:1,status:'reserved',generation_phase:'awaiting_delivery'});
@@ -51,6 +58,7 @@ test('managed AI generation pins its provider version through a switch, charges 
   assert.equal(usage.provider_config_id,configId);assert.equal(usage.provider_config_version,1);assert.equal(usage.usage_quality,'verified');assert.ok(usage.estimated_cost_micro_usd>0);
   const ack=await f.call(`/v1/ai/requests/${requestId}/delivered`,{headers,body:{requestId}});assert.equal(ack.status,200,JSON.stringify(ack.body));
   const replay=await f.call('/v1/ai/generate',{headers,body});assert.equal(replay.status,200,JSON.stringify(replay.body));assert.equal(replay.body.raw,generated.body.raw);
+  assert.equal(configReads,1,'replay does not reread current model config');
   assert.equal(modelCalls,1);assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts WHERE user_id=?').get('test-user').free_balance,199);
   assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit' AND reference_id=?").get(`test-user:${requestId}`).n,1);
  }finally{globalThis.fetch=original;f.sql.close();}
@@ -120,4 +128,25 @@ test('unacknowledged normalized Qwen output expires and releases only its reserv
   const ack=await f.call(`/v1/ai/requests/${requestId}/delivered`,{headers,body:{requestId}});
   assert.equal(ack.status,409);
  }finally{globalThis.fetch=original;f.sql.close();}
+});
+
+test('single provider snapshot rejects archived or undecryptable active config without fallback, quota reservation or network',async()=>{
+ for(const state of ['archived','missing-key','wrong-key']){
+  const f=setup();const original=globalThis.fetch;
+  try{
+   await saveModel(f);
+   if(state==='archived')f.sql.prepare('UPDATE ai_provider_configs SET archived=1 WHERE id=?').run(configId);
+   if(state==='missing-key')delete f.env.AI_CONFIG_ENCRYPTION_KEY;
+   if(state==='wrong-key')f.env.AI_CONFIG_ENCRYPTION_KEY=Buffer.alloc(32,8).toString('base64');
+   let calls=0;
+   globalThis.fetch=async()=>{calls++;throw Error('unexpected network');};
+   const requestId=randomUUID(),headers={Cookie:'',Authorization:`Bearer ${extensionToken}`};
+   const result=await f.call('/v1/ai/generate',{headers,body:{requestId,post:{text:'Synthetic configuration failure case.'}}});
+   assert.equal(result.status,503,JSON.stringify(result.body));
+   assert.equal(result.body.code,'AI_PROVIDER_CONFIG_ERROR');
+   assert.equal(calls,0);
+   assert.equal(f.sql.prepare('SELECT count(*) n FROM ai_requests WHERE request_id=?').get(requestId).n,0);
+   assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts WHERE user_id=?').get('test-user').free_balance,200);
+  }finally{globalThis.fetch=original;f.sql.close();}
+ }
 });
