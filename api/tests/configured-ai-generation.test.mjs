@@ -30,11 +30,20 @@ async function saveModel(f, overrides={}){
 
 test('managed AI generation pins its provider version through a switch, charges once, and replays without another call',async()=>{
  const f=setup();await saveModel(f);const requestId=randomUUID(),headers={Cookie:'',Authorization:`Bearer ${extensionToken}`};let switched=false,modelCalls=0;const original=globalThis.fetch;
- let configReads=0;
- const prepare=f.env.DB.prepare.bind(f.env.DB);
- f.env.DB={...f.env.DB,prepare(query){
-  if(/\bFROM ai_provider_(runtime|configs|config_versions)\b/i.test(query))configReads++;
-  return prepare(query);
+ let configReads=0, reservationGuards=0;
+ const db=f.env.DB;
+ f.env.DB={...db,prepare(query){
+  const statement=db.prepare(query);
+  // Count standalone executed SELECTs, not SQL subqueries inside an atomic
+  // reservation batch. The latter must independently recheck the pointer.
+  if(/^\s*SELECT\b/i.test(query)&&/\bFROM\s+ai_provider_(runtime|configs|config_versions)\b/i.test(query)){
+   const first=statement.first.bind(statement);
+   statement.first=async(...args)=>{configReads++;return first(...args);};
+  }
+  return statement;
+ },async batch(statements){
+  reservationGuards+=statements.filter(s=>/^\s*INSERT INTO ai_requests\b/i.test(s.query)&&/\bFROM ai_provider_runtime\b/i.test(s.query)).length;
+  return db.batch(statements);
  }};
  globalThis.fetch=async(url,init={})=>{
   const parsed=new URL(String(url));
@@ -50,7 +59,8 @@ test('managed AI generation pins its provider version through a switch, charges 
  try{
   const body={requestId,post:{text:'A representative public post for the Staging model test.',url:'https://x.com/example/status/123'}};
   const generated=await f.call('/v1/ai/generate',{headers,body});assert.equal(generated.status,200,JSON.stringify(generated.body));assert.equal(modelCalls,1);assert.equal(switched,true);
-  assert.equal(configReads,1,'fresh generation reads one versioned provider snapshot');
+  assert.equal(configReads,1,'fresh generation executes one standalone versioned provider snapshot read');
+  assert.equal(reservationGuards,1,'atomic reservation retains independent provider pointer guard');
   assert.equal(generated.body.performance,undefined,'diagnostics are absent by default');
   const pinned=f.sql.prepare('SELECT provider_config_id,provider_config_version,status,generation_phase FROM ai_requests WHERE request_id=?').get(requestId);
   assert.deepEqual({...pinned},{provider_config_id:configId,provider_config_version:1,status:'reserved',generation_phase:'awaiting_delivery'});
@@ -59,6 +69,7 @@ test('managed AI generation pins its provider version through a switch, charges 
   const ack=await f.call(`/v1/ai/requests/${requestId}/delivered`,{headers,body:{requestId}});assert.equal(ack.status,200,JSON.stringify(ack.body));
   const replay=await f.call('/v1/ai/generate',{headers,body});assert.equal(replay.status,200,JSON.stringify(replay.body));assert.equal(replay.body.raw,generated.body.raw);
   assert.equal(configReads,1,'replay does not reread current model config');
+  assert.equal(reservationGuards,1,'replay does not reserve again');
   assert.equal(modelCalls,1);assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts WHERE user_id=?').get('test-user').free_balance,199);
   assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit' AND reference_id=?").get(`test-user:${requestId}`).n,1);
  }finally{globalThis.fetch=original;f.sql.close();}
@@ -149,4 +160,36 @@ test('single provider snapshot rejects archived or undecryptable active config w
    assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts WHERE user_id=?').get('test-user').free_balance,200);
   }finally{globalThis.fetch=original;f.sql.close();}
  }
+});
+
+test('provider switch after snapshot but before atomic reservation cannot start a stale provider call',async()=>{
+ const f=setup();const original=globalThis.fetch;
+ try{
+  await saveModel(f);
+  const db=f.env.DB;let switched=false,calls=0;
+  f.env.DB={...db,prepare(query){
+   const statement=db.prepare(query);
+   if(/^\s*SELECT\b/i.test(query)&&/\bFROM ai_provider_runtime r\b/i.test(query)){
+    const first=statement.first.bind(statement);
+    statement.first=async(...args)=>{
+     const row=await first(...args);
+     if(!switched){
+      switched=true;
+      f.sql.exec('UPDATE ai_provider_runtime SET active_config_id=NULL,active_version=NULL WHERE id=1');
+     }
+     return row;
+    };
+   }
+   return statement;
+  }};
+  globalThis.fetch=async()=>{calls++;throw Error('unexpected provider/DNS network');};
+  const requestId=randomUUID(),headers={Cookie:'',Authorization:'Bearer '+extensionToken};
+  const result=await f.call('/v1/ai/generate',{headers,body:{requestId,post:{text:'Synthetic provider switch before reservation.'}}});
+  assert.equal(switched,true);
+  assert.equal(result.status,409,JSON.stringify(result.body));
+  assert.equal(result.body.code,'GENERATION_RESERVATION_CONFLICT');
+  assert.equal(calls,0);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM ai_requests WHERE request_id=?').get(requestId).n,0);
+  assert.deepEqual({...f.sql.prepare('SELECT free_balance,free_generation_reserved FROM credit_accounts WHERE user_id=?').get('test-user')},{free_balance:200,free_generation_reserved:0});
+ }finally{globalThis.fetch=original;f.sql.close();}
 });
