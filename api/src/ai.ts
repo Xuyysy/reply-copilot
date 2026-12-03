@@ -7,7 +7,7 @@ import { subscriptionsEnabled } from "./subscription-account";
 import { response } from "./http";
 import { finishGeneration, reserveGeneration, checkGenerationReplay, balance } from "./quota";
 import {applyPriorTerminalOutcomes} from "./display-outcome";
-import { buildPrompts } from "../../prompts/prompt-builder.js";
+import { selectGenerationPrompts } from "./fast-reply-prompt.js";
 import { buildProductionV55NoCorpusPrompts } from "../../prompts/prompt-v5-no-corpus.js";
 import { rerankV5DefaultStyle } from "../../prompts/reply-v5-quality.js";
 import { requestDeepSeek, validateDeepSeekResult } from "./deepseek-client.js";
@@ -124,8 +124,11 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   };
   const prior=await trace.measure("worker_replay",()=>checkGenerationReplay(env,session,input.requestId,hash,{omitSubscriptionReplayQuota:true}));
   if(prior?.kind==="replay")return response(withTimings({requestId:input.requestId,raw:serializeModelOutput(prior.raw),...releaseFields,...(prior.quota===undefined?{}:{quota:prior.quota})}),200,env,request);
-  const promptBuilder=env.ENVIRONMENT==="production"&&input.outputSchemaVersion===2?buildProductionV55NoCorpusPrompts:buildPrompts;
-  const prompts = promptBuilder({ postContext: input.post, voiceProfile: input.profile, recentHistory: input.history, styleStats: input.styleStats, replyStyle: input.replyStyle, outputSchemaVersion: input.outputSchemaVersion || 1 } as any);
+  const promptInput = { postContext: input.post, voiceProfile: input.profile, recentHistory: input.history, styleStats: input.styleStats, replyStyle: input.replyStyle, outputSchemaVersion: input.outputSchemaVersion || 1 } as any;
+  // Preserve the deployed production V5.5 path; the compact experiment is
+  // gated independently of visible-v1, provider selection and funding.
+  const prompts = env.ENVIRONMENT==="production"&&input.outputSchemaVersion===2
+    ?buildProductionV55NoCorpusPrompts(promptInput):selectGenerationPrompts(env,promptInput);
   const configuredModel=mode==="real"?await trace.measure("worker_config",()=>activeProvider(env)):null;
   if(mode==="real"&&!configuredModel&&!env.DEEPSEEK_API_KEY) throw new ApiFailure(503,"AI_PROVIDER_UNAVAILABLE","托管 AI 尚未配置。");
   const budgetReserve=configuredModel?configuredReservation(configuredModel,prompts.system,prompts.user):reservationCost(env,prompts.system,prompts.user,mode);

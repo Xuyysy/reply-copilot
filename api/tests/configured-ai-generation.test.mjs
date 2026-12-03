@@ -126,3 +126,41 @@ test('unacknowledged normalized Qwen output expires and releases only its reserv
   assert.equal(ack.status,409);
  }finally{globalThis.fetch=original;f.sql.close();}
 });
+
+test('explicit Staging fast prompt reaches managed provider and replay is identical after disabling flag',async()=>{
+ const f=setup(),original=globalThis.fetch;let modelCalls=0;const requests=[];
+ try{
+  await saveModel(f);
+  globalThis.fetch=async(url,init={})=>{
+   const parsed=new URL(String(url));
+   if(parsed.hostname==='cloudflare-dns.com')return Response.json({Status:0,Answer:parsed.searchParams.get('type')==='A'?[{type:1,data:'8.8.8.8'}]:[]});
+   assert.equal(parsed.hostname,'api.deepseek.com');
+   modelCalls++;requests.push(JSON.parse(init.body));
+   return Response.json({choices:[{finish_reason:'stop',message:{content:output}}],usage:{prompt_tokens:30,completion_tokens:45}});
+  };
+  const headers={Cookie:'',Authorization:'Bearer '+extensionToken};
+  const post={text:'A synthetic public post for the speed test.',url:'https://x.com/example/status/123'};
+  const body={post,requestId:randomUUID(),outputSchemaVersion:2};
+  const before=await f.call('/v1/ai/generate',{headers,body});
+  assert.equal(before.status,200,JSON.stringify(before.body));
+  assert.equal((await f.call('/v1/ai/requests/'+body.requestId+'/delivered',{headers,body:{requestId:body.requestId}})).status,200);
+  f.env.AI_STAGING_FAST_PROMPT='1';
+  const second={...body,requestId:randomUUID()};
+  const after=await f.call('/v1/ai/generate',{headers,body:second});
+  assert.equal(after.status,200,JSON.stringify(after.body));
+  assert.equal(modelCalls,2);
+  assert.equal(after.body.raw,before.body.raw);
+  assert.ok(requests[1].messages[0].content.includes('Emit compact valid JSON'));
+  assert.ok(requests[1].messages[0].content.length<requests[0].messages[0].content.length);
+  assert.equal(requests[1].messages[1].content,requests[0].messages[1].content);
+  assert.deepEqual({...requests[1],messages:requests[0].messages},requests[0],'all model parameters unchanged');
+  delete f.env.AI_STAGING_FAST_PROMPT;
+  const replay=await f.call('/v1/ai/generate',{headers,body:second});
+  assert.equal(replay.status,200,JSON.stringify(replay.body));
+  assert.equal(replay.body.raw,after.body.raw);
+  assert.equal(modelCalls,2);
+  for(let i=0;i<2;i++)assert.equal((await f.call('/v1/ai/requests/'+second.requestId+'/delivered',{headers,body:{requestId:second.requestId}})).status,200);
+  assert.equal(f.sql.prepare('SELECT free_balance FROM credit_accounts').get().free_balance,198);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,2);
+ }finally{globalThis.fetch=original;f.sql.close();}
+});
