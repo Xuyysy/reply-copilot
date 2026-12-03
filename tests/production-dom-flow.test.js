@@ -512,7 +512,10 @@ test('Google page translation rejection gives specific guidance and preserves su
  b.article.post.sourceText='distinct next post';
  f.click(a);f.open(a);await sleep(0);
  f.entries([{node:a.editor,modal:true,contextMatches:false,contextStatusId:null}]);
- assert.ok(f.statuses.some(s=>/Google 网页翻译.*永不翻译此网站/.test(s)));
+ // Bound-session DOM changes are intentionally coalesced into a microtask.
+ // Wait for that real production callback; do not bypass association or weaken the assertion.
+ await sleep(0);
+ assert.ok(f.statuses.some(s=>/Google 网页翻译.*永不翻译此网站/.test(s)),JSON.stringify(f.statuses));
  assert.equal(f.generations(),0);assert.equal(f.commands(),0);
  f.close(a);f.click(b);f.open(b);await sleep(0);
  assert.equal(f.generations(),0);assert.equal(f.commands(),0);
