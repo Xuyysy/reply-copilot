@@ -281,8 +281,9 @@
       // Structural error codes only: never record IDs, URLs, text or handles.
       if(result.reason==='reply_context_unconfirmed'){
         traceAssociation('context_detail',facts.editors[0]?.contextDetail||'unclassified');
-        const sourceSignals=api.postExtractor.translationEvidence(document,post.article);
-        const previewSignals=api.postExtractor.translationEvidence(document,facts.editors[0]?.dialog);
+        // A missing optional diagnostic helper must never interrupt rejection/recovery.
+        const sourceSignals=api.postExtractor.translationEvidence?.(document,post.article)||{};
+        const previewSignals=api.postExtractor.translationEvidence?.(document,facts.editors[0]?.dialog)||{};
         // Native Google-style markers are hints, not proof of translator identity.
         const google=sourceSignals.nativeTranslationClass||sourceSignals.googleFontWrapper||previewSignals.googleFontWrapper;
         const thirdParty=sourceSignals.bilingualMarker||previewSignals.bilingualMarker;

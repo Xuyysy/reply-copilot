@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function flow({associationOnly=false,homeComposer=false,autoGenerateOnReply=true,performanceTracing=false}={}){
+function flow({associationOnly=false,homeComposer=false,autoGenerateOnReply=true,performanceTracing=false,translationEvidence}={}){
  let next=0,commandCount=0,generationCount=0,snapshotCount=0,now=0,entries=[],currentUrl='https://x.com/home';
  const handlers={},windowHandlers={},pending=[],logs=[],observers=[],timers=new Map(),statuses=[],hosts=[],sentMessages=[]; let action;
  const document={body:{},visibilityState:'visible',activeElement:null,hasFocus:()=>true,addEventListener:(n,h)=>handlers[n]=h,removeEventListener(){},execCommand(_c,_u,text){commandCount++;this.activeElement.innerText=text;this.activeElement.input?.();return true;}};
@@ -27,7 +27,7 @@ function flow({associationOnly=false,homeComposer=false,autoGenerateOnReply=true
  api.composerAssociation.snapshot=(_d,p,_initial,_current,_at,quarantinedPosts=[])=>({now,visibleDialogCount:entries.filter(x=>x.modal!==false).length,routeAllowed:currentUrl==='https://x.com/home'||currentUrl==='https://x.com/compose/post',sourceUnchanged:!p.article.isConnected||p.article.post.statusId===p.statusId,editors:entries.map(x=>({...x,focused:x.node===document.activeElement,empty:!x.node.innerText,quarantinedContextMatch:Boolean(x.contextStatusId!==p.statusId&&quarantinedPosts.some(q=>q.statusId!==p.statusId&&q.sourceText===p.sourceText))}))});
  const originalSnapshot=api.composerAssociation.snapshot;
  api.composerAssociation.snapshot=(...args)=>{snapshotCount++;return originalSnapshot(...args);};
- Object.assign(api,{experimentConfig:{associationOnly},replyDetector:{findReplyControl:target=>target.isReply?target:null},postExtractor:{extractPost:article=>article?.post||{ok:false}},inlineAssistant:{mount:(_anchor,handler)=>{action=handler;return assistant()}}});
+ Object.assign(api,{experimentConfig:{associationOnly},replyDetector:{findReplyControl:target=>target.isReply?target:null},postExtractor:{extractPost:article=>article?.post||{ok:false},...(translationEvidence?{translationEvidence}: {})},inlineAssistant:{mount:(_anchor,handler)=>{action=handler;return assistant()}}});
  vm.runInNewContext(readFileSync(new URL('../content/content-script.js',import.meta.url),'utf8'),ctx);
  function post(id){const editor={dispatchEvent(event){commandCount++;event.preventDefault();this.innerText=event.clipboardData.getData('text/plain');return false;},isConnected:true,innerText:'',parentElement:{isConnected:true},contains:n=>n===editor,focus(){document.activeElement=this},addEventListener(_n,cb){this.input=cb},removeEventListener(){}};const article={isConnected:true};article.post={ok:true,article,statusId:id,sourceText:'same post text',sourceUrl:`https://x.com/test/status/${id}`};return {editor,article,control:{isReply:true,closest:s=>s==='article'?article:null}};}
  const mutate=records=>{for(const o of observers)if(o.live)o.cb(records)};
@@ -505,4 +505,16 @@ test("hidden or unfocused X page stops local MV3 warmup; resuming wakes once",as
  f.refocus();await sleep(0);
  assert.equal(f.sentTypes().filter(x=>x==="REPLY_COPILOT_WARM_LOCAL").length,2);
  assert.equal(f.generations(),0);
+});
+
+test('Google page translation rejection gives specific guidance and preserves subsequent recovery',async()=>{
+ const f=flow({homeComposer:true,autoGenerateOnReply:false,translationEvidence:()=>({nativeTranslationClass:true})}),a=f.post('801'),b=f.post('802');
+ b.article.post.sourceText='distinct next post';
+ f.click(a);f.open(a);await sleep(0);
+ f.entries([{node:a.editor,modal:true,contextMatches:false,contextStatusId:null}]);
+ assert.ok(f.statuses.some(s=>/Google 网页翻译.*永不翻译此网站/.test(s)));
+ assert.equal(f.generations(),0);assert.equal(f.commands(),0);
+ f.close(a);f.click(b);f.open(b);await sleep(0);
+ assert.equal(f.generations(),0);assert.equal(f.commands(),0);
+ assert.ok(f.hosts.at(-1)?.isConnected);
 });
