@@ -322,6 +322,16 @@
     "[data-immersive-translate-translation]",
     "[data-immersive-translate-translation-element]"
   ].join(",");
+  // Native Chrome page translation can replace the original Text nodes.
+  // Signals are hints only: never establish post identity from them.
+  function translationEvidence(doc,scope=null) {
+    const classes=doc?.documentElement?.classList;
+    return {
+      nativeTranslationClass:Boolean(classes?.contains('translated-ltr')||classes?.contains('translated-rtl')),
+      googleFontWrapper:Boolean(scope?.querySelector?.('font[style*="vertical-align: inherit"],font[style*="vertical-align:inherit"]')),
+      bilingualMarker:Boolean(scope?.querySelector?.(TRANSLATION_ADDITIONS))
+    };
+  }
   function originalPostText(node) {
     if(!node)return "";
     if(node.querySelector?.(TRANSLATION_ADDITIONS)) {
@@ -383,5 +393,5 @@
       quoteOnly: !ownText && Boolean(quotedText), quotedText: quotedText || null };
   }
   globalThis.ZaneReplyCopilotContent ||= {};
-  globalThis.ZaneReplyCopilotContent.postExtractor = { extractPost, postIdentity, postText, isQuoteContent, readOriginalText: originalPostText, isModernPost, modernPage, modernIdentityEvidence, modernQuoteTexts, legacyDetailEvidence, revalidateLegacyDetailSource };
+  globalThis.ZaneReplyCopilotContent.postExtractor = { extractPost, postIdentity, postText, isQuoteContent, readOriginalText: originalPostText, translationEvidence, isModernPost, modernPage, modernIdentityEvidence, modernQuoteTexts, legacyDetailEvidence, revalidateLegacyDetailSource };
 })();

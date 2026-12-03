@@ -201,6 +201,7 @@
       readyState:['loading','interactive','complete'].includes(document.readyState)?document.readyState:'unknown',
       hasReplyRouteParameter:(()=>{try{return new URL(location.href).searchParams.has('in_reply_to');}catch{return false;}})(),
       forms:n(document,'form'),openShadowHosts:nodes(document,'article, [role="dialog"], dialog[open]').filter(x=>Boolean(x.shadowRoot)).length,
+      ...api.postExtractor.translationEvidence(document,document.documentElement),
       translateMarkers:n(document,'.immersive-translate-translation,.immersive-translate-target-translation-block-wrapper,.immersive-translate-target-translation-inline-wrapper,[data-immersive-translate-translation]'),
       roleDialogs:nv(document,'[role="dialog"]'),nativeDialogs:nv(document,'dialog[open]'),
       editableCandidates:editors.length,inlineCandidates:editors.filter(x=>!near(x,'[role="dialog"],dialog')).length,
@@ -280,16 +281,21 @@
     }
     function facts(value){
       if(!run||run.startedAt===null||run.finished)return;
-      if(run.facts.length>=20){run.factsTruncated=true;return;}
       const f={routeAllowed:value.routeAllowed===true,sourceUnchanged:value.sourceUnchanged===true,
         candidates:Math.min(100,value.editors.length),dialogs:Math.min(100,value.visibleDialogCount),
         editors:value.editors.slice(0,5).map(e=>({modal:e.modal===true,focused:e.focused===true,empty:e.empty===true,
           editor:describe(e.node),
           contextDetail:e.contextDetail,
           ...(e.compactEvidence?{compactEvidence:e.compactEvidence}:{}),
+          ...(e.matchEvidence?{matchEvidence:e.matchEvidence}:{}),
           contextIdentityPresent:Boolean(e.contextStatusId),contextArticleCount:Math.min(100,e.contextArticleCount||0),
           contextTextPresent:e.contextTextPresent===true,contextTextMatches:e.contextTextMatches===true,
           contextMatches:e.contextMatches===null?'pending':e.contextMatches===true?'match':'mismatch'}))};
+      const entry={atMs:age(),value:f};
+      const sole=f.editors.length===1?f.editors[0]:null;
+      if(sole?.contextMatches==='match'&&!run.firstMismatch)run.lastMatch=entry;
+      if(sole?.contextMatches==='mismatch'&&!run.firstMismatch)run.firstMismatch=entry;
+      if(run.facts.length>=20){run.factsTruncated=true;return;}
       if(JSON.stringify(run.facts.at(-1)?.value)===JSON.stringify(f))return;
       run.facts.push({atMs:age(),value:f});
     }
@@ -299,11 +305,12 @@
       if(run.startedAt!==null){sample('finish',true);detail('finish');}
       const report={state:run.startedAt===null?'no_click':'complete',gesture:run.gesture,click:run.click,
         samples:run.samples,details:run.details,marks:run.marks,facts:run.facts,sampleErrors:run.sampleErrors,
+        associationTransition:{lastMatch:run.lastMatch||null,firstMismatch:run.firstMismatch||null},
         clickCaptured:Boolean(run.click),clickRelation:run.clickRelation,additionalClicks:run.additionalClicks,
         marksTruncated:run.marksTruncated,factsTruncated:run.factsTruncated,recordedMs:age()};
       reset();return report;
     }
-    return {start,gesture,mark,facts,finish,wantsFacts(){return Boolean(run&&run.startedAt!==null&&!run.finished&&run.facts.length<20);},cancel(id){if(run?.id===id)reset();},reset};
+    return {start,gesture,mark,facts,finish,wantsFacts(){return Boolean(run&&run.startedAt!==null&&!run.finished);},cancel(id){if(run?.id===id)reset();},reset};
   }
   api.layoutDiagnostics={layout,render,gestureShape,createRecorder};
 })();

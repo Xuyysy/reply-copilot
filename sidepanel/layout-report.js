@@ -54,6 +54,7 @@ export function sanitizeLayout(o){
   ...fields(o,['documentFocused','pageVisible','hasReplyRouteParameter'],bool),
   readyState:enumOf(o.readyState,['loading','interactive','complete']),
   ...fields(o,['forms','openShadowHosts','translateMarkers'],int),
+  ...fields(o,['nativeTranslationClass','googleFontWrapper','bilingualMarker'],bool),
   dialogs:arr(o.dialogs,3,d=>({node:node(d?.node),
     ...fields(d,['ariaModal','insideBaseUiPortal','focusedInside'],bool),
     ...fields(d,['articles','modernBodyNodes','modernWrappers','modernCanonicalLinks','modernQuoteFrames','legacyBodyNodes','standardEditors','textareaEditors','editors'],int)})),
@@ -67,6 +68,23 @@ export function sanitizeRender(o){
  return {source:enumOf(o.source,['none','active','lingering']),...fields(o,['connected','intersectsViewport','displayHidden','visibilityHidden','transparent','collapsed','panelPresent'],bool),
   ...fields(o,['stylesheetCount','stylesheetsLoaded'],v=>int(v,4)),occlusion:enumOf(o.occlusion,['none','partial','all']),...fields(o,['width','height'],v=>int(v,10000))};
 }
+function matchEvidence(o){
+ if(!o||typeof o!=='object')return null;
+ return {...fields(o,['nativeTranslationClass','sourceGoogleFontWrapper','previewGoogleFontWrapper','sourceBilingualMarker','previewBilingualMarker','exactMatch','prefixMatch','reversePrefixMatch','mediaSuffixPresent','mediaSuffixValid','capturedPhoto','capturedMedia','capturedQuote','verifiedParent','matched','documentFocused','pageVisible'],bool),
+ ...fields(o,['sourceLength','previewLength','sourceInvisible','previewInvisible'],v=>int(v,10000))};
+}
+function compactEvidence(o){
+ if(!o||typeof o!=='object')return null;
+ return {...fields(o,['expansion','expansionIdPresent','authorMatches','timestampPresent','conflict','matched','timelinePreviewPresent','timelinePreviewMatched'],bool),...fields(o,['sourceTextVariants','modalTextVariants'],v=>int(v,5))};
+}
+function associationFact(f){
+ if(!f||typeof f!=='object')return null;
+ return {atMs:int(f.atMs,60000),value:{...fields(f.value,['routeAllowed','sourceUnchanged'],bool),...fields(f.value,['candidates','dialogs'],int),
+ editors:arr(f.value?.editors,5,e=>({editor:node(e?.editor),
+ contextDetail:enumOf(e?.contextDetail,['verified_context','verified_route_preview','awaiting_route_preview','route_preview_conflict','duplicate_parent_identity','quote_preview_mismatch','awaiting_parent_article','different_parent_identity','awaiting_verified_parent','awaiting_captioned_quote_parent','unconfirmed_context']),
+ ...fields(e,['modal','focused','empty','contextIdentityPresent','contextTextPresent','contextTextMatches'],bool),contextArticleCount:int(e?.contextArticleCount),contextMatches:enumOf(e?.contextMatches,['pending','match','mismatch']),
+ matchEvidence:matchEvidence(e?.matchEvidence),compactEvidence:compactEvidence(e?.compactEvidence)}))}};
+}
 export function sanitizeReproduction(o,stage,reason){
  const state=enumOf(o?.state,['lost','recording','no_click','complete']);
  if(state!=='complete'&&state!=='no_click')return {state};
@@ -77,10 +95,8 @@ export function sanitizeReproduction(o,stage,reason){
   additionalClicks:int(o.additionalClicks),recordedMs:int(o.recordedMs,60000),
   marksTruncated:bool(o.marksTruncated),factsTruncated:bool(o.factsTruncated),
   marks:arr(o.marks,64,m=>({stage:enumOf(m?.stage,stage),reason:enumOf(m?.reason,reason),atMs:int(m?.atMs,60000)})),
-  facts:arr(o.facts,20,f=>({atMs:int(f?.atMs,60000),value:{...fields(f?.value,['routeAllowed','sourceUnchanged'],bool),...fields(f?.value,['candidates','dialogs'],int),
-   editors:arr(f?.value?.editors,5,e=>({editor:node(e?.editor),
-    contextDetail:enumOf(e?.contextDetail,['verified_context','verified_route_preview','awaiting_route_preview','route_preview_conflict','duplicate_parent_identity','quote_preview_mismatch','awaiting_parent_article','different_parent_identity','awaiting_verified_parent','awaiting_captioned_quote_parent','unconfirmed_context']),
-    ...fields(e,['modal','focused','empty','contextIdentityPresent','contextTextPresent','contextTextMatches'],bool),contextArticleCount:int(e?.contextArticleCount),contextMatches:enumOf(e?.contextMatches,['pending','match','mismatch'])}))}})),
+  facts:arr(o.facts,20,associationFact).filter(Boolean),
+  associationTransition:{lastMatch:associationFact(o.associationTransition?.lastMatch),firstMismatch:associationFact(o.associationTransition?.firstMismatch)},
   sampleErrors:int(o.sampleErrors,100)};
 }
 export function environment(userAgent,tab,manifest){
@@ -109,6 +125,9 @@ export function classifyFailure(r){
  if(g.post.mainTextPresent===false&&g.post.quoteTextPresent!==true)return 'post_text_missing';
  const marks=rep.marks||[],has=(s,c)=>marks.some(m=>m.stage===s&&m.reason===c);
  if(!has('activated','trusted_reply_click'))return 'activation_not_completed';
+ if(has('rejected','reply_context_unconfirmed')){
+   return has('context_detail','translation_conflict_suspected')?'translation_conflict_suspected':'reply_context_unconfirmed';
+ }
  if(!has('bound','new_focused_reply_editor')&&!has('copy_only','new_editor_unverified_parent')){
    const layouts=rep.samples.map(s=>s.layout).filter(Boolean);
    const first=layouts[0],last=layouts.at(-1);

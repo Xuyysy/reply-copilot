@@ -126,3 +126,17 @@ test('V3 findings distinguish mounted-only, generation and verified fill',()=>{
   assert.equal(classifyFailure({...base,reproduction:{...base.reproduction,marks:[...base.reproduction.marks,{stage:'fill',reason}]}}),finding);
  }
 });
+
+test('V4 retains bounded failure evidence and distinguishes translation hints from other context mismatch',()=>{
+ const secret='private@example.test/status/938475938475';
+ const raw={atMs:782,value:{editors:[{contextMatches:'mismatch',matchEvidence:{nativeTranslationClass:true,previewGoogleFontWrapper:true,sourceLength:50,previewLength:77,prefixMatch:false,sourceText:secret,previewInvisible:999999},compactEvidence:{authorMatches:true,sourceTextVariants:2,owner:secret}}]}};
+ const rep=sanitizeReproduction({state:'complete',gesture:{rule:'testid',post:{article:true,identityVerified:true,mainTextPresent:true}},marks:[{stage:'activated',reason:'trusted_reply_click'},{stage:'bound',reason:'new_focused_reply_editor'},{stage:'window',reason:'mounted'},{stage:'context_detail',reason:'translation_conflict_suspected'},{stage:'rejected',reason:'reply_context_unconfirmed'}],associationTransition:{firstMismatch:raw},facts:[raw]},['activated','bound','window','context_detail','rejected'],['trusted_reply_click','new_focused_reply_editor','mounted','translation_conflict_suspected','reply_context_unconfirmed']);
+ const evidence=rep.associationTransition.firstMismatch.value.editors[0];
+ assert.equal(evidence.matchEvidence.sourceLength,50);
+ assert.equal(evidence.matchEvidence.previewInvisible,null);
+ assert.equal(evidence.compactEvidence.authorMatches,true);
+ assert.doesNotMatch(JSON.stringify(rep),/private@example|938475938475/);
+ const base={page:'x',contentScript:'running',floatingEnabled:true,reproduction:rep};
+ assert.equal(classifyFailure(base),'translation_conflict_suspected');
+ assert.equal(classifyFailure({...base,reproduction:{...rep,marks:rep.marks.filter(m=>m.reason!=='translation_conflict_suspected')}}),'reply_context_unconfirmed');
+});

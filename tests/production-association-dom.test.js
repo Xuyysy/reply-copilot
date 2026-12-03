@@ -151,6 +151,28 @@ test('real Chrome DOM snapshots handle nested no-link modals, hidden editors, id
   const mediaBaseline=api.composerAssociation.baseline(document);
   const mediaOnlySnapshot=api.composerAssociation.snapshot(document,barePost,initial,initial,10);
   results.push({name:'media_viewer_dialog_without_composer_is_not_reply_modal',ok:mediaBaseline.baselineModalCount===0&&mediaBaseline.visibleReplyEditorCount===0&&mediaOnlySnapshot.visibleDialogCount===0});
+  document.querySelector('#modals').replaceChildren();
+  const trSource=source('116');
+  trSource.insertAdjacentHTML('beforeend','<div data-testid="tweetPhoto"></div>');
+  const trPost=api.composerAssociation.capturePost(api.postExtractor.extractPost(trSource),initial);
+  const trSession=api.composerAssociation.create({trusted:true,statusId:'116',requestId:'translation',now:0,...api.composerAssociation.baseline(document,trPost)});
+  const trEditor=modal();trEditor.focus();
+  const trBody=trEditor.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]');
+  const trFacts=()=>api.composerAssociation.snapshot(document,trPost,initial,'https://x.com/compose/post',20,[],true);
+  results.push({name:'translation_before_mutation_binds',ok:trSession.evaluate(trFacts()).editor===trEditor});
+  document.documentElement.classList.add('translated-ltr');
+  trBody.innerHTML='<font style="vertical-align: inherit"><font style="vertical-align: inherit">translated words</font></font>pic.x.com/A';
+  const trMismatch=trFacts();
+  results.push({name:'native_translation_evidence',ok:trMismatch.editors[0].matchEvidence.nativeTranslationClass&&trMismatch.editors[0].matchEvidence.previewGoogleFontWrapper&&!trMismatch.editors[0].matchEvidence.prefixMatch&&trMismatch.editors[0].matchEvidence.capturedMedia});
+  results.push({name:'translated_linkless_preview_fails_closed',ok:trSession.evaluate(trMismatch).reason==='reply_context_unconfirmed'});
+  document.querySelector('#modals').replaceChildren();
+  const exactSession=api.composerAssociation.create({trusted:true,statusId:'116',requestId:'translation-exact',now:0,...api.composerAssociation.baseline(document,trPost)});
+  const exactEditor=modal('116');exactEditor.focus();
+  exactEditor.closest('[role="dialog"]').querySelector('[data-testid="tweetText"]').innerHTML='<font style="vertical-align: inherit">translated text</font>';
+  results.push({name:'translated_exact_parent_remains_supported',ok:exactSession.evaluate(trFacts()).editor===exactEditor&&trFacts().editors[0].matchEvidence.verifiedParent});
+  exactEditor.closest('[role="dialog"]').querySelector('article a').href='https://x.com/example/status/117';
+  results.push({name:'translated_wrong_parent_rejected',ok:exactSession.evaluate(trFacts()).reason==='context_identity_conflict'});
+  document.documentElement.classList.remove('translated-ltr');
   document.querySelector('#result').textContent=JSON.stringify(results);
   </script></body></html>`;
   const file=path.join(dir,'fixture.html');writeFileSync(file,html);
@@ -158,6 +180,6 @@ test('real Chrome DOM snapshots handle nested no-link modals, hidden editors, id
   const result=spawnSync(chrome,['--headless=new','--disable-gpu',`--user-data-dir=${path.join(dir,'profile')}`,'--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:30000});
   assert.equal(result.status,0,`${result.stderr} ${result.error?.message||''} ${result.signal||''}`);
   const output=result.stdout.match(/<output id="result">([^<]+)<\/output>/)?.[1];assert.ok(output,'fixture must finish');
-  const results=JSON.parse(output);assert.equal(results.length,43);for(const r of results)assert.equal(r.ok,true,r.name);
+  const results=JSON.parse(output);assert.equal(results.length,48);for(const r of results)assert.equal(r.ok,true,r.name);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

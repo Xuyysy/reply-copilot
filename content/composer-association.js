@@ -224,7 +224,40 @@
     // references, separated from each other. No arbitrary URL stripping,
     // substring matching, media fetch, or change to the target ID fences.
     if(post.modernLayout&&!suffix.startsWith(' '))return false;
+    return validMediaSuffix(suffix);
+  }
+  function validMediaSuffix(suffix) {
     return /^(?:https:\/\/ ?)?pic\.x\.com\/[A-Za-z0-9]+(?:\s+(?:https:\/\/ ?)?pic\.x\.com\/[A-Za-z0-9]+){0,3}$/.test(suffix.trim());
+  }
+  // Called only during the owner's explicit bounded diagnostic recording.
+  // Export counts/booleans, never raw text, IDs, attributes or hashes.
+  function matchEvidence(document,post,text,primary,matched) {
+    const source=normalized(post.sourceText),copy=normalized(text);
+    const prefixMatch=Boolean(source&&copy.startsWith(source));
+    const suffix=prefixMatch?copy.slice(source.length):'';
+    const api=globalThis.ZaneReplyCopilotContent.postExtractor;
+    const original=api.translationEvidence(document,post.article);
+    const preview=api.translationEvidence(document,primary?.article||primary?.node);
+    const bounded=n=>Math.min(10000,n);
+    const invisible=s=>bounded((s.match(/[\u200B-\u200F\u2060\uFEFF]/g)||[]).length);
+    return {
+      nativeTranslationClass:preview.nativeTranslationClass,
+      sourceGoogleFontWrapper:original.googleFontWrapper,
+      previewGoogleFontWrapper:preview.googleFontWrapper,
+      sourceBilingualMarker:original.bilingualMarker,
+      previewBilingualMarker:preview.bilingualMarker,
+      sourceLength:bounded(source.length),previewLength:bounded(copy.length),
+      sourceInvisible:invisible(source),previewInvisible:invisible(copy),
+      exactMatch:source===copy,prefixMatch,
+      reversePrefixMatch:Boolean(copy&&source.startsWith(copy)),
+      mediaSuffixPresent:/pic\.x\.com\//.test(copy),
+      mediaSuffixValid:prefixMatch&&validMediaSuffix(suffix),
+      capturedPhoto:Boolean(post.hasCapturedPhoto),capturedMedia:Boolean(post.hasCapturedMedia),
+      capturedQuote:Boolean(post.hasCapturedQuote),
+      verifiedParent:Boolean(primary?.id&&primary.id===post.statusId),
+      matched:Boolean(matched),documentFocused:document.hasFocus?.()===true,
+      pageVisible:document.visibilityState==='visible'
+    };
   }
   // A legacy reply preview may omit the parent permalink and render only
   // a shortened caption plus the media's presentation URL. Capture the
@@ -788,7 +821,8 @@
         quarantinedContextMatch,
         contextArticleCount:articles.length,contextTextPresent:Boolean(normalized(text)||routeQuoteText),
         contextTextMatches:Boolean(primary&&sameContext(post,text)||quoteRoutePreview),
-        contextMatches,contextDetail,compactEvidence};
+        contextMatches,contextDetail,compactEvidence,
+        ...(includeCompactEvidence?{matchEvidence:matchEvidence(document,post,text,primary,contextMatches===true)}:{})};
     });
     return {now,editors,visibleDialogCount,routeAllowed:routeAllowed(initialUrl,currentUrl,post.statusId,post.modernLayout===true||post.legacyDetailIdentity===true),
       sourceUnchanged};
