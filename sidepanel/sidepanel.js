@@ -296,7 +296,7 @@ const findingLabels={
  reply_control_unrecognized:'回复入口未匹配现有识别规则',post_container_unrecognized:'原帖容器未识别',post_identity_unverified:'原帖身份无法确认',
  post_text_missing:'没有可识别的原帖文本',activation_not_completed:'未完成回复点击关联',
  inline_editor_candidate:'发现疑似内联回复编辑器',nonstandard_editor_candidate:'发现疑似非标准编辑器',native_dialog_candidate:'发现原生弹窗结构',
- translation_conflict_suspected:'疑似网页翻译改变原帖预览，已安全停止',reply_context_unconfirmed:'原帖上下文校验失败',
+ google_translation_conflict_suspected:'疑似 Chrome 自带 Google 网页翻译影响原帖预览，已安全停止',third_party_translation_conflict_suspected:'疑似第三方翻译插件影响原帖预览，已安全停止',translation_conflict_suspected:'疑似网页翻译改变原帖预览，已安全停止',reply_context_unconfirmed:'原帖上下文校验失败',
  association_not_bound:'回复编辑器未成功关联',prepare_failed:'插件准备失败',window_not_mounted:'悬浮窗未挂载',
  window_render_issue:'悬浮窗可能被隐藏、遮挡或超出视口',stylesheet_not_loaded_during_capture:'采样时未检测到样式表加载',
  fill_verified:'建议已自动填入并核验',fill_draft_protected:'检测到已有草稿，已保护',fill_safety_blocked:'填入未通过安全检查',fill_not_accepted:'X 编辑器未接受填入',fill_readback_mismatch:'填入后内容变化，需检查草稿',generation_recommended_skip:'AI 建议跳过，未填入',generation_failed:'已请求生成但失败',generation_pending_at_capture_end:'录制结束时生成尚未完成',

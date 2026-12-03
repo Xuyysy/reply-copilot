@@ -96,3 +96,13 @@ test("staging local preview is explicit and does not represent a server grant",a
  assert.match(panel,/previewExpiresAt=0/);
  assert.match(build,/if \(channel === "staging"\) cpSync\(path\.join\(root, "staging"\)/);
 });
+
+test('diagnostic advice explicitly names Google native translation and separates third party translation',async()=>{
+ const {diagnosticAdvice}=await import('../sidepanel/diagnostics.js');
+ for(const [reason,expected] of [['google_translation_conflict_suspected',/Google 网页翻译.*永不翻译此网站/],['third_party_translation_conflict_suspected',/第三方翻译插件/]]){
+  const response={...probe,windowState:'visible',events:[{stage:'context_detail',reason},{stage:'rejected',reason:'reply_context_unconfirmed'}]};
+  const report=await collectDiagnostics({chromeApi:fixture({response}).api,preferences:{showFloatingWindow:true}});
+  assert.equal(report.probe.events[0].reason,reason);
+  assert.match(diagnosticAdvice(report),expected);
+ }
+});

@@ -126,7 +126,8 @@ export function classifyFailure(r){
  const marks=rep.marks||[],has=(s,c)=>marks.some(m=>m.stage===s&&m.reason===c);
  if(!has('activated','trusted_reply_click'))return 'activation_not_completed';
  if(has('rejected','reply_context_unconfirmed')){
-   return has('context_detail','translation_conflict_suspected')?'translation_conflict_suspected':'reply_context_unconfirmed';
+   const detail=rep.marks.filter(m=>m.stage==='context_detail').at(-1)?.reason;
+   return ['google_translation_conflict_suspected','third_party_translation_conflict_suspected','translation_conflict_suspected'].includes(detail)?detail:'reply_context_unconfirmed';
  }
  if(!has('bound','new_focused_reply_editor')&&!has('copy_only','new_editor_unverified_parent')){
    const layouts=rep.samples.map(s=>s.layout).filter(Boolean);

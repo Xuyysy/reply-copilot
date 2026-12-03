@@ -258,7 +258,7 @@
       editor_removed:"回复框已关闭或发生变化，本次没有继续写入。",
       cancelled_by_user:"本次回复操作已取消。",
       user_input_before_binding:"检测到你已开始输入，已保留你的内容并停止自动填入。",
-      ...(reason==='reply_context_unconfirmed'&&current.translationConflict?{reply_context_unconfirmed:"网页翻译可能改变了原帖预览，无法安全确认回复目标。请将 X 设为不翻译，关闭回复框后重试。"}:{})
+      ...(reason==='reply_context_unconfirmed'&&current.translationConflict?{reply_context_unconfirmed:current.translationConflict==='google'?"Chrome 自带的 Google 网页翻译可能改变了原帖正文，无法安全确认回复目标。请在地址栏的翻译菜单中选择「永不翻译此网站」（X），刷新页面后重试。":"检测到疑似第三方翻译插件影响原帖正文。请暂停该插件对 X 的翻译，刷新页面后重试。"}:{})
     };
     current.assistant?.setStatus(messages[reason]||"当前回复操作已停止，请重新点击回复按钮。 "+(recoveryRequired?"请先关闭当前回复框后重试。":""));
   }
@@ -283,9 +283,11 @@
         traceAssociation('context_detail',facts.editors[0]?.contextDetail||'unclassified');
         const sourceSignals=api.postExtractor.translationEvidence(document,post.article);
         const previewSignals=api.postExtractor.translationEvidence(document,facts.editors[0]?.dialog);
-        active.translationConflict=sourceSignals.nativeTranslationClass||sourceSignals.googleFontWrapper||previewSignals.googleFontWrapper||
-          sourceSignals.bilingualMarker||previewSignals.bilingualMarker;
-        if(active.translationConflict)traceAssociation('context_detail','translation_conflict_suspected');
+        // Native Google-style markers are hints, not proof of translator identity.
+        const google=sourceSignals.nativeTranslationClass||sourceSignals.googleFontWrapper||previewSignals.googleFontWrapper;
+        const thirdParty=sourceSignals.bilingualMarker||previewSignals.bilingualMarker;
+        active.translationConflict=google?'google':thirdParty?'third_party':null;
+        if(active.translationConflict)traceAssociation('context_detail',google?'google_translation_conflict_suspected':'third_party_translation_conflict_suspected');
       }
       if (active?.editor && result.reason==='editor_replaced_or_closed' && facts.editors.length===0 && facts.visibleDialogCount===0) endSession('reply_closed');
       else rejectAssociation(result.reason);

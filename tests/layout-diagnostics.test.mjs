@@ -140,3 +140,11 @@ test('V4 retains bounded failure evidence and distinguishes translation hints fr
  assert.equal(classifyFailure(base),'translation_conflict_suspected');
  assert.equal(classifyFailure({...base,reproduction:{...rep,marks:rep.marks.filter(m=>m.reason!=='translation_conflict_suspected')}}),'reply_context_unconfirmed');
 });
+
+test('V4 distinguishes Google page translation from third party translation',()=>{
+ const base={page:'x',contentScript:'running',floatingEnabled:true,reproduction:{state:'complete',gesture:{rule:'testid',post:{article:true,identityVerified:true,mainTextPresent:true}},samples:[],marks:[{stage:'activated',reason:'trusted_reply_click'},{stage:'bound',reason:'new_focused_reply_editor'},{stage:'window',reason:'mounted'}]}};
+ for(const reason of ['google_translation_conflict_suspected','third_party_translation_conflict_suspected']){
+  const marks=[...base.reproduction.marks,{stage:'context_detail',reason},{stage:'rejected',reason:'reply_context_unconfirmed'}];
+  assert.equal(classifyFailure({...base,reproduction:{...base.reproduction,marks}}),reason);
+ }
+});
