@@ -1,0 +1,121 @@
+name: Guarded P0 Staging visible delivery (owner approval)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staging-visible-delivery-20261202.yml'
+      - 'scripts/guarded-staging-visible-delivery-20261202.py'
+      - 'tests/test_staging_visible_delivery_guard.py'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, deploy]
+        default: check
+        required: true
+      confirmation:
+        type: string
+        description: CHECK_ONLY or DEPLOY_STAGING_VISIBLE_DELIVERY
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: xrh-staging-worker-release
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_staging_visible_delivery_guard.py
+  build:
+    needs: offline
+    # PR builds are credential-free; release remains owner-only on main.
+    if: >-
+      github.repository == 'Xuyysy/reply-copilot' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'Xuyysy'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MODE: ${{ inputs.mode }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - name: Verify exact CI and owner intent
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$MODE:$CONFIRMATION" in
+              check:CHECK_ONLY|deploy:DEPLOY_STAGING_VISIBLE_DELIVERY) ;;
+              *) exit 1 ;;
+            esac
+          else
+            test "$GITHUB_EVENT_NAME" = pull_request
+          fi
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46849267547 | jq -e '.head_sha=="1f2d6f54643237676b865d1649f6ec4b2683fae9" and .head_branch=="chatgpt/visible-reply-billing-api-latest-20261202" and .head_repository.full_name=="Xuyysy/reply-copilot" and .event=="push" and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/46878879774 | jq -e '.head_sha=="975acf9cd66b268156aeec6d0b83a72eeeddd0cd" and .event=="push" and .conclusion=="success" and .status=="completed"'
+      - uses: actions/checkout@v4
+        with:
+          ref: '1f2d6f54643237676b865d1649f6ec4b2683fae9'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build exact Worker without Cloudflare credentials
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1f2d6f54643237676b865d1649f6ec4b2683fae9"
+          python3 - <<'PY'
+          import json
+          c=json.load(open('api/wrangler.jsonc'))
+          s=c['env']['staging']
+          assert s['name']=='reply-copilot-api-staging'
+          assert s['vars']['ENVIRONMENT']=='staging'
+          assert s['d1_databases'][0]['database_id']=='cd44bb44-b525-42c4-b286-2cc84dae7fdb'
+          PY
+          npm --prefix api ci
+          npm --prefix api run typecheck
+          (cd api && ./node_modules/.bin/wrangler deploy --env staging --dry-run --outdir "$RUNNER_TEMP/worker-artifact")
+          python3 - <<'PY'
+          import os,pathlib,hashlib,json
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'worker-artifact'
+          code=(p/'index.js').read_bytes()
+          assert b'AI_VISIBLE_DELIVERY_SCHEMA_READY' in code and b'visible-v1' in code
+          assert not any(x.suffix in ('.wasm','.mjs') or x.suffix=='.js' and x.name!='index.js' for x in p.rglob('*') if x.is_file())
+          (p/'manifest.json').write_text(json.dumps({'sourceSha':'1f2d6f54643237676b865d1649f6ec4b2683fae9','sha256':hashlib.sha256(code).hexdigest(),'target':'reply-copilot-api-staging'}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p0-staging-worker-1f2d6f54643237676b865d1649f6ec4b2683fae9
+          path: |
+            ${{ runner.temp }}/worker-artifact/index.js
+            ${{ runner.temp }}/worker-artifact/manifest.json
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Xuyysy/reply-copilot' && github.actor == 'Xuyysy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://api-staging.x-reply-helper.top
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: p0-staging-worker-1f2d6f54643237676b865d1649f6ec4b2683fae9
+          path: ${{ runner.temp }}/worker-artifact
+      - name: Guarded Staging-only release (no schema changes or AI)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        run: python3 scripts/guarded-staging-visible-delivery-20261202.py
