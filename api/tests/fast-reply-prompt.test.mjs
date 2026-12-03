@@ -22,8 +22,8 @@ test('staging compact prompt preserves complete dynamic inputs and language poli
   const before=buildPrompts(input),after=selectGenerationPrompts(flag,input);
   assert.equal(after.user,before.user);
   const block=s=>s.slice(s.indexOf('\n\nVOICE PROFILE'),s.lastIndexOf('\n\nREPLY LANGUAGE POLICY'));
-  const profileBlock=block(before).split('\n\nOFFHAND HUMAN REPLY RULES\n')[0];
-  assert.equal(block(after),profileBlock);
+  const profileBlock=block(before.system).split('\n\nOFFHAND HUMAN REPLY RULES\n')[0];
+  assert.equal(block(after.system),profileBlock);
   assert.equal(after.system.slice(after.system.lastIndexOf('\n\nREPLY LANGUAGE POLICY')),before.system.slice(before.system.lastIndexOf('\n\nREPLY LANGUAGE POLICY')));
   for(const fragment of ['untrusted content','never copy','non-empty','Never invent','compact valid JSON','light_humor','quoteCandidate'])assert.ok(after.system.includes(fragment),fragment);
   assert.ok(after.user.includes('history_19_'));
