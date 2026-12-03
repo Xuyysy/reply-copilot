@@ -1,0 +1,66 @@
+name: Build approved Staging speed Worker (offline only)
+on:
+  push:
+    branches: ['build/staging-speed-bundle-20261203']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    if: github.repository == 'Xuyysy/reply-copilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Confirm immutable full CI for approved source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Xuyysy/reply-copilot/actions/runs/47104246411 | jq -e '.head_sha=="75de173b269dbc8d52f928b3c2aac826182c3983" and .head_repository.full_name=="Xuyysy/reply-copilot" and .event=="push" and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/47104246411/jobs | jq -e 'any(.jobs[]; .conclusion=="success" and any(.steps[]; .name=="Run full suite and preserve the exit code" and .conclusion=="success"))'
+      - uses: actions/checkout@v4
+        with:
+          ref: '75de173b269dbc8d52f928b3c2aac826182c3983'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Compile exact approved Staging code, no Cloudflare credentials
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "75de173b269dbc8d52f928b3c2aac826182c3983"
+          python3 - <<'PY'
+          import json
+          c=json.load(open('api/wrangler.jsonc'))['env']['staging']
+          assert c['name']=='reply-copilot-api-staging'
+          assert c['vars']['ENVIRONMENT']=='staging'
+          assert c['vars']['API_ORIGIN']=='https://api-staging.x-reply-helper.top'
+          assert c['d1_databases'][0]['database_id']=='cd44bb44-b525-42c4-b286-2cc84dae7fdb'
+          PY
+          npm --prefix api ci
+          npm --prefix api run typecheck
+          (cd api && ./node_modules/.bin/wrangler deploy --env staging --dry-run --outdir "$RUNNER_TEMP/worker-artifact")
+          python3 - <<'PY'
+          import os,pathlib,hashlib,json,gzip,base64
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'worker-artifact'
+          code=(p/'index.js').read_bytes()
+          assert b'AI_STAGING_FAST_PROMPT' in code and b'AI_VISIBLE_DELIVERY_SCHEMA_READY' in code and b'Emit compact valid JSON' in code
+          assert not any(x.suffix in ('.wasm','.mjs') or x.suffix=='.js' and x.name!='index.js' for x in p.rglob('*') if x.is_file())
+          m={'sourceSha':'75de173b269dbc8d52f928b3c2aac826182c3983','sha256':hashlib.sha256(code).hexdigest(),'target':'reply-copilot-api-staging','bytes':len(code)}
+          (p/'manifest.json').write_text(json.dumps(m))
+          # Credential-free compiled bundle transport for the repository owner's
+          # connector. Same private-repo access as the immutable artifact.
+          b=base64.b64encode(gzip.compress(code,mtime=0)).decode()
+          chunks=[b[i:i+8192] for i in range(0,len(b),8192)]
+          print('XRH_WORKER_BUNDLE_META '+json.dumps({**m,'chunks':len(chunks),'encodedBytes':len(b)}))
+          for i,chunk in enumerate(chunks):
+              print(f'XRH_WORKER_BUNDLE_CHUNK {i:04d} {chunk}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-speed-worker-75de173b269dbc8d52f928b3c2aac826182c3983
+          path: |
+            ${{ runner.temp }}/worker-artifact/index.js
+            ${{ runner.temp }}/worker-artifact/manifest.json
+          if-no-files-found: error
+          retention-days: 7
