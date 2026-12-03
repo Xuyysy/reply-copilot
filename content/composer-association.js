@@ -709,6 +709,9 @@
         :uniqueText&&(uniqueText.id===null)?uniqueText
         :candidates.length===1?candidates[0]:null;
       const text=primary?.text||'';
+      // exactText was computed from these same immutable candidate strings
+      // in this snapshot. Reuse the decision, never across DOM snapshots.
+      const primaryTextMatches=Boolean(primary&&exactText.includes(primary));
       let statusId=primary?.id||null;
       const quarantinedContextMatch=Boolean(primary&&text&&quarantinedPosts.some(old=>
         old?.statusId!==post.statusId&&sameContext(old,text)&&statusId!==post.statusId));
@@ -731,7 +734,7 @@
       const quoteRoutePreview=post.modernLayout&&post.quoteOnly&&candidates.length===0&&routeQuoteText&&
         routeQuoteText===normalized(post.quotedText)&&!quarantinedPosts.some(old=>old?.statusId!==post.statusId&&sameContext(old,routeQuoteText));
       const ownRoutePreview=modernContext&&!post.quoteOnly&&candidates.length===1&&primary?.article===null&&
-        primary?.id===null&&sameContext(post,primary.text);
+        primary?.id===null&&primaryTextMatches;
       const linkless=modernContext&&(post.replyRouteVerified||buttonRouteVerified)&&routeId===post.statusId&&
         !routeConflict&&!quarantinedContextMatch&&(ownRoutePreview||quoteRoutePreview);
       const modernMatch=!modernContext?null:
@@ -760,7 +763,7 @@
           (sameContext(old,primary.text)||sameContext(old,post.timelinePreview.sourceText))));
       const detailExactMatch=Boolean(!post.quoteOnly&&post.legacyDetailIdentity&&post.detailPreviewSource&&
         sourceUnchanged&&candidates.length===1&&primary?.article&&
-        detailPreviewBefore(primary.article,node,dialog)&&!primary.id&&sameContext(post,text)&&
+        detailPreviewBefore(primary.article,node,dialog)&&!primary.id&&primaryTextMatches&&
         (post.legacyDetailKind==='owned'||detailScan.author()===post.detailPreviewSource.owner));
       const verifiedQuoteOnly=Boolean(post.quoteOnly&&post.detailPreviewSource&&detailQuoteEvidence?.matched&&
         sourceUnchanged&&candidates.length===1&&primary?.article&&
@@ -820,7 +823,7 @@
         empty:!api.composerAdapter.hasContent(node),contextStatusId:statusId,
         quarantinedContextMatch,
         contextArticleCount:articles.length,contextTextPresent:Boolean(normalized(text)||routeQuoteText),
-        contextTextMatches:Boolean(primary&&sameContext(post,text)||quoteRoutePreview),
+        contextTextMatches:Boolean(primaryTextMatches||quoteRoutePreview),
         contextMatches,contextDetail,compactEvidence,
         ...(includeCompactEvidence?{matchEvidence:matchEvidence(document,post,text,primary,contextMatches===true)}:{})};
     });

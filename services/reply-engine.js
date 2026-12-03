@@ -5,7 +5,7 @@ import { parseAIOutput } from "../utils/output-parser.js";
 
 export class ReplyEngine {
   constructor({ aiClient, historyService, voiceProfile = null, persona = null, usageService = null }) { this.aiClient = aiClient; this.historyService = historyService; this.voiceProfile = voiceProfile; this.persona = persona; this.usageService = usageService; }
-  async generateReplies({ postContext, voiceProfile = this.voiceProfile, recentHistory, requestId = "" }, { replyStyle = "natural-friendly", signal, styleStats, performanceTrace } = {}) {
+  async generateReplies({ postContext, voiceProfile = this.voiceProfile, recentHistory, requestId = "" }, { replyStyle = "natural-friendly", signal, styleStats, performanceTrace, structuredInputOnly = false } = {}) {
     const sourceText = validateSourceText(postContext?.text || postContext?.sourceText);
     const request = { sourceText, sourceUrl: postContext?.url || postContext?.sourceUrl || "", requestId };
     const readContext = async () => {
@@ -15,7 +15,9 @@ export class ReplyEngine {
     };
     const context = await (performanceTrace ? performanceTrace.measure("history_context", readContext) : readContext());
     const selectedHistory = context.recentHistory, selectedStats = context.styleStats;
-    const prompts = buildPrompts({ postContext: { text: sourceText, url: request.sourceUrl }, voiceProfile: voiceProfile || (this.persona ? undefined : DEFAULT_VOICE_PROFILE), persona: this.persona, recentHistory: selectedHistory, styleStats: selectedStats, replyStyle });
+    // Only the explicitly known hosted route consumes structured input.
+    // Local/custom clients retain the original fully constructed prompt.
+    const prompts = structuredInputOnly ? {} : buildPrompts({ postContext: { text: sourceText, url: request.sourceUrl }, voiceProfile: voiceProfile || (this.persona ? undefined : DEFAULT_VOICE_PROFILE), persona: this.persona, recentHistory: selectedHistory, styleStats: selectedStats, replyStyle });
     const generate = this.aiClient.generateReplies || this.aiClient.generateReplyAnalysis;
     const raw = await generate.call(this.aiClient, { ...prompts, signal, ...(performanceTrace ? { performanceTrace } : {}), requestId, sourceText, sourceUrl: request.sourceUrl, voiceProfile: voiceProfile || DEFAULT_VOICE_PROFILE, recentHistory: selectedHistory, styleStats: selectedStats, replyStyle });
     return parseAIOutput(raw);
