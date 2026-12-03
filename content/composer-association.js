@@ -94,8 +94,8 @@
   function selectorFor(doc,post) {
     return (post?post.modernLayout===true||post.replyRouteVerified===true:globalThis.ZaneReplyCopilotContent.postExtractor?.modernPage?.(doc))?modernEditorSelector:editorSelector;
   }
-  function eligibleEditor(node,post){
-    return (!post||post.modernLayout||node.localName!=='textarea'||(post.replyRouteVerified&&hybridNativeEditor(node)))&&visible(node);
+  function eligibleEditor(node,post,isVisible=visible){
+    return (!post||post.modernLayout||node.localName!=='textarea'||(post.replyRouteVerified&&hybridNativeEditor(node)))&&isVisible(node);
   }
   function baseline(document,post) {
     const selector=selectorFor(document,post);
@@ -567,8 +567,8 @@
   const MODERN_FRAME='[data-slot="embedded-tweet-frame"]';
   // Only the preview BEFORE the editor can be the original post. Exclude
   // nested dialogs, quotes, the textarea's visual mirror, and our own UI.
-  function beforeEditor(node,editor,dialog) {
-    return visible(node)&&node.closest('[role="dialog"]')===dialog&&
+  function beforeEditor(node,editor,dialog,isVisible=visible) {
+    return isVisible(node)&&node.closest('[role="dialog"]')===dialog&&
       !node.contains(editor)&&!node.closest('[inert],[contenteditable="true"],[data-zane-reply-copilot]')&&
       Boolean(node.compareDocumentPosition(editor)&4);
   }
@@ -590,13 +590,22 @@
     const original=post.article?.isConnected&&!post.legacyDetailIdentity?api.postExtractor.extractPost(post.article):null;
     const sourceUnchanged=!post.article?.isConnected||(post.legacyDetailIdentity?
       api.postExtractor.revalidateLegacyDetailSource(post,initialUrl):Boolean(original?.ok&&original.statusId===post.statusId));
+    // No DOM writes or await occur within a snapshot. Reuse only visibility
+    // facts for identical nodes during this call. Nested dialogs, quote checks
+    // and modern preview ordering otherwise repeat layout reads. Never retain
+    // facts between snapshots, including editor remount or class changes.
+    const visibility=post.modernLayout||post.replyRouteVerified?new Map():null;
+    const isVisible=visibility?node=>{
+      if(!visibility.has(node))visibility.set(node,visible(node));
+      return visibility.get(node);
+    }:visible;
     const nodes=new Set();
     const selector=selectorFor(document,post);
-    const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(visible);
+    const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
     let visibleDialogCount=0;
     for (const dialog of dialogs) {
       let found=false;
-      for (const editor of dialog.querySelectorAll(selector)) if(nodes.has(editor)||eligibleEditor(editor,post)){nodes.add(editor);found=true;}
+      for (const editor of dialog.querySelectorAll(selector)) if(nodes.has(editor)||eligibleEditor(editor,post,isVisible)){nodes.add(editor);found=true;}
       if(found)visibleDialogCount++;
     }
     const detailScans=post.detailPreviewSource?new Map():null;
@@ -617,7 +626,7 @@
       const buttonRouteVerified=buttonRouteId===post.statusId;
       const routeId=modernContext&&post.replyRouteVerified?
         api.replyDetector.replyRouteId(currentUrl,initialUrl):buttonRouteVerified?buttonRouteId:null;
-      const articles=[...dialog.querySelectorAll('article')].filter(a=>visible(a)&&!a.contains(node)
+      const articles=[...dialog.querySelectorAll('article')].filter(a=>isVisible(a)&&!a.contains(node)
         && !inQuotedCard(a) &&
         (!modernContext||!a.closest?.('[data-slot="embedded-tweet-frame"]')));
       // Quoted posts/media can add extra article nodes in the modal.
@@ -631,8 +640,8 @@
       // fallback is STRICTLY scoped to this opened reply dialog, never
       // the feed behind it. A quoted preview cannot masquerade as the root.
       const bareTexts=[...dialog.querySelectorAll('[data-testid="tweetText"]')]
-        .filter(textNode=>visible(textNode)&&!textNode.closest('article')&&
-          !inQuotedCard(textNode)&&!textNode.closest('[contenteditable="true"]')&&(!modernContext||beforeEditor(textNode,node,dialog)));
+        .filter(textNode=>isVisible(textNode)&&!textNode.closest('article')&&
+          !inQuotedCard(textNode)&&!textNode.closest('[contenteditable="true"]')&&(!modernContext||beforeEditor(textNode,node,dialog,isVisible)));
       for(const textNode of bareTexts){
         const text=normalized(api.postExtractor.readOriginalText?.(textNode)||textNode.innerText||textNode.textContent);
         if(text)candidates.push({article:null,id:null,text});
@@ -640,7 +649,7 @@
       // Real rebuilt X can show an unlinked DIV preview rather than an
       // article. This is supplementary evidence, never a text-only ID.
       if(modernContext)for(const textNode of dialog.querySelectorAll(MODERN_BODY)){
-        if(!beforeEditor(textNode,node,dialog)||textNode.closest('article')||
+        if(!beforeEditor(textNode,node,dialog,isVisible)||textNode.closest('article')||
            textNode.closest(MODERN_FRAME)||inQuotedCard(textNode))continue;
         const text=normalized(api.postExtractor.readOriginalText(textNode));
         if(text)candidates.push({article:null,id:null,text,node:textNode});
@@ -655,7 +664,7 @@
         const article=candidate?.article;
         if(!article||!evidence||normalized(candidate.text)!==evidence.text||
            (candidate.id!==null&&candidate.id!==evidence.id)||
-           !beforeEditor(article,node,dialog)||article.querySelector('article,[data-slot="embedded-tweet-frame"]')||
+           !beforeEditor(article,node,dialog,isVisible)||article.querySelector('article,[data-slot="embedded-tweet-frame"]')||
            article.querySelectorAll(MODERN_BODY).length!==1)return false;
         const links=[...article.querySelectorAll('a[aria-hidden="true"][href*="/status/"],a[data-base-ui-tooltip-trigger][href*="/status/"],[data-href*="/status/"]')].filter(a=>!a.closest(MODERN_BODY));
         return links.every(a=>{try{
@@ -663,7 +672,7 @@
           return u.origin===new URL(initialUrl).origin&&u.pathname.match(/^\/[^/]+\/status\/(\d+)\/?$/)?.[1]===evidence.id;
         }catch{return false;}});
       };
-      const outOfOrderArticle=modernContext&&articles.some(article=>!beforeEditor(article,node,dialog));
+      const outOfOrderArticle=modernContext&&articles.some(article=>!beforeEditor(article,node,dialog,isVisible));
       // A positively identified quote may hydrate before its caption.
       if(routeQuote&&routeId===post.statusId&&candidates.length===1&&articles.length===1&&
          matchesCapturedQuote(candidates[0],routeQuote))candidates=[];
@@ -729,7 +738,7 @@
          node.getAttribute('aria-readonly')==='true'||!node.getAttribute('aria-label')||
          node.closest('[inert],[data-slot="embedded-tweet-frame"]')||node.closest('article'));
       const routeQuoteNodes=post.modernLayout&&post.quoteOnly?
-        [...dialog.querySelectorAll(MODERN_FRAME+' '+MODERN_BODY)].filter(n=>beforeEditor(n,node,dialog)):[];
+        [...dialog.querySelectorAll(MODERN_FRAME+' '+MODERN_BODY)].filter(n=>beforeEditor(n,node,dialog,isVisible)):[];
       const routeQuoteText=routeQuoteNodes.length===1&&!unmarkedQuoteText?normalized(api.postExtractor.readOriginalText(routeQuoteNodes[0])):routeQuoteNodes.length===0?unmarkedQuoteText:'';
       const quoteRoutePreview=post.modernLayout&&post.quoteOnly&&candidates.length===0&&routeQuoteText&&
         routeQuoteText===normalized(post.quotedText)&&!quarantinedPosts.some(old=>old?.statusId!==post.statusId&&sameContext(old,routeQuoteText));

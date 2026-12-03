@@ -73,7 +73,7 @@
     const id=globalThis.ZaneReplyCopilotContent?.replyDetector?.replyTargetId?.(links[0]);
     return id?{id,node:links[0]}:null;
   }
-  function modernIdentityEvidence(article) {
+  function modernIdentityEvidence(article,readNativeReply=()=>modernNativeReply(article)) {
     const ids=new Map();
     let invalid=false;
     const add=raw=>{
@@ -115,7 +115,7 @@
       const links=[...article.querySelectorAll('a[data-status="active"][href*="/status/"]')].filter(a=>
         modernOwned(a,article)&&!a.closest('form,[inert],[hidden],[aria-hidden="true"],[data-engagement-action],[data-anchor-to-hovered-child],'+MODERN_BODY+',div[dir="auto"][lang]'));
       if(links.length){
-        const reply=modernNativeReply(article);
+        const reply=readNativeReply();
         if(reply&&links.length===1){
           try{
             const base=new URL(article.ownerDocument.baseURI),url=new URL(links[0].getAttribute('href'),base);
@@ -134,7 +134,7 @@
     const frame=node.closest(MODERN_FRAME);
     return !frame||!article.contains(frame);
   }
-  function modernBodyNodes(article) {
+  function modernBodyNodes(article,readNativeReply=()=>modernNativeReply(article)) {
     const primary=[...article.querySelectorAll(MODERN_BODY)].filter(node=>modernOwned(node,article));
     if(primary.length)return primary;
     // Narrow secondary path for class-renamed feed/focal bodies. Require
@@ -145,7 +145,7 @@
       !node.closest('a,button,[role="button"],[role="group"],form,textarea,[contenteditable="true"],[data-media-upload-dropzone],[data-anchor-to-hovered-child],[data-post-avatar],aside,[hidden],[aria-hidden="true"],[inert]')&&
       node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden');
     if(possible.length!==1)return possible.length>1?possible:[];
-    const reply=modernNativeReply(article);
+    const reply=readNativeReply();
     return reply&&(possible[0].compareDocumentPosition(reply.node)&4)?possible:[];
   }
   function modernBody(article) {
@@ -368,9 +368,17 @@
     // Keep the established legacy fast path; the detail fallback runs only on failure.
     if(modernLayout){
       if(article.parentElement?.closest?.('article,[data-slot="embedded-tweet-frame"]'))return {ok:false,reason:"post-context-incomplete"};
-      const bodies=modernBodyNodes(article);
+      // Class-renamed bodies and active timestamps can require the same
+      // independent Reply-link evidence. Share it ONLY within this synchronous
+      // extraction; the next pointer/click/snapshot must read fresh DOM.
+      let nativeReplyRead=false,nativeReply=null;
+      const readNativeReply=()=>{
+        if(!nativeReplyRead){nativeReply=modernNativeReply(article);nativeReplyRead=true;}
+        return nativeReply;
+      };
+      const bodies=modernBodyNodes(article,readNativeReply);
       if(bodies.length>1)return {ok:false,reason:"post-context-incomplete"};
-      const identity=modernIdentityEvidence(article).identity;
+      const identity=modernIdentityEvidence(article,readNativeReply).identity;
       if(!identity)return {ok:false,reason:"post-context-incomplete"};
       const ownText=bodies.length===1?originalPostText(bodies[0]):"";
       const quotes=ownText?[]:modernQuoteTexts(article);
