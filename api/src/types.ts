@@ -13,6 +13,8 @@ export interface Env {
   AI_MOCK_DELAY_MS?: string;
   AI_MODE?: string;
   AI_PERFORMANCE_DIAGNOSTICS?: string;
+  /** Explicit Staging-only schema-v2 compact prompt experiment; disabled by default. */
+  AI_STAGING_FAST_PROMPT?: string;
   MAIL_API_KEY?: string;
   MAIL_FROM?: string;
   TURNSTILE_SECRET_KEY?: string;
