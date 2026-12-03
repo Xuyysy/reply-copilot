@@ -99,7 +99,15 @@ export const GENERATION_PREFLIGHT_SQL = `SELECT r.request_id,r.status,r.generati
   )) needs_cleanup
   FROM (SELECT 1) anchor LEFT JOIN ai_requests r ON r.user_id=? AND r.request_id=?`;
 
-export async function reserveGeneration(env: Env, session: Session, requestId: string, requestHash: string, budgetReserve: number, providerSnapshot: {id:string;version:number}|null = null, options: {prechecked?:boolean;cleanupRetried?:boolean} = {}): Promise<Reservation> {
+type ReservationOptions = {prechecked?:boolean;cleanupRetried?:boolean;omitFreshQuota?:boolean};
+type ProviderSnapshot = {id:string;version:number}|null;
+type GenerationReservation = Reservation | {kind:"new";quota?:never;raw?:never};
+// Existing direct callers retain the full balance-returning contract.
+// Only the generation orchestrator opts out of an unused fresh balance.
+export function reserveGeneration(env: Env, session: Session, requestId: string, requestHash: string, budgetReserve: number, providerSnapshot?: ProviderSnapshot, options?: ReservationOptions & {omitFreshQuota?:false}): Promise<Reservation>;
+export function reserveGeneration(env: Env, session: Session, requestId: string, requestHash: string, budgetReserve: number, providerSnapshot: ProviderSnapshot, options: ReservationOptions): Promise<GenerationReservation>;
+export async function reserveGeneration(env: Env, session: Session, requestId: string, requestHash: string, budgetReserve: number, providerSnapshot: ProviderSnapshot = null, options: ReservationOptions = {}): Promise<GenerationReservation> {
+  const freshReservation=async():Promise<GenerationReservation>=>options.omitFreshQuota?{kind:"new"}:{kind:"new",quota:await balance(env,session.user_id)};
   const now = nowMs();
   if(!options.prechecked){
     await releaseExpiredDeliveryReservations(env, now, session.user_id);
@@ -110,7 +118,7 @@ export async function reserveGeneration(env: Env, session: Session, requestId: s
   if(subscription.status==='active' && subscription.remainingToday>0){
     try{
       if(await reserveSubscribedGeneration(env,session.user_id,requestId,requestHash,budgetReserve,providerSnapshot,now))
-        return {kind:'new',quota:await balance(env,session.user_id)};
+        return freshReservation();
     }catch(error){
       const concurrent=await existing(env,session.user_id,requestId);
       if(concurrent)return replay(env,session.user_id,requestId,requestHash,concurrent,now);
@@ -137,7 +145,7 @@ export async function reserveGeneration(env: Env, session: Session, requestId: s
       await releaseExpiredDeliveryReservations(env,nowMs(),session.user_id);
       const concurrent=await existing(env,session.user_id,requestId);
       if(concurrent)return replay(env,session.user_id,requestId,requestHash,concurrent,nowMs());
-      return reserveGeneration(env,session,requestId,requestHash,budgetReserve,providerSnapshot,{prechecked:true,cleanupRetried:true});
+      return reserveGeneration(env,session,requestId,requestHash,budgetReserve,providerSnapshot,{...options,prechecked:true,cleanupRetried:true});
     }
     throw new ApiFailure(402, "INSUFFICIENT_CREDITS", "生成次数已用完，请购买永久额度包，或等待订阅每日额度重置。");
   }
@@ -184,7 +192,7 @@ export async function reserveGeneration(env: Env, session: Session, requestId: s
     if ((budget?.reserved_micro_usd||0)+(budget?.settled_micro_usd||0)+budgetReserve>budgetLimit) throw new ApiFailure(503,"AI_BUDGET_EXHAUSTED","AI 成本安全预算已用完，请稍后再试。");
     throw new ApiFailure(409,"GENERATION_RESERVATION_CONFLICT","额度状态刚刚变化，请重新生成。");
   }
-  return { kind: "new", quota: await balance(env, session.user_id) };
+  return freshReservation();
 }
 
 export async function checkGenerationReplay(env: Env, session: Session, requestId: string, requestHash: string): Promise<Reservation | null> {

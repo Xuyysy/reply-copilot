@@ -30,7 +30,7 @@ async function saveModel(f, overrides={}){
 
 test('managed AI generation pins its provider version through a switch, charges once, and replays without another call',async()=>{
  const f=setup();await saveModel(f);const requestId=randomUUID(),headers={Cookie:'',Authorization:`Bearer ${extensionToken}`};let switched=false,modelCalls=0;const original=globalThis.fetch;
- let configReads=0, reservationGuards=0;
+ let configReads=0, reservationGuards=0, balanceReads=0;
  const db=f.env.DB;
  f.env.DB={...db,prepare(query){
   const statement=db.prepare(query);
@@ -39,6 +39,10 @@ test('managed AI generation pins its provider version through a switch, charges 
   if(/^\s*SELECT\b/i.test(query)&&/\bFROM\s+ai_provider_(runtime|configs|config_versions)\b/i.test(query)){
    const first=statement.first.bind(statement);
    statement.first=async(...args)=>{configReads++;return first(...args);};
+  }
+  if(query.includes('free_remaining')&&query.includes('paid_remaining')){
+   const first=statement.first.bind(statement);
+   statement.first=async(...args)=>{balanceReads++;return first(...args);};
   }
   return statement;
  },async batch(statements){
@@ -54,6 +58,7 @@ test('managed AI generation pins its provider version through a switch, charges 
    const answer=parsed.searchParams.get('type')==='A'?[{type:1,data:'8.8.8.8'}]:[];return Response.json({Status:0,Answer:answer});
   }
   assert.equal(parsed.hostname,'api.deepseek.com');assert.equal(new Headers(init.headers).get('authorization'),`Bearer ${apiKey}`);modelCalls++;
+  assert.equal(balanceReads,0,'unused fresh balance must not delay the provider');
   return Response.json({model:'provider-model-label-is-ignored',choices:[{finish_reason:'stop',message:{content:output}}],usage:{prompt_tokens:30,completion_tokens:45}});
  };
  try{
@@ -61,6 +66,8 @@ test('managed AI generation pins its provider version through a switch, charges 
   const generated=await f.call('/v1/ai/generate',{headers,body});assert.equal(generated.status,200,JSON.stringify(generated.body));assert.equal(modelCalls,1);assert.equal(switched,true);
   assert.equal(configReads,1,'fresh generation executes one standalone versioned provider snapshot read');
   assert.equal(reservationGuards,1,'atomic reservation retains independent provider pointer guard');
+  assert.equal(balanceReads,1,'fresh response still reads the current wire balance');
+  assert.equal(generated.body.quota.totalRemaining,199);
   assert.equal(generated.body.performance,undefined,'diagnostics are absent by default');
   const pinned=f.sql.prepare('SELECT provider_config_id,provider_config_version,status,generation_phase FROM ai_requests WHERE request_id=?').get(requestId);
   assert.deepEqual({...pinned},{provider_config_id:configId,provider_config_version:1,status:'reserved',generation_phase:'awaiting_delivery'});

@@ -197,7 +197,18 @@ test('0.3.5 wire path receives three candidates and never recaches exhausted per
   const headers={Authorization:'Bearer '+'b'.repeat(64),Origin:f.env.EXTENSION_ORIGIN};
   const requestId=id(800);
   const body={requestId,post:{text:'A public post for isolated testing.',url:'https://x.com/example/status/123'}};
+  let balanceReads=0;
+  const prepare=f.env.DB.prepare.bind(f.env.DB);
+  f.env.DB.prepare=query=>{
+   const statement=prepare(query);
+   if(query.includes('free_remaining')&&query.includes('paid_remaining')){
+    const first=statement.first.bind(statement);
+    statement.first=async(...args)=>{balanceReads++;return first(...args);};
+   }
+   return statement;
+  };
   const first=await f.call('/v1/ai/generate',{headers,body});
+  assert.equal(balanceReads,1,'fresh subscribed generation omits only the unused reservation balance');
   assert.equal(first.status,200,JSON.stringify(first.body));
   assert.deepEqual(Object.keys(JSON.parse(first.body.raw).replies).sort(),['light_humor','natural','thoughtful']);
   assert.equal(first.body.quota,undefined);
