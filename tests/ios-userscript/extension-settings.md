@@ -1,0 +1,7 @@
+# Extension Settings UI gate
+
+The first simulator smoke run [47323757133](https://github.com/Xuyysy/reply-copilot/actions/runs/47323757133) passed on Xcode 26.6, iOS 26.5, iPhone 17. It proved build, installation, launch and demo script creation, not injection. The next run keeps those checks and adds an actual Settings UI gate.
+
+Appium 4.0.2 + XCUITest 13.8.6 require Node ^22.22.2 or ^24.15.0; pin Node 24.15.0. Reference the upstream [functional CI](https://github.com/appium/appium-xcuitest-driver/blob/f573cdbe027466d37dd183b111dc518a0907f1cb/.github/workflows/functional-test.yml) and [capabilities](https://github.com/appium/appium-xcuitest-driver/blob/f573cdbe027466d37dd183b111dc518a0907f1cb/docs/reference/capabilities.md). Bind to localhost; no relaxed security, no automatic alert acceptance, no private Settings databases or direct permission writes. XCUITest operates the normal UI on the disposable iOS simulator. Capture XML/screenshots at each navigation. Fail if expected exact labels or switch value are ambiguous. This is an experimental first UI path, not a claim that Apple uses these labels on all versions.
+
+Site-specific permission and actual document-start/GM probe will follow after verifying the observed UI. Userscripts README notes the popup may have to be opened after external file changes. Never claim injection from successful toggle alone. Appium/driver top-level versions pinned; transitive dependencies from npm are not locked in this feasibility run. No X account or real API traffic.

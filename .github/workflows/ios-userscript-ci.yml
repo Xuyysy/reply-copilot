@@ -13,7 +13,7 @@ concurrency:
 jobs:
   simulator-smoke:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
       US_SHA: 06900223459036d2a238d93ab1af4d9f26cadbc7
     steps:
@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.15.0'
       - name: Initialize runner-local paths
         shell: bash
         run: |
@@ -100,6 +100,32 @@ jobs:
           sleep 5
           xcrun simctl io "$SIMULATOR_UDID" screenshot "$OUT/safari.png"
           printf '%s\n' 'SAFARI_OPENURL=PASS' 'USERSCRIPTS_ENABLE_AND_INJECTION=NOT_TESTED' 'GM_API=NOT_TESTED' 'REPLY_AUTOFILL=NOT_TESTED' 'PHYSICAL_IPHONE=NOT_TESTED' | tee -a "$OUT/result.txt"
+      - name: Install version-pinned Appium and XCUITest
+        shell: bash
+        run: |
+          set -euo pipefail
+          export APPIUM_HOME="$RUNNER_TEMP/ios-appium-home"
+          mkdir -p "$APPIUM_HOME"
+          printf 'APPIUM_HOME=%s\n' "$APPIUM_HOME" >> "$GITHUB_ENV"
+          npm install --prefix "$RUNNER_TEMP/ios-appium" --no-save appium@4.0.2 2>&1 | tee "$OUT/appium-install.log"
+          APPIUM="$RUNNER_TEMP/ios-appium/node_modules/.bin/appium"
+          "$APPIUM" driver install xcuitest@13.8.6 2>&1 | tee "$OUT/xcuitest-install.log"
+          "$APPIUM" --version | tee "$OUT/appium-version.txt"
+          "$APPIUM" driver list --installed | tee "$OUT/appium-drivers.txt"
+      - name: Enable Userscripts using the simulator Settings UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIUM="$RUNNER_TEMP/ios-appium/node_modules/.bin/appium"
+          "$APPIUM" server --address 127.0.0.1 --port 4723 --log-no-colors > "$OUT/appium-server.log" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4723/status > "$OUT/appium-status.json"; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4723/status > "$OUT/appium-status.json"
+          python3 tests/ios-userscript/enable-extension.py 2>&1 | tee "$OUT/extension-settings.log"
       - name: Collect simulator evidence
         if: always()
         shell: bash
