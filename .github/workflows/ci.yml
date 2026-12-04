@@ -52,7 +52,9 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
+          # Exact reviewed browser for reproducible isolated visual fixtures.
+          # Track latest-channel compatibility separately; update only with explicit baseline review.
+          chrome-version: '158.0.8127.107'
 
       # Temporary CI bridge for legacy tests that hard-code macOS paths.
       # Only modifies the disposable GitHub Linux runner, never any user machine.
@@ -68,10 +70,12 @@ jobs:
           sudo mkdir -p "/Applications/Google Chrome.app/Contents/MacOS" /private/tmp
           sudo chmod 1777 /private/tmp
           sudo ln -s "$RUNNER_TEMP/ci-chrome/chrome" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          "$RUNNER_TEMP/ci-chrome/chrome" --version
+          "$RUNNER_TEMP/ci-chrome/chrome" --version | grep -E '158\.0\.8127\.107$'
 
       - name: Ensure CJK glyphs for isolated extension visual tests
         if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
+        env:
+          XRH_VISUAL_CHROME: ${{ steps.chrome.outputs.chrome-path }}
         shell: bash
         run: |
           sudo apt-get update -qq
@@ -124,6 +128,37 @@ jobs:
             api/tests/payment-config.test.mjs \
             api/tests/subscription-policy.test.mjs \
             api/tests/signup-device-claims.test.mjs
+
+      # This is same-source repeatability, not baseline promotion.
+      # Fresh disposable Chrome profiles are created by each focused scenario.
+      - name: Require independent visual repeatability before packaging
+        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
+        env:
+          CHROME_BINARY: ${{ runner.temp }}/ci-chrome/chrome
+          XRH_VISUAL_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          first="$RUNNER_TEMP/xrh-test-lab"
+          repeat="$RUNNER_TEMP/xrh-test-lab-repeat"
+          diff="$RUNNER_TEMP/xrh-test-lab-repeat-diff"
+          XRH_TEST_LAB_DIR="$first" node scripts/verify-extension-test-lab.mjs
+          mkdir "$repeat"
+          /usr/bin/python3 scripts/compare-extension-visual.py environment "$repeat"
+          XRH_TEST_LAB_DIR="$repeat" node --test --test-concurrency=1 tests/search-assistant-lab.test.js
+          XRH_TEST_LAB_DIR="$repeat" node scripts/verify-extension-test-lab.mjs
+          /usr/bin/python3 scripts/compare-extension-visual.py compare "$first" "$repeat" "$diff" --baseline-sha "$SOURCE_SHA" --current-sha "$SOURCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Always save independent visual repeat evidence
+        if: always() && github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-test-lab-repeat-${{ env.SOURCE_SHA }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/xrh-test-lab-repeat
+            ${{ runner.temp }}/xrh-test-lab-repeat-diff
+          if-no-files-found: warn
+          retention-days: 21
 
       - name: Build pinned Staging extension
         # Only push artifacts can be promoted by the guarded Staging release.

@@ -19,13 +19,20 @@ def save_json(path, value):
 
 
 def capture_environment(out):
+    from PIL import __version__ as pillow_version
+    chrome = Path(os.environ["XRH_VISUAL_CHROME"]).resolve(strict=True)
+    version_text = subprocess.check_output([str(chrome), "--version"], text=True).strip()
+    match = re.search(r"\b(\d+\.\d+\.\d+\.\d+)$", version_text)
+    if not match:
+        raise ValueError("Cannot identify exact Chrome version")
     # Hash every font file visible to fontconfig, including path identity.
     files = sorted(set(subprocess.check_output(["fc-list", "-f", "%{file}\n"], text=True).splitlines()))
     if not files or any(not p for p in files):
         raise ValueError("No font files found")
     fonts = [[p, digest(Path(p))] for p in files]
     fingerprint = hashlib.sha256(json.dumps(fonts, separators=(",", ":")).encode()).hexdigest()
-    value = {"schemaVersion": 1, "osReleaseSha256": digest(Path("/etc/os-release")),
+    value = {"schemaVersion": 2, "chromeVersion": match.group(1), "chromeBinarySha256": digest(chrome),
+             "pillowVersion": pillow_version, "osReleaseSha256": digest(Path("/etc/os-release")),
              "architecture": platform.machine(), "runnerImage": os.getenv("ImageOS", "local"),
              "runnerImageVersion": os.getenv("ImageVersion", "local"), "fontCount": len(fonts),
              "fontSha256": fingerprint, "fontconfig": subprocess.check_output(
@@ -37,7 +44,7 @@ def capture_environment(out):
     return value
 
 
-def evidence(root, sha):
+def evidence(root, sha, environment=None):
     from PIL import Image
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Exact 40-character source SHA required")
@@ -55,6 +62,8 @@ def evidence(root, sha):
         runtime = tuple(report.get(k) for k in ("browser", "platform", "node"))
         if not all(isinstance(v, str) and v for v in runtime):
             raise ValueError("Missing runtime identity")
+        if environment and environment.get("schemaVersion") == 2 and runtime[0] != "Chrome/" + environment["chromeVersion"]:
+            raise ValueError("Reported browser does not match captured environment")
         for item in case["images"]:
             label, filename = item["label"], item["file"]
             key = (name, label)
@@ -101,6 +110,8 @@ def pixel_diff(expected, actual):
 
 def compare(baseline, current, out, baseline_sha, current_sha, diagnostic=False):
     baseline, current, out = (p.resolve() for p in (baseline, current, out))
+    if not diagnostic and (baseline == current or baseline in current.parents or current in baseline.parents):
+        raise ValueError("Strict comparison requires distinct evidence directories")
     if any(out == p or out in p.parents or p in out.parents for p in (baseline, current)):
         raise ValueError("Output must be outside evidence directories")
     out.mkdir(parents=True, exist_ok=False)
@@ -111,12 +122,16 @@ def compare(baseline, current, out, baseline_sha, current_sha, diagnostic=False)
         for root in (baseline, current):
             path = root / "visual-environment.json"
             value = json.loads(path.read_text()) if path.is_file() else None
-            if value is not None and (value.get("schemaVersion") != 1 or not re.fullmatch(r"[0-9a-f]{64}", value.get("fontSha256", "")) or not re.fullmatch(r"[0-9a-f]{64}", value.get("osReleaseSha256", "")) or not isinstance(value.get("fontCount"), int) or value["fontCount"] <= 0 or not all(value.get(k) for k in ("architecture", "runnerImage", "runnerImageVersion", "fontconfig", "cjkFamily"))):
+            if value is not None and (value.get("schemaVersion") not in (1, 2) or not re.fullmatch(r"[0-9a-f]{64}", value.get("fontSha256", "")) or not re.fullmatch(r"[0-9a-f]{64}", value.get("osReleaseSha256", "")) or not isinstance(value.get("fontCount"), int) or value["fontCount"] <= 0 or not all(value.get(k) for k in ("architecture", "runnerImage", "runnerImageVersion", "fontconfig", "cjkFamily"))):
                 raise ValueError("Malformed visual environment")
+            if value is not None and value.get("schemaVersion") == 2 and (not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", value.get("chromeVersion", "")) or not re.fullmatch(r"[0-9a-f]{64}", value.get("chromeBinarySha256", "")) or not isinstance(value.get("pillowVersion"), str) or not value["pillowVersion"]):
+                raise ValueError("Missing exact browser/decoder fingerprint")
+            if not diagnostic and (value is None or value.get("schemaVersion") != 2):
+                raise ValueError("Strict comparison requires schema 2 visual environment")
             env.append(value)
         if (None in env and not diagnostic) or (None not in env and env[0] != env[1]):
             raise ValueError("Visual environment missing or different; recapture instead of loosening thresholds")
-        left, right = evidence(baseline, baseline_sha), evidence(current, current_sha)
+        left, right = evidence(baseline, baseline_sha, env[0]), evidence(current, current_sha, env[1])
         if left.keys() != right.keys():
             raise ValueError("Checkpoint set changed; explicit baseline review required")
         for key in sorted(left):

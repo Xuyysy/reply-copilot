@@ -9,7 +9,7 @@ spec = importlib.util.spec_from_file_location("visual", Path(__file__).resolve()
 visual = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(visual)
 SHA = "a" * 40
-ENV = dict(schemaVersion=1, osReleaseSha256="a"*64, architecture="x86_64", runnerImage="test", runnerImageVersion="1", fontCount=1, fontSha256="b"*64, fontconfig="test", cjkFamily="Noto")
+ENV = dict(schemaVersion=2, chromeVersion="158.0.8127.107", chromeBinarySha256="d"*64, pillowVersion="test", osReleaseSha256="a"*64, architecture="x86_64", runnerImage="test", runnerImageVersion="1", fontCount=1, fontSha256="b"*64, fontconfig="test", cjkFamily="Noto")
 
 
 class VisualTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class VisualTest(unittest.TestCase):
         self.fixture(self.a)
         self.fixture(self.b)
 
-    def fixture(self, root, color=(10,20,30,255), browser="Chrome/test"):
+    def fixture(self, root, color=(10,20,30,255), browser="Chrome/158.0.8127.107"):
         case = root/"fixture"
         case.mkdir(parents=True, exist_ok=True)
         png = case/"01.png"
@@ -65,6 +65,21 @@ class VisualTest(unittest.TestCase):
     def test_environment_mismatch_fails(self):
         visual.save_json(self.b/"visual-environment.json", dict(ENV, fontSha256="c"*64))
         self.assertEqual(self.compare()["status"], "failed")
+
+    def test_browser_fingerprint_must_match_report(self):
+        env = dict(ENV, chromeVersion="159.0.0.1")
+        visual.save_json(self.a/"visual-environment.json", env)
+        visual.save_json(self.b/"visual-environment.json", env)
+        self.assertEqual(self.compare()["status"], "failed")
+
+    def test_legacy_environment_not_strict(self):
+        for root in (self.a, self.b):
+            visual.save_json(root/"visual-environment.json", dict(ENV, schemaVersion=1))
+        self.assertEqual(self.compare()["status"], "failed")
+
+    def test_strict_self_comparison_rejected(self):
+        with self.assertRaises(ValueError):
+            visual.compare(self.a, self.a, self.root/"out", SHA, SHA)
 
     def test_cannot_write_inside_evidence(self):
         with self.assertRaises(ValueError):
