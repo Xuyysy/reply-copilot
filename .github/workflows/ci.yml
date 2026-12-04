@@ -70,7 +70,7 @@ jobs:
           sudo mkdir -p "/Applications/Google Chrome.app/Contents/MacOS" /private/tmp
           sudo chmod 1777 /private/tmp
           sudo ln -s "$RUNNER_TEMP/ci-chrome/chrome" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          "$RUNNER_TEMP/ci-chrome/chrome" --version | grep -E '158\.0\.8127\.107$'
+          "$RUNNER_TEMP/ci-chrome/chrome" --version | grep -E '(^|[[:space:]])158\.0\.8127\.107[[:space:]]*$'
 
       - name: Ensure CJK glyphs for isolated extension visual tests
         if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
