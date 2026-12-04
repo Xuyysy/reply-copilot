@@ -70,6 +70,19 @@ jobs:
           sudo ln -s "$RUNNER_TEMP/ci-chrome/chrome" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           "$RUNNER_TEMP/ci-chrome/chrome" --version
 
+      - name: Ensure CJK glyphs for isolated extension visual tests
+        if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+          fc-list ':charset=641c' family | grep -q 'Noto Sans CJK'
+          fc-list ':charset=7d22' family | grep -q 'Noto Sans CJK'
+          mkdir -p "$RUNNER_TEMP/xrh-test-lab"
+          fc-match -f '%{family}\n' 'sans-serif:lang=zh-cn' > "$RUNNER_TEMP/xrh-test-lab/font-environment.txt"
+          cat "$RUNNER_TEMP/xrh-test-lab/font-environment.txt"
+
       - name: Install exact locked dependencies
         run: |
           npm --prefix web ci
@@ -771,6 +784,14 @@ jobs:
           echo '### Lightweight validation only' >> "$GITHUB_STEP_SUMMARY"
           echo 'This run did not execute the full browser suite or generate release artifacts.' >> "$GITHUB_STEP_SUMMARY"
           echo 'For a releasable source SHA, push a final commit without the ci-lite: prefix and require a green full Push CI.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate and summarize isolated Test Lab evidence
+        if: always() && github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'
+        env:
+          XRH_TEST_LAB_DIR: ${{ runner.temp }}/xrh-test-lab
+        shell: bash
+        run: |
+          node scripts/verify-extension-test-lab.mjs | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Always save isolated extension Test Lab evidence
         if: always() && github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'

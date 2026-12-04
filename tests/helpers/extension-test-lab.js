@@ -1,20 +1,52 @@
 // Reports are restricted to synthetic offline browser fixtures. No live X data.
 import {mkdirSync,writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {performance} from "node:perf_hooks";
 import assert from "node:assert/strict";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// PNG checks guard against missing/truncated or stale-size captures. Not a pixel baseline.
+export function pngInfo(bytes){
+ const magic=Buffer.from([137,80,78,71,13,10,26,10]);
+ if(!Buffer.isBuffer(bytes)||bytes.length<45||!bytes.subarray(0,8).equals(magic)||bytes.toString("ascii",12,16)!=="IHDR"||bytes.toString("ascii",bytes.length-8,bytes.length-4)!=="IEND")throw Error("Invalid or incomplete PNG evidence");
+ const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
+ if(!width||!height)throw Error("Invalid PNG dimensions");
+ return {width,height,bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")};
+}
+export async function captureViewport(ctx,step){
+ const {call,evaluate}=ctx;step.captureAttempts=[];
+ // Focus and settle after every resize/dialog/navigation. A single bounded retry
+ // is restricted to an image acquisition timeout, never a functional assertion.
+ for(let attempt=0;attempt<2;attempt++){
+  const start=performance.now();
+  try{
+   await call("Page.bringToFront");
+   const state=await evaluate('(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {w:innerWidth,h:innerHeight,dpr:devicePixelRatio,visible:document.visibilityState==="visible",fonts:document.fonts.status}})()');
+   if(!state?.visible||state.fonts!=="loaded")throw Error("Screenshot page not ready");
+   if(step.viewport&&(state.w!==step.viewport.w||state.h!==step.viewport.h))throw Error("Viewport changed after geometry assertion");
+   const shot=await call("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false},undefined,10000);
+   const bytes=Buffer.from(shot.result.data,"base64"),info=pngInfo(bytes);
+   if(info.width!==Math.round(state.w*state.dpr)||info.height!==Math.round(state.h*state.dpr))throw Error("PNG viewport mismatch "+JSON.stringify({info,state}));
+   step.captureAttempts.push({status:"passed",ms:Math.round(performance.now()-start)});
+   step.image=info;step.captureViewport=state;return bytes;
+  }catch(e){
+   step.captureAttempts.push({status:"failed",error:String(e).slice(0,300),ms:Math.round(performance.now()-start)});
+   if(attempt!==0||!/Isolated browser command timeout: Page\.captureScreenshot/.test(String(e)))throw e;
+  }
+ }
+ throw Error("Screenshot acquisition failed");
+}
 export async function runLabCase(name,withBrowser,action){
  const started=performance.now(),steps=[],diagnostics={},out=process.env.XRH_TEST_LAB_DIR;
  if(!/^[a-z0-9-]+$/.test(name))throw Error("Invalid lab case name");
  const dir=out?join(out,name):null;if(dir)mkdirSync(dir,{recursive:true});
- const report={schemaVersion:1,name,sourceSha:process.env.SOURCE_SHA||process.env.GITHUB_SHA||null,fixtureOnly:true,browser:null,status:"failed",steps,diagnostics};
+ const report={schemaVersion:2,name,sourceSha:process.env.SOURCE_SHA||process.env.GITHUB_SHA||null,fixtureOnly:true,browser:null,platform:process.platform,node:process.version,status:"failed",steps,diagnostics};
  try{
   await withBrowser(async ctx=>{
    const v=await ctx.call("Browser.getVersion",{},null);report.browser=v.result.product;
    const capture=async(label,details={})=>{
     const step={label,...details};steps.push(step);
-    if(dir){const shot=await ctx.call("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});const file=String(steps.length).padStart(2,"0")+".png";writeFileSync(join(dir,file),Buffer.from(shot.result.data,"base64"));step.screenshot=file;}
+    if(dir){const bytes=await captureViewport(ctx,step);const file=String(steps.length).padStart(2,"0")+".png";writeFileSync(join(dir,file),bytes);step.screenshot=file;}
    };
    try{await action({...ctx,capture});}catch(e){try{await capture("failure",{error:String(e).slice(0,1200)});}catch(shotError){steps.push({label:"failure screenshot unavailable",error:String(shotError).slice(0,500)});}throw e;}
   },diagnostics);report.status="passed";
@@ -52,7 +84,7 @@ export function labDriver(ctx){
   await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...pt});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...pt});
  }
  async function fill(k,v,value){await click(k,v);await call("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:process.platform==="darwin"?4:2});await call("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:process.platform==="darwin"?4:2});await call("Input.insertText",{text:value});}
- async function bounds(k,v){const n=await wait(()=>node(k,v),k+"="+v);return geometry(n);}
+ async function bounds(k,v){return wait(async()=>{const n=await node(k,v);if(!n)return null;try{return await geometry(n);}catch(e){if(/Could not find node|No node with given id|Cannot find context|Could not find object/i.test(String(e)))return null;throw e;}},k+"="+v);}
  async function panelGeometry(){
   const panel=await bounds("data-xrh-panel","1"),vp=await evaluate("({w:innerWidth,h:innerHeight})");
   assert.ok(panel.x>=-1&&panel.y>=-1&&panel.x+panel.w<=vp.w+1&&panel.y+panel.h<=vp.h+1,"Panel outside viewport: "+JSON.stringify({panel,vp}));
