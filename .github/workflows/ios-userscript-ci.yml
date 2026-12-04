@@ -16,8 +16,6 @@ jobs:
     timeout-minutes: 35
     env:
       US_SHA: 06900223459036d2a238d93ab1af4d9f26cadbc7
-      OUT: ${{ runner.temp }}/ios-smoke
-      UPSTREAM: ${{ runner.temp }}/userscripts-upstream
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +23,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Initialize runner-local paths
+        shell: bash
+        run: |
+          printf 'OUT=%s\nUPSTREAM=%s\n' "$RUNNER_TEMP/ios-smoke" "$RUNNER_TEMP/userscripts-upstream" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/ios-smoke"
       - name: Inspect Xcode and select an available iPhone
         shell: bash
         run: |
