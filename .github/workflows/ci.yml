@@ -75,13 +75,15 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk python3-pil
           fc-cache -f
           fc-list ':charset=641c' family | grep -q 'Noto Sans CJK'
           fc-list ':charset=7d22' family | grep -q 'Noto Sans CJK'
           mkdir -p "$RUNNER_TEMP/xrh-test-lab"
           fc-match -f '%{family}\n' 'sans-serif:lang=zh-cn' > "$RUNNER_TEMP/xrh-test-lab/font-environment.txt"
           cat "$RUNNER_TEMP/xrh-test-lab/font-environment.txt"
+          /usr/bin/python3 scripts/compare-extension-visual.py environment "$RUNNER_TEMP/xrh-test-lab"
+          /usr/bin/python3 tests/test_extension_visual.py
 
       - name: Install exact locked dependencies
         run: |

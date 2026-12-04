@@ -23,3 +23,18 @@ Use supported Chrome and CJK fonts; from repository root run:
 XRH_TEST_LAB_DIR="$(mktemp -d)" node --test --test-concurrency=1 tests/extension-test-lab-infrastructure.test.js tests/search-assistant-lab.test.js
 ```
 For a persistent report directory, set XRH_TEST_LAB_DIR to an explicit outside-repo directory for both test run and node scripts/verify-extension-test-lab.mjs. Set SOURCE_SHA to the exact source commit if running against a clean checkout. Full CI remains required for delivery.
+
+## Visual comparison foundation (offline evidence; no approved pixel baseline yet)
+
+CI 47332890662 (a7eff41) passed 1342/1342; artifact 15840392354 was downloaded and reviewed: 9 PNGs, Chinese glyphs restored (Noto Sans CJK SC), light/dark and desktop/narrow states visible, 0 capture retries. The artifact has only the font family, not font hashes or runner-image identity; Chrome is still selected as stable, so it is a reviewed candidate, not a formal pinned visual baseline.
+
+Reference: [Playwright comparators.ts](https://github.com/microsoft/playwright/blob/2b9f878491699cbf85272fa8a36959174c2b4911/packages/utils/comparators.ts) (Apache-2.0): decoded-pixel equality, explicit dimensions, difference images and zero default changed-pixel allowance. Our independent initial comparator uses Pillow (CI/test-only Ubuntu package; no extension/web runtime dependency), exact RGBA changes rather than perceptual thresholds. No Playwright/pixelmatch/axe-core dependency added. Local Pillow unit checks: 8 passed; actual legacy artifact compared to itself: 9 identical checkpoints, diagnostic status only. Local package registry access was unavailable, so no untested npm additions.
+
+Full CI now captures visual-environment.json (OS release, architecture, runner image identity, fontconfig version, CJK match, digest of visible font files) and runs isolated comparator self-tests. The separate CLI also checks exact SHA, successful evidence summaries, matching report checkpoint identities, PNG hashes/decoded size, browser/Node/platform/viewport/DPR. Nonmatching or missing environment fails closed; legacy diagnostic mode is never a pass. Changed pixels produce expected/actual/diff PNGs and a JSON report in a new output directory; never alters baseline inputs. Run with Python 3 and Pillow:
+
+```sh
+python3 tests/test_extension_visual.py
+python3 scripts/compare-extension-visual.py compare /path/to/reviewed-baseline /path/to/current /path/to/new-output --baseline-sha FULL_SHA --current-sha FULL_SHA
+```
+
+This is tooling, not an automatic release pixel gate: before promotion, pin the visual environment/browser, acquire repeat independent captures, establish durable reviewed baseline storage and an explicit checkpoint registry, and verify reproducibility. The existing Node evidence gate remains mandatory. Do not use diagnostic comparisons, self-comparisons, or automatically updated images as release approval. Next: add repeat-capture evidence, full saved-template delete/language/failure tests, service-worker recovery, and broader module scenarios.
