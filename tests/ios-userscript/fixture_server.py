@@ -1,0 +1,173 @@
+"""Local-only two-navigation evidence gate. No page injection or real X/API traffic."""
+import argparse
+import json
+import pathlib
+import secrets
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reply Helper GM probe</title></head><body><h1>Isolated GM probe</h1><p id="status">Waiting for Userscripts</p><script>
+(async()=>{
+  const [nonce, phaseText]=location.pathname.split('/').slice(2);
+  const phase=Number(phaseText);
+  const isolation=typeof window.GM==='undefined' && typeof window.GM_info==='undefined' && typeof window.GM_xmlhttpRequest==='undefined';
+  let corsDenied=false;
+  try { await fetch('http://127.0.0.1:18766/cors-control',{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(5000)}); } catch (_) {corsDenied=true;}
+  const deadline=Date.now()+25000;
+  let report=null;
+  while (Date.now()<deadline) {
+    const value=document.documentElement.getAttribute('data-rh-probe-result');
+    if(value!==null) {try {report=JSON.parse(value);} catch (_) {} break;}
+    await new Promise(r=>setTimeout(r,200));
+  }
+  const res=await fetch('/report/'+nonce+'/'+phase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({probe:report,isolation,corsDenied}),cache:'no-store'});
+  document.getElementById('status').textContent=res.ok?'Evidence accepted':'Evidence rejected';
+})().catch(e=>document.getElementById('status').textContent='Fixture error: '+e);
+</script></body></html>"""
+
+class Evidence:
+    def __init__(self):
+        self.nonce=secrets.token_hex(16)
+        self.challenges={i:secrets.token_hex(16) for i in (1,2)}
+        self.pages=set()
+        self.issued=set()
+        self.control=0
+        self.reports={}
+        self.lock=threading.Lock()
+    def path(self,kind,phase):
+        return f"/{kind}/{self.nonce}/{phase}"
+    def snapshot(self):
+        with self.lock:
+            return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
+                    "cors_control_requests":self.control,"reports":dict(self.reports)}
+    def submit(self,phase,body):
+        # The report must come from the controlled page and contain a challenge
+        # available only from the separate origin. This is not remote attestation.
+        with self.lock:
+            if phase in self.reports: raise ValueError("duplicate report")
+            if phase not in self.pages: raise ValueError("page never requested")
+            p=body.get("probe") if isinstance(body,dict) else None
+            errors=[]
+            if not isinstance(p,dict):
+                errors.append("missing userscript marker")
+            else:
+                expected={"nonce":self.nonce,"phase":phase,"prior":phase-1,"stored":phase,
+                          "http":200,"challenge":self.challenges[phase],"error":None}
+                for key,value in expected.items():
+                    if key not in p or type(p[key]) is not type(value) or p[key]!=value:
+                        errors.append("mismatch: "+key)
+                if p.get("readyState") not in ("loading","interactive","complete"):
+                    errors.append("invalid readyState")
+            if not isinstance(body,dict) or body.get("isolation") is not True:
+                errors.append("GM visible in page world or isolation missing")
+            if not isinstance(body,dict) or body.get("corsDenied") is not True or self.control<phase:
+                errors.append("cross-origin control missing or unexpectedly accessible")
+            if phase not in self.issued: errors.append("challenge not requested")
+            if phase==2 and not self.reports.get(1,{}).get("ok"):
+                errors.append("first phase not accepted")
+            self.reports[phase]={"ok":not errors,"errors":errors,"report":body}
+            return not errors
+
+def handler(evidence,challenge_only):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,fmt,*args):
+            print(("challenge" if challenge_only else "fixture"),fmt%args,flush=True)
+        def send_bytes(self,status,body,kind="text/plain"):
+            self.send_response(status)
+            self.send_header("Content-Type",kind)
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            # Deliberately no Access-Control-Allow-Origin.
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_GET(self):
+            if challenge_only and self.path=="/cors-control":
+                with evidence.lock: evidence.control+=1
+                return self.send_bytes(200,b"cors control")
+            if not challenge_only and self.path=="/":
+                return self.send_bytes(200,b"<title>Reply Helper local fixture</title><h1>Local fixture ready</h1>","text/html")
+            for phase in (1,2):
+                if challenge_only and self.path==evidence.path("challenge",phase):
+                    with evidence.lock:
+                        if phase not in evidence.pages:
+                            return self.send_bytes(409,b"page not requested")
+                        evidence.issued.add(phase)
+                    return self.send_bytes(200,evidence.challenges[phase].encode())
+                if not challenge_only and self.path==evidence.path("rh-probe",phase):
+                    with evidence.lock: evidence.pages.add(phase)
+                    return self.send_bytes(200,PAGE.encode(),"text/html; charset=utf-8")
+            self.send_bytes(404,b"not found")
+        def do_POST(self):
+            if challenge_only or self.headers.get("Origin")!="http://127.0.0.1:18765":
+                return self.send_bytes(403,b"not permitted")
+            for phase in (1,2):
+                if self.path==evidence.path("report",phase):
+                    try:
+                        size=int(self.headers.get("Content-Length","0"))
+                        if not 0<size<=8192: raise ValueError("invalid size")
+                        body=json.loads(self.rfile.read(size))
+                        ok=evidence.submit(phase,body)
+                    except (ValueError,TypeError):
+                        return self.send_bytes(400,b"invalid report")
+                    return self.send_bytes(200 if ok else 422,b"accepted" if ok else b"rejected")
+            self.send_bytes(404,b"not found")
+    return Handler
+
+def open_url(udid,url):
+    for attempt in range(3):
+        try:
+            subprocess.run(["xcrun","simctl","openurl",udid,url],check=True,timeout=90)
+            return
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            if attempt==2: raise
+            subprocess.run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=180)
+            time.sleep(5)
+
+def run_gate(udid,out):
+    evidence=Evidence()
+    fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
+    challenge=None
+    out.mkdir(parents=True,exist_ok=True)
+    def save():
+        (out/"gm-evidence.json").write_text(json.dumps(evidence.snapshot(),indent=2)+"\n")
+    try:
+        challenge=ThreadingHTTPServer(("127.0.0.1",18766),handler(evidence,True))
+        for server in (fixture,challenge):
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+        # Bootstrap only opens the ordinary website. Permission UI, if present,
+        # must be handled in a separate explicit normal-UI gate; never auto-accept.
+        open_url(udid,"http://127.0.0.1:18765/")
+        time.sleep(3)
+        for phase in (1,2):
+            open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-probe",phase))
+            deadline=time.monotonic()+45
+            report=None
+            while time.monotonic()<deadline:
+                report=evidence.snapshot()["reports"].get(phase)
+                if report is not None: break
+                time.sleep(1)
+            save()
+            subprocess.run(["xcrun","simctl","io",udid,"screenshot",str(out/f"gm-phase-{phase}.png")],check=False,timeout=45)
+            if report is None or not report["ok"]:
+                raise RuntimeError(f"Live GM phase {phase} not verified: {report!r}; check site permission/popup and page evidence")
+        reports=evidence.snapshot()["reports"]
+        timing=all(reports[i]["report"]["probe"]["readyState"]=="loading" for i in (1,2))
+        with (out/"result.txt").open("a") as file:
+            file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
+                       +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
+        if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
+    finally:
+        save()
+        # These are daemon server threads on a disposable runner.
+        fixture.server_close()
+        if challenge: challenge.server_close()
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--udid",required=True)
+    parser.add_argument("--out",required=True,type=pathlib.Path)
+    args=parser.parse_args()
+    run_gate(args.udid,args.out)

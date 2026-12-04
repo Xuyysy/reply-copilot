@@ -1,0 +1,47 @@
+import json
+import threading
+import unittest
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+from http.server import ThreadingHTTPServer
+from fixture_server import Evidence, handler
+
+class FixtureTests(unittest.TestCase):
+    def setUp(self):
+        self.e=Evidence()
+        self.e.pages.update((1,2))
+        self.e.issued.update((1,2))
+        self.e.control=2
+    def valid(self,phase):
+        return {"probe":{"nonce":self.e.nonce,"phase":phase,"prior":phase-1,"stored":phase,
+                         "http":200,"challenge":self.e.challenges[phase],"error":None,"readyState":"loading"},
+                "isolation":True,"corsDenied":True}
+    def test_two_phases(self):
+        self.assertTrue(self.e.submit(1,self.valid(1)))
+        self.assertTrue(self.e.submit(2,self.valid(2)))
+    def test_phase_order(self): self.assertFalse(self.e.submit(2,self.valid(2)))
+    def test_missing_marker(self): self.assertFalse(self.e.submit(1,{"probe":None,"isolation":True,"corsDenied":True}))
+    def test_wrong_challenge(self):
+        r=self.valid(1);r["probe"]["challenge"]="wrong";self.assertFalse(self.e.submit(1,r))
+    def test_type_strict(self):
+        r=self.valid(1);r["probe"]["stored"]=True;self.assertFalse(self.e.submit(1,r))
+    def test_page_world_exposure(self):
+        r=self.valid(1);r["isolation"]=False;self.assertFalse(self.e.submit(1,r))
+    def test_no_challenge(self):
+        self.e.issued.clear();self.assertFalse(self.e.submit(1,self.valid(1)))
+    def test_duplicate(self):
+        self.assertTrue(self.e.submit(1,self.valid(1)))
+        with self.assertRaises(ValueError): self.e.submit(1,self.valid(1))
+    def test_http_no_cors_and_nonce(self):
+        server=ThreadingHTTPServer(("127.0.0.1",0),handler(self.e,True))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            base=f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base+self.e.path("challenge",1),timeout=3) as res:
+                self.assertIsNone(res.headers.get("Access-Control-Allow-Origin"))
+                self.assertEqual(res.read().decode(),self.e.challenges[1])
+            with self.assertRaises(HTTPError) as exc: urlopen(base+"/challenge/wrong/1",timeout=3)
+            self.assertEqual(exc.exception.code,404)
+        finally:
+            server.shutdown();server.server_close();thread.join(3)
+if __name__=="__main__": unittest.main()
