@@ -76,15 +76,46 @@ def click(eid):
 
 def navigate(label,names,max_swipes):
     print("Navigating Settings:",label,flush=True)
-    for i in range(max_swipes+1):
-        eid=one_row(names)
-        if eid:
-            click(eid)
-            evidence(label)
-            return
-        if i<max_swipes:
+    retries=0
+    swipes=0
+    def nav_title():
+        root=ET.fromstring(call("GET","/source"))
+        bars=[e for e in root.iter("XCUIElementTypeNavigationBar") if e.get("visible")=="true"]
+        if len(bars)!=1:
+            raise RuntimeError("Expected unique visible navigation bar")
+        return bars[0].get("name") or bars[0].get("label")
+    expected_parent=nav_title()
+    while swipes<=max_swipes:
+        try:
+            eid=one_row(names)
+            if eid:
+                click(eid)
+                # Confirm we reached the intended screen, rather than trusting a click.
+                for i in range(5):
+                    if nav_title() in names:
+                        evidence(label)
+                        return
+                    time.sleep(0.5)
+                raise RuntimeError(f"Navigation destination not verified: {names}")
+            if swipes==max_swipes: break
             execute("mobile: swipe",{"direction":"up"})
+            swipes+=1
             time.sleep(0.4)
+        except RuntimeError as exc:
+            if "stale element reference" not in str(exc).lower() or retries>=3:
+                raise
+            retries+=1
+            root=evidence(f"{label}-stale-{retries}")
+            if any(e.get("visible")=="true" for e in root.iter("XCUIElementTypeAlert")):
+                raise RuntimeError("Unexpected alert after stale reference") from exc
+            current=nav_title()
+            if current in names:
+                evidence(label)
+                return
+            if current!=expected_parent:
+                raise RuntimeError(f"Unexpected screen after stale reference: {current}") from exc
+            print(f"Stale reference: reacquiring exact row ({retries}/3)",flush=True)
+            time.sleep(0.8)
     evidence("missing-"+label)
     raise RuntimeError(f"Could not find exact Settings row: {names}")
 

@@ -25,6 +25,8 @@ jobs:
           node-version: '24.15.0'
       - name: Verify Settings toggle geometry against observed fixture
         run: python3 tests/ios-userscript/test-settings-geometry.py
+      - name: Test local-only injection probe logic (mock GM, not live)
+        run: node --test tests/ios-userscript/test-injection-probe.mjs
       - name: Initialize runner-local paths
         shell: bash
         run: |
