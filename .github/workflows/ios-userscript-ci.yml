@@ -42,10 +42,50 @@ jobs:
           printf '%s\n' "$UDID" > "$OUT/device.txt"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
-      - name: Build pinned public Userscripts release for simulator
+      - name: Fingerprint simulator build inputs
+        id: fingerprint
         shell: bash
         run: |
           set -euo pipefail
+          {
+            printf 'source=%s\nscheme=iOS\nconfiguration=Debug\nsigning=adhoc\ncache_format=1\n' "$US_SHA"
+            xcodebuild -version
+            xcrun --sdk iphonesimulator --show-sdk-build-version
+            sw_vers -buildVersion
+            uname -m
+            node --version
+            node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const matches=Object.entries(j.devices).filter(([r,ds])=>ds.some(d=>d.udid===process.argv[2])); if(matches.length!==1) throw Error("runtime identity ambiguous"); console.log(matches[0][0]);' "$OUT/devices.json" "$SIMULATOR_UDID"
+          } > "$OUT/build-inputs.txt"
+          HASH=$(shasum -a 256 "$OUT/build-inputs.txt" | awk '{print $1}')
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$HASH" > "$OUT/build-inputs.sha256"
+          cat "$OUT/build-inputs.txt"
+      - name: Restore exact Userscripts simulator app cache
+        id: us-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ios-us-cache
+          key: ios-poc-us-app-v1-${{ steps.fingerprint.outputs.hash }}
+      - name: Restore and verify cached app
+        if: steps.us-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$RUNNER_TEMP/ios-us-cache"
+          cmp "$CACHE/build-inputs.txt" "$OUT/build-inputs.txt"
+          (cd "$CACHE" && shasum -a 256 -c Userscripts.zip.sha256)
+          DEST="$RUNNER_TEMP/us-derived/Build/Products/Debug-iphonesimulator"
+          mkdir -p "$DEST"
+          ditto -x -k "$CACHE/Userscripts.zip" "$DEST"
+          test -d "$DEST/Userscripts-iOS-App.app"
+          printf '%s\n' "$US_SHA" > "$OUT/userscripts-sha.txt"
+          echo 'USERSCRIPTS_BUILD_SOURCE=EXACT_CACHE_HIT' | tee "$OUT/build-source.txt"
+      - name: Build pinned public Userscripts release for simulator
+        if: steps.us-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "USERSCRIPTS_BUILD_SOURCE=FRESH_BUILD" | tee "$OUT/build-source.txt"
           git clone --no-checkout https://github.com/quoid/userscripts.git "$UPSTREAM"
           git -C "$UPSTREAM" checkout --detach "$US_SHA"
           test "$(git -C "$UPSTREAM" rev-parse HEAD)" = "$US_SHA"
@@ -68,6 +108,8 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$EXT/Info.plist" | tee "$OUT/extension-id.txt"
           /usr/libexec/PlistBuddy -c 'Print NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist" | tee "$OUT/extension-point.txt"
           test "$(cat "$OUT/extension-point.txt")" = com.apple.Safari.web-extension
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$EXT/Info.plist")" = dev.debug.userscripts.ext.safari
+          codesign --verify --deep --strict "$APP"
           cp "$EXT/manifest.json" "$OUT/manifest.json"
           codesign -d --entitlements :- "$APP" > "$OUT/app-entitlements.plist" 2> "$OUT/app-signing.log"
           codesign -d --entitlements :- "$EXT" > "$OUT/extension-entitlements.plist" 2> "$OUT/extension-signing.log"
@@ -83,6 +125,29 @@ jobs:
           ls -la "$DATA/Documents" > "$OUT/documents.txt"
           xcrun simctl io "$SIMULATOR_UDID" screenshot "$OUT/userscripts-launch.png"
           echo 'BUILD_INSTALL_LAUNCH=PASS' | tee "$OUT/result.txt"
+      - name: Package verified simulator-only app for exact reuse
+        if: steps.us-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$RUNNER_TEMP/ios-us-cache"
+          mkdir -p "$CACHE"
+          cp "$OUT/build-inputs.txt" "$CACHE/build-inputs.txt"
+          ditto -c -k --keepParent "$RUNNER_TEMP/us-derived/Build/Products/Debug-iphonesimulator/Userscripts-iOS-App.app" "$CACHE/Userscripts.zip"
+          (cd "$CACHE" && shasum -a 256 Userscripts.zip > Userscripts.zip.sha256)
+          cp "$CACHE/Userscripts.zip.sha256" "$OUT/app-cache-digest.txt"
+      - name: Save verified app independently of downstream UI test
+        if: steps.us-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/ios-us-cache
+          key: ios-poc-us-app-v1-${{ steps.fingerprint.outputs.hash }}
+      - name: Restore npm package download cache
+        id: npm-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.npm
+          key: ios-poc-npm-${{ runner.os }}-${{ runner.arch }}-node24.15.0-appium4.0.2-xcuitest13.8.6-v1
       - name: Install version-pinned Appium and XCUITest
         shell: bash
         run: |
@@ -95,6 +160,31 @@ jobs:
           "$APPIUM" driver install xcuitest@13.8.6 2>&1 | tee "$OUT/xcuitest-install.log"
           "$APPIUM" --version | tee "$OUT/appium-version.txt"
           "$APPIUM" driver list --installed | tee "$OUT/appium-drivers.txt"
+      - name: Save npm download cache after successful installation
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.npm
+          key: ios-poc-npm-${{ runner.os }}-${{ runner.arch }}-node24.15.0-appium4.0.2-xcuitest13.8.6-v1
+      - name: Try upstream version-matched prebuilt WebDriverAgent
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIUM="$RUNNER_TEMP/ios-appium/node_modules/.bin/appium"
+          mkdir -p "$RUNNER_TEMP/prebuilt-wda"
+          if "$APPIUM" driver run xcuitest download-wda -- --outdir="$RUNNER_TEMP/prebuilt-wda" --kind=sim --platform=ios 2>&1 | tee "$OUT/wda-download.log"; then
+            WDA="$RUNNER_TEMP/prebuilt-wda/WebDriverAgentRunner-Runner.app"
+            if test -f "$WDA/Info.plist"; then
+              printf 'IOS_PREBUILT_WDA=%s\n' "$WDA" >> "$GITHUB_ENV"
+              echo "WDA_MODE=UPSTREAM_PREBUILT" | tee "$OUT/wda-mode.txt"
+            else
+              echo "::warning::Expected WDA bundle missing; use normal source-build path"
+              echo "WDA_MODE=SOURCE_BUILD" | tee "$OUT/wda-mode.txt"
+            fi
+          else
+            echo "::warning::Version-matched prebuilt WDA unavailable; use normal source-build path"
+            echo "WDA_MODE=SOURCE_BUILD" | tee "$OUT/wda-mode.txt"
+          fi
       - name: Enable Userscripts using the simulator Settings UI
         shell: bash
         run: |

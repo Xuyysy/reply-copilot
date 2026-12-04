@@ -74,6 +74,7 @@ def click(eid):
     time.sleep(0.8)
 
 def navigate(label,names,max_swipes):
+    print("Navigating Settings:",label,flush=True)
     for i in range(max_swipes+1):
         eid=one_row(names)
         if eid:
@@ -117,8 +118,16 @@ try:
         "appium:showXcodeLog":True,
         "appium:derivedDataPath":os.environ["RUNNER_TEMP"]+"/ios-wda",
     }
+    prebuilt=os.environ.get("IOS_PREBUILT_WDA")
+    if prebuilt:
+        if not pathlib.Path(prebuilt).is_dir():
+            raise RuntimeError("Missing selected prebuilt WDA")
+        capabilities["appium:usePreinstalledWDA"]=True
+        capabilities["appium:prebuiltWDAPath"]=prebuilt
+    print("Starting XCUITest session; WDA mode:", "prebuilt" if prebuilt else "source", flush=True)
     started=request("POST","/session",{"capabilities":{"alwaysMatch":capabilities,"firstMatch":[{}]}},timeout=540)
     SID=started["sessionId"]
+    print("XCUITest session created",flush=True)
     evidence("settings-start")
     # iOS 18+ Settings places Safari in Apps; this run targets iOS 26+.
     navigate("apps",("Apps",),16)
