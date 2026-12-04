@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.15.0'
+      - name: Verify Settings toggle geometry against observed fixture
+        run: python3 tests/ios-userscript/test-settings-geometry.py
       - name: Initialize runner-local paths
         shell: bash
         run: |

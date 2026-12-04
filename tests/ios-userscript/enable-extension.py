@@ -2,6 +2,7 @@
 """Exercise only normal Settings UI on a disposable simulator. Fail closed on ambiguity."""
 import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
+from settings_geometry import find_toggle
 
 OUT = pathlib.Path(os.environ["OUT"]) / "extension-settings"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -87,20 +88,6 @@ def navigate(label,names,max_swipes):
     evidence("missing-"+label)
     raise RuntimeError(f"Could not find exact Settings row: {names}")
 
-def switch():
-    cond=condition(("Allow Extension",))
-    direct=elements(f"//XCUIElementTypeSwitch[{cond}]")
-    if not direct:
-        direct=elements(f"//XCUIElementTypeCell[{cond} or .//*[{cond}]]//XCUIElementTypeSwitch")
-    if len(direct)!=1:
-        raise RuntimeError(f"Expected one Allow Extension switch, got {len(direct)}")
-    return direct[0]
-
-def read_switch(eid):
-    val=call("GET",f"/element/{eid}/attribute/value")
-    if str(val).lower() in ("1","true","on"): return True
-    if str(val).lower() in ("0","false","off"): return False
-    raise RuntimeError(f"Unrecognized extension switch state: {val!r}")
 
 try:
     capabilities={
@@ -135,16 +122,23 @@ try:
     navigate("extensions",("Extensions",),16)
     navigate("userscripts",NAMES,10)
     root=evidence("before-switch")
-    # Verify extension-specific screen, not an unrelated permission panel.
-    title=[e for e in root.iter("XCUIElementTypeNavigationBar") if e.get("name") in NAMES or e.get("label") in NAMES]
-    if len(title)!=1:
-        raise RuntimeError("Extension screen identity not verified; refusing toggle")
-    eid=switch()
-    if not read_switch(eid):
-        click(eid)
-    evidence("after-switch")
-    if not read_switch(switch()):
-        raise RuntimeError("Allow Extension switch did not persist")
+    enabled,(x,y)=find_toggle(root)
+    print("Physical toggle geometry:",x,y,"enabled:",enabled,flush=True)
+    if not enabled:
+        active=execute("mobile: activeAppInfo",{})
+        if active.get("bundleId")!="com.apple.Preferences":
+            raise RuntimeError("Settings is not foreground")
+        # Coordinates derived from a verified nested native switch, not fixed pixels.
+        execute("mobile: tap",{"x":x,"y":y})
+        for i in range(6):
+            time.sleep(1)
+            root=ET.fromstring(call("GET","/source"))
+            enabled,_=find_toggle(root)
+            if enabled:
+                break
+    root=evidence("after-switch")
+    if not find_toggle(root)[0]:
+        raise RuntimeError("Physical Allow Extension toggle did not persist")
     print("USERSCRIPTS_SETTINGS_ENABLE=PASS",flush=True)
     (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_SETTINGS_ENABLE=PASS\n")
 except Exception as exc:
