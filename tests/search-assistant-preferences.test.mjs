@@ -20,10 +20,10 @@ test("search preferences validate sender and preserve personalized configuration
   const b={kind:"save",item:{id:"b",name:"Code",filters:{keywords:"code",hours:3}}};
   const replies=await Promise.all([call({type:"XRH_SEARCH_UPDATE_V1",action:a}),call({type:"XRH_SEARCH_UPDATE_V1",action:b})]);
   assert.ok(replies.every(x=>x.ok));
-  let c=(await call({type:"XRH_SEARCH_GET_V1"})).config;assert.deepEqual(c.saved.map(x=>x.id),["a","b"]);assert.equal(c.saved[0].filters.relationship,"not-following");
+  let c=(await call({type:"XRH_SEARCH_GET_V1"})).config;assert.equal(c.uiLanguage,"zh");assert.deepEqual(c.saved.map(x=>x.id),["a","b"]);assert.equal(c.saved[0].filters.relationship,"not-following");
   await call({type:"XRH_SEARCH_UPDATE_V1",action:{kind:"move",id:"b",direction:-1}});
-  await call({type:"XRH_SEARCH_UPDATE_V1",action:{kind:"prefs",collapsed:true,language:"en"}});
-  c=(await call({type:"XRH_SEARCH_GET_V1"})).config;assert.deepEqual(c.saved.map(x=>x.id),["b","a"]);assert.equal(c.collapsed,true);assert.equal(c.language,"en");
+  await call({type:"XRH_SEARCH_UPDATE_V1",action:{kind:"prefs",collapsed:true,language:"en",uiLanguage:"en"}});
+  c=(await call({type:"XRH_SEARCH_GET_V1"})).config;assert.deepEqual(c.saved.map(x=>x.id),["b","a"]);assert.equal(c.collapsed,true);assert.equal(c.language,"en");assert.equal(c.uiLanguage,"en");
   await call({type:"XRH_SEARCH_UPDATE_V1",action:{kind:"delete",id:"a"}});
   assert.equal((await call({type:"XRH_SEARCH_GET_V1"})).config.saved.length,1);
   assert.equal(Object.keys(api.storage.session.data).length,0);

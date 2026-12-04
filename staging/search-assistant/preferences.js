@@ -31,7 +31,7 @@ export function registerSearchPreferences(api){
    let config=await read();
    if(m.type===UPDATE){
     const a=m.action;
-    if(a?.kind==="prefs")config=normalizeConfig({...config,...Object.fromEntries(["collapsed","blue","language"].filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]]))});
+    if(a?.kind==="prefs")config=normalizeConfig({...config,...Object.fromEntries(["collapsed","blue","language","uiLanguage"].filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]]))});
     else if(a?.kind==="save"){
      const n=normalizeConfig({saved:[a.item]}).saved[0];if(!n)throw Error("Invalid preset");
      const i=config.saved.findIndex(p=>p.id===n.id);

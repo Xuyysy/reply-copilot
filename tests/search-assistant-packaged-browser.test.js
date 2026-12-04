@@ -7,7 +7,7 @@ import {withMomentumBrowser} from "./helpers/momentum-browser.js";
 import {PRESETS,searchUrl} from "../staging/search-assistant/core.js";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const build=channel=>execFileSync(process.execPath,["scripts/build.js",channel],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:channel==="staging"?"https://staging.x-reply-helper.top":"https://app.x-reply-helper.top",REPLY_COPILOT_API_URL:channel==="staging"?"https://api-staging.x-reply-helper.top":"https://api.x-reply-helper.top"},stdio:"pipe"});
-const fixture=(body="")=>'<html lang="zh"><body style="margin:0;background:white"><main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div style="display:flex"><div data-testid="primaryColumn" style="width:400px">'+body+'</div><div data-testid="sidebarColumn" style="width:340px;flex:none"><div role="search"><input data-testid="SearchBox_Search_Input" style="width:300px;height:32px" placeholder="搜索"></div></div></div></main><script>window.momentumReady=true</script></body></html>';
+const fixture=(body="")=>'<html lang="en"><body style="margin:0;background:white"><main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div style="display:flex"><div data-testid="primaryColumn" style="width:400px">'+body+'</div><div data-testid="sidebarColumn" style="width:340px;flex:none"><div role="search"><input data-testid="SearchBox_Search_Input" style="width:300px;height:32px" placeholder="搜索"></div></div></div></main><script>window.momentumReady=true</script></body></html>';
 const badge='<svg data-testid="icon-verified" style="color:rgb(29,155,240);fill:currentColor" width="14" height="14" viewBox="0 0 14 14"><path d="M0 0h14v14H0z"/></svg>';
 function row(name,id,control="",mark=badge){return '<article data-testid="tweet" id="'+name+'" style="width:390px"><div data-testid="User-Name" style="display:flex;align-items:center;gap:4px;height:24px"><a href="/'+name+'">@'+name+'</a>'+mark+control+'<a href="/'+name+'/status/'+id+'"><time datetime="2026-12-04T00:00:00Z">time</time></a></div><div data-testid="tweetText">native post</div></article>';}
 const follow=n=>'<button aria-label="Follow @'+n+'">Follow</button>';
@@ -44,6 +44,8 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   await wait(()=>node("data-xrh-preset","new-blue"),"wide preset");
   assert.equal(await evaluate('document.querySelectorAll("[data-xrh-search-assistant]").length'),1);
   assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").dataset.xrhLayout'),"wide");
+  assert.ok(attr(await node("data-xrh-preset","new-blue"),"aria-label","发现新蓝 V"),"Chinese default independent of X language");
+  const h=await call("DOM.getBoxModel",{backendNodeId:(await node("data-xrh-panel","1")).backendNodeId});assert.ok(h.result.model.height<=430,"compact panel");
   await click("data-xrh-preset","new-blue");
   await wait(()=>evaluate("location.href==="+JSON.stringify(search)+"&&document.readyState==='complete'"),"native query navigation");
   await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
@@ -61,7 +63,11 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   // Follow transition: the author leaves the confirmed result list without a request.
   await evaluate('document.querySelector("#alice button").setAttribute("aria-label","Following @alice");document.querySelector("#alice button").textContent="Following";true');
   await wait(async()=>!(await node("data-xrh-result","alice")),"follow transition");
-  // Replace the search wrapper and force compact layout; one entry survives.
+  // Reproduce a wide but clipped fixed sidebar, then force narrow width.
+  await evaluate('(()=>{const s=document.querySelector("[data-testid=sidebarColumn]");const w=document.createElement("div");w.style.cssText="position:fixed;top:-150px;width:340px;left:400px;";const old=s.querySelector("[role=search]");old.replaceWith(w);w.append(old);return true})()');
+  await wait(()=>node("data-xrh-action","trigger"),"unsafe sticky ancestor fallback");
+  const tr=await call("DOM.getBoxModel",{backendNodeId:(await node("data-xrh-action","trigger")).backendNodeId});const viewport=await evaluate("({w:innerWidth,h:innerHeight})");assert.ok(tr.result.model.border.every((v,i)=>v>=0&&(i%2===0?v<=viewport.w:v<=viewport.h)),"viewport-safe trigger");
+  assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").parentElement===document.body'),true);
   await evaluate('(()=>{const s=document.querySelector("[data-testid=sidebarColumn]");s.style.width="250px";const old=s.querySelector("[role=search]");old.replaceWith(old.cloneNode(true));return true})()');
   await wait(()=>node("data-xrh-action","trigger"),"narrow trigger");
   assert.equal(await evaluate('document.querySelectorAll("[data-xrh-search-assistant]").length'),1);

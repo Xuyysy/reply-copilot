@@ -52,7 +52,7 @@ export function normalizeConfig(v){
   const name=clean(item.name,48);if(!name)continue;seen.add(item.id);
   saved.push({id:item.id,name,filters:normalizeFilters(item.filters)});
  }
- return {schemaVersion:1,collapsed:o.collapsed===true,blue:bool(o.blue,true),language:LANGS.includes(o.language)?o.language:"zh",saved};
+ return {schemaVersion:1,uiLanguage:o.uiLanguage==="en"?"en":"zh",collapsed:o.collapsed===true,blue:bool(o.blue,true),language:LANGS.includes(o.language)?o.language:"zh",saved};
 }
 export function classify({blue,following,followsYou,self=false},filters){
  const f=normalizeFilters(filters);
