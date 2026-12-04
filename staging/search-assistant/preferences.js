@@ -23,7 +23,9 @@ export function registerSearchPreferences(api){
    if(m.type==="XRH_SEARCH_ACTIVE_V1"){
     const v=(await api.storage.session.get(key))[key];let active=null;
     const u=new URL(s.url);
-    if(v&&validOwner(m.owner)&&v.owner===m.owner&&v.origin===origin&&Date.now()-v.at<=1800000&&u.pathname==="/search"&&u.searchParams.get("q")===v.query&&((u.searchParams.get("f")==="live")===(v.filters.sort==="latest")))active={owner:v.owner,query:v.query,filters:normalizeFilters(v.filters)};
+    const now=Date.now(),sort=u.searchParams.get("f");
+    if(v&&validOwner(m.owner)&&v.owner===m.owner&&v.origin===origin&&Number.isFinite(v.at)&&now>=v.at&&now-v.at<1800000&&u.pathname==="/search"&&u.searchParams.get("q")===v.query&&(v.filters?.sort==="latest"?sort==="live":sort===null||sort==="top"))active={owner:v.owner,query:v.query,filters:normalizeFilters(v.filters),expiresAt:v.at+1800000};
+    else if(v)await api.storage.session.remove(key);
     reply({ok:true,active});return;
    }
    let config=await read();

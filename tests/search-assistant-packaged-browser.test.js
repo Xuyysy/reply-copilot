@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {existsSync,readFileSync} from "node:fs";
+import {withMomentumBrowser} from "./helpers/momentum-browser.js";
+import {PRESETS,searchUrl} from "../staging/search-assistant/core.js";
+const root=fileURLToPath(new URL("../",import.meta.url));
+const build=channel=>execFileSync(process.execPath,["scripts/build.js",channel],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:channel==="staging"?"https://staging.x-reply-helper.top":"https://app.x-reply-helper.top",REPLY_COPILOT_API_URL:channel==="staging"?"https://api-staging.x-reply-helper.top":"https://api.x-reply-helper.top"},stdio:"pipe"});
+const fixture=(body="")=>'<html lang="zh"><body style="margin:0;background:white"><main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div style="display:flex"><div data-testid="primaryColumn" style="width:400px">'+body+'</div><div data-testid="sidebarColumn" style="width:340px;flex:none"><div role="search"><input data-testid="SearchBox_Search_Input" style="width:300px;height:32px" placeholder="搜索"></div></div></div></main><script>window.momentumReady=true</script></body></html>';
+const badge='<svg data-testid="icon-verified" style="color:rgb(29,155,240);fill:currentColor" width="14" height="14" viewBox="0 0 14 14"><path d="M0 0h14v14H0z"/></svg>';
+function row(name,id,control="",mark=badge){return '<article data-testid="tweet" id="'+name+'" style="width:390px"><div data-testid="User-Name" style="display:flex;align-items:center;gap:4px;height:24px"><a href="/'+name+'">@'+name+'</a>'+mark+control+'<a href="/'+name+'/status/'+id+'"><time datetime="2026-12-04T00:00:00Z">time</time></a></div><div data-testid="tweetText">native post</div></article>';}
+const follow=n=>'<button aria-label="Follow @'+n+'">Follow</button>';
+const following=n=>'<button aria-label="Following @'+n+'">Following</button>';
+test("packaged search assistant: trusted one-click native query, confirmed blue authors, unknown and account isolation",{timeout:90000},async()=>{
+ build("staging");
+ const extensionPath=fileURLToPath(new URL("../dist/staging",import.meta.url));
+ const home="https://x.com/home",search=searchUrl(PRESETS[0].filters);
+ const page=fixture(row("alice","123",follow("alice"))+row("bob","124",following("bob"))+row("carol","125")+row("dave","126",follow("dave"),'<svg data-testid="icon-verified" aria-label="Government account"></svg>'));
+ await withMomentumBrowser(fixture(),async({evaluate,evaluateExtension,call,fixtureRequests})=>{
+  await call("Page.bringToFront");await call("DOM.enable");
+  const attr=(n,k,v)=>{const a=n.attributes??[];for(let i=0;i<a.length;i+=2)if(a[i]===k&&a[i+1]===v)return true;return false;};
+  async function node(key,value){
+   const {result:{root}}=await call("DOM.getDocument",{depth:-1,pierce:true});const stack=[root];
+   while(stack.length){const n=stack.pop();if(attr(n,key,value))return n;stack.push(...(n.children??[]),...(n.shadowRoots??[]));}return null;
+  }
+  const wait=async(fn,label)=>{for(let i=0;i<240;i++){const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,40));}throw Error("Search fixture timeout: "+label);};
+  async function click(n){const r=await call("DOM.getBoxModel",{nodeId:n.nodeId});const q=r.result.model.content,x=(q[0]+q[2])/2,y=(q[1]+q[5])/2;await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x,y});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y});}
+  const preset=await wait(()=>node("data-xrh-preset","new-blue"),"wide preset");
+  assert.equal(await evaluate('document.querySelectorAll("[data-xrh-search-assistant]").length'),1);
+  assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").dataset.xrhLayout'),"wide");
+  await click(preset);
+  await wait(()=>evaluate("location.href==="+JSON.stringify(search)+"&&document.readyState==='complete'"),"native query navigation");
+  await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
+  assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
+  assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
+  assert.ok(fixtureRequests.includes(search));
+  assert.ok(!fixtureRequests.some(x=>x.includes("/i/api/graphql/")));
+  // Follow transition: the author leaves the confirmed result list without a request.
+  await evaluate('document.querySelector("#alice button").setAttribute("aria-label","Following @alice");document.querySelector("#alice button").textContent="Following";true');
+  await wait(async()=>!(await node("data-xrh-result","alice")),"follow transition");
+  // Replace the search wrapper and force compact layout; one entry survives.
+  await evaluate('(()=>{const s=document.querySelector("[data-testid=sidebarColumn]");s.style.width="250px";const old=s.querySelector("[role=search]");old.replaceWith(old.cloneNode(true));return true})()');
+  await wait(()=>node("data-xrh-action","trigger"),"narrow trigger");
+  assert.equal(await evaluate('document.querySelectorAll("[data-xrh-search-assistant]").length'),1);
+  assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").dataset.xrhLayout'),"narrow");
+  // Account switch and session state invalidation.
+  await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
+  await wait(async()=>{const n=await node("data-xrh-confirmed","1");return !n||attr(n,"hidden","");},"viewer fence");
+  const active=await evaluateExtension('chrome.storage.session.get(null).then(v=>Object.keys(v).filter(k=>k.startsWith("xrh.search.active.v1.")))');
+  assert.equal(active.length,0);
+ },{extensionPath,fixtureUrl:home,fixtureDocuments:{[search]:page}});
+});
+test("production build excludes unapproved search modules and retains permissions",{timeout:30000},()=>{
+ build("production");
+ const dir=fileURLToPath(new URL("../dist/production/",import.meta.url)),manifest=JSON.parse(readFileSync(dir+"manifest.json","utf8")),source=JSON.parse(readFileSync(root+"manifest.json","utf8"));
+ assert.deepEqual(manifest.permissions,source.permissions);
+ assert.ok(!JSON.stringify(manifest).includes("search-assistant"));
+ assert.ok(!existsSync(dir+"staging/search-assistant"));assert.ok(!existsSync(dir+"search-assistant"));
+ assert.ok(!readFileSync(dir+"background/service-worker.js","utf8").includes("registerSearchPreferences"));
+});
