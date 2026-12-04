@@ -13,7 +13,7 @@ const LANG_LABELS={all:["不限","Any"],zh:["中文","Chinese"],en:["英文","En
 const text=(doc,tag,value,cls)=>{const n=doc.createElement(tag);if(value!==undefined)n.textContent=value;if(cls)n.className=cls;return n;};
 export function mountSearchAssistant({win,api}){
  const doc=win.document;let zh=true;const t=(a,b)=>zh?a:b;
- let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null,refreshPending=false,slot=null,sideAnchor=null,settingsOpen=false,resizeObserver=null;
+ let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null,refreshPending=false,slot=null,sideAnchor=null,settingsOpen=false,resizeObserver=null,themeObserver=null,themeKey="";
  let active=null,activeRoute="",activeRev=0,stopFacts=null,result=null,resultSignature="",navigating=false,expiryTimer=null,activeExpanded=null;
  function clearFacts(){stopFacts?.();stopFacts=null;active=null;activeExpanded=null;result=null;resultSignature="";if(expiryTimer!==null)win.clearTimeout(expiryTimer);expiryTimer=null;}
  function renderResults(){
@@ -53,7 +53,7 @@ export function mountSearchAssistant({win,api}){
  function row(cls="row"){return text(doc,"div",undefined,cls);}
  function iconButton(key,label,action,cls="icon-action"){const b=button("",action,cls);b.append(glyph(doc,key));b.title=label;b.setAttribute("aria-label",label);return b;}
  function langLabel(v){const a=LANG_LABELS[v];return a?t(a[0],a[1]):v;}
- function setTheme(){if(!host)return;let bg="#fff",dark=false;for(const n of [doc.body,doc.documentElement]){const c=win.getComputedStyle(n).backgroundColor||"",m=c.match(/[\d.]+/g);if(!m||m.length<3||(m.length>3&&+m[3]===0))continue;bg=c;dark=(.2126*m[0]+.7152*m[1]+.0722*m[2])<128;break;}host.style.color=dark?"#e7e9ea":"#0f1419";for(const [k,v] of Object.entries({"--bg":bg,"--line":dark?"#38444d":"#e1e8ed","--muted":dark?"#a5b3c0":"#536471","--hover":dark?"#273340":"#edf4f9","--card":dark?"#202b35":"#f7f9fa","--blue-line":dark?"#285777":"#c8e7fb","--blue-bg":dark?"#172c3c":"#edf7ff","--blue-text":dark?"#71c7ff":"#1377b7"}))host.style.setProperty(k,v);}
+ function setTheme(){if(!host)return;let bg="#fff",dark=false;for(const n of [doc.body,doc.documentElement]){const c=win.getComputedStyle(n).backgroundColor||"",m=c.match(/[\d.]+/g);if(!m||m.length<3||(m.length>3&&+m[3]===0))continue;bg=c;dark=(.2126*m[0]+.7152*m[1]+.0722*m[2])<128;break;}const key=bg+"|"+dark;if(key===themeKey)return;themeKey=key;host.style.color=dark?"#e7e9ea":"#0f1419";for(const [k,v] of Object.entries({"--bg":bg,"--line":dark?"#38444d":"#e1e8ed","--muted":dark?"#a5b3c0":"#536471","--hover":dark?"#273340":"#edf4f9","--card":dark?"#202b35":"#f7f9fa","--blue-line":dark?"#285777":"#c8e7fb","--blue-bg":dark?"#172c3c":"#edf7ff","--blue-text":dark?"#71c7ff":"#1377b7"}))host.style.setProperty(k,v);}
 
  async function refresh(){
   if(disposed)return;if(running){refreshPending=true;return;}
@@ -84,9 +84,9 @@ export function mountSearchAssistant({win,api}){
   finally{navigating=false;}
  }
  function edit(p){editing={id:p?.id||null,name:p?.name||"",filters:normalizeFilters(p?.filters||{...DEFAULT_FILTERS,blue:config.blue,language:config.language})};render();}
- function select(label,key,opts,parent){const l=text(doc,"label",label),s=doc.createElement("select");for(const [v,n] of opts){const o=text(doc,"option",n);o.value=String(v);s.append(o);}s.value=String(editing.filters[key]);s.addEventListener("change",()=>{editing.filters[key]=typeof editing.filters[key]==="number"?Number(s.value):s.value;preview();});l.append(s);parent.append(l);}
- function field(label,key,parent,type="text"){const l=text(doc,"label",label),n=doc.createElement("input");n.type=type;n.value=editing.filters[key];if(type==="number"){n.min="0";n.max="100000000";n.step="1";}n.addEventListener("input",()=>{editing.filters[key]=type==="number"?Number(n.value):n.value;preview();});l.append(n);parent.append(l);}
- function check(label,key,parent){const l=row(),n=doc.createElement("input");n.type="checkbox";n.checked=editing.filters[key];n.addEventListener("change",()=>{editing.filters[key]=n.checked;preview();});const w=text(doc,"label",label);w.prepend(n);l.append(w);parent.append(l);}
+ function select(label,key,opts,parent){const l=text(doc,"label",label),s=doc.createElement("select");for(const [v,n] of opts){const o=text(doc,"option",n);o.value=String(v);s.append(o);}s.dataset.xrhField=key;s.value=String(editing.filters[key]);s.addEventListener("change",()=>{editing.filters[key]=typeof editing.filters[key]==="number"?Number(s.value):s.value;preview();});l.append(s);parent.append(l);}
+ function field(label,key,parent,type="text"){const l=text(doc,"label",label),n=doc.createElement("input");n.type=type;n.dataset.xrhField=key;n.value=editing.filters[key];if(type==="number"){n.min="0";n.max="100000000";n.step="1";}n.addEventListener("input",()=>{editing.filters[key]=type==="number"?Number(n.value):n.value;preview();});l.append(n);parent.append(l);}
+ function check(label,key,parent){const l=row(),n=doc.createElement("input");n.type="checkbox";n.dataset.xrhField=key;n.checked=editing.filters[key];n.addEventListener("change",()=>{editing.filters[key]=n.checked;preview();});const w=text(doc,"label",label);w.prepend(n);l.append(w);parent.append(l);}
  function preview(){const p=root?.querySelector(".preview");if(p&&editing)p.textContent=buildQuery(editing.filters);}
  function render(){
   if(!root||disposed)return;zh=config?.uiLanguage!=="en";setTheme();root.replaceChildren(text(doc,"style",STYLE));if(!config)return;
@@ -110,7 +110,7 @@ export function mountSearchAssistant({win,api}){
   if(settingsOpen){const settings=row("row spread settings");settings.append(text(doc,"span",t("界面语言","Interface language")));const s=doc.createElement("select");for(const [v,n] of [["zh","中文"],["en","English"]]){const o=text(doc,"option",n);o.value=v;s.append(o);}s.value=config.uiLanguage;s.setAttribute("aria-label",t("界面语言","Interface language"));s.addEventListener("change",()=>void change({kind:"prefs",uiLanguage:s.value}));settings.append(s);body.append(settings);}
   const confirmed=text(doc,"div",undefined,"list confirmed");confirmed.dataset.xrhConfirmed="1";body.append(confirmed);renderResults();
   if(editing){
-   const f=text(doc,"div",undefined,"fields"),name=doc.createElement("input");name.placeholder=t("模块名称","Preset name");name.value=editing.name;name.maxLength=48;name.addEventListener("input",()=>{editing.name=name.value;});f.append(name);
+   const f=text(doc,"div",undefined,"fields"),name=doc.createElement("input");name.dataset.xrhField="name";name.setAttribute("aria-label",t("模块名称","Preset name"));name.placeholder=t("模块名称","Preset name");name.value=editing.name;name.maxLength=48;name.addEventListener("input",()=>{editing.name=name.value;});f.append(name);
    field(t("关键词（逗号分隔，任一匹配）","Keywords (comma separated, any match)"),"keywords",f);
    select(t("语言","Language"),"language",LANGS.map(v=>[v,langLabel(v)]),f);
    select(t("时间范围","Time range"),"hours",[0,1,3,6,12,24,72,168,720].map(v=>[v,v?v+" h":t("不限","Any")]),f);
@@ -119,9 +119,19 @@ export function mountSearchAssistant({win,api}){
    select(t("排序","Sort"),"sort",[["latest",t("最新","Latest")],["top",t("热门","Top")]],f);
    select(t("关注关系","Relationship"),"relationship",RELATIONS.map((v,i)=>[v,[t("不限","Any"),t("我尚未关注","Not following"),t("关注我但我未关注","Follows me, not followed"),t("我已关注","Following"),t("互关","Mutual")][i]]),f);
    f.append(text(doc,"div",buildQuery(editing.filters),"preview"));
-   f.append(button(t("复制搜索语句","Copy query"),()=>{const q=buildQuery(editing.filters);if(!q)return;void win.navigator.clipboard.writeText(q).then(()=>{error=t("已复制搜索语句","Query copied");render();},()=>{error=t("复制失败，可手动选择语句","Copy failed; select the query manually");render();});},"small"));
+   f.append(button(t("复制搜索语句","Copy query"),async()=>{const q=buildQuery(editing.filters);if(!q)return;try{await win.navigator.clipboard.writeText(q);error=t("已复制搜索语句","Query copied");}catch{error=t("复制失败，可手动选择语句","Copy failed; select the query manually");}render();},"small"));
    f.append(button(t("搜索","Search"),()=>navigate(editing.filters),"primary"));
-   f.append(button(t("保存个人模块","Save preset"),()=>{const e=editing;if(!e.name.trim()){error=t("请输入模块名称","Enter a name");render();return;}editing=null;void change({kind:"save",item:{id:e.id||win.crypto.randomUUID(),name:e.name,filters:e.filters}});}));
+   const save=button(t("保存个人模块","Save preset"),async()=>{
+    const e=editing;if(!e||running)return;
+    if(!e.name.trim()){error=t("请输入模块名称","Enter a name");render();return;}
+    if(!buildQuery(e.filters)){error=t("请至少设置一项有效搜索条件","Add at least one valid search condition");render();return;}
+    // Preserve the draft on failure. Freeze inputs during the write to avoid
+    // committing a different version from the one the user clicked Save on.
+    e.id=e.id||win.crypto.randomUUID();
+    for(const n of f.querySelectorAll("button,input,select"))n.disabled=true;
+    const ok=await change({kind:"save",item:{id:e.id,name:e.name,filters:{...e.filters}}});
+    if(ok&&!disposed&&editing===e){editing=null;render();}
+   },"primary");save.dataset.xrhAction="save";f.append(save);
    f.append(button(t("取消","Cancel"),()=>{editing=null;error="";render();}));body.append(f);place();return;
   }
   const opts=row("row spread toolbar"),blue=doc.createElement("input");blue.type="checkbox";blue.checked=config.blue;blue.addEventListener("change",()=>void change({kind:"prefs",blue:blue.checked}));const bl=text(doc,"label",t("仅蓝 V","Blue only"));bl.prepend(blue);const lang=doc.createElement("select");lang.setAttribute("aria-label",t("帖子语言","Post language"));for(const v of LANGS){const o=text(doc,"option",langLabel(v));o.value=v;lang.append(o);}lang.value=config.language;lang.addEventListener("change",()=>void change({kind:"prefs",language:lang.value}));opts.append(bl,lang);body.append(opts);
@@ -132,9 +142,15 @@ export function mountSearchAssistant({win,api}){
    const top=row();top.append(glyph(doc,meta[0]),text(doc,"strong",zh?p.zh:p.en));btn.append(top,text(doc,"span",t(meta[1],meta[2]),"sub"));
    const customize=iconButton("edit",t("调整条件","Customize"),()=>edit({name:zh?p.zh:p.en,filters}));customize.dataset.xrhCustomize=p.id;tile.append(btn,customize);cards.append(tile);
   });body.append(cards);
-  const saved=row("list saved"),h=row("row spread");h.append(text(doc,"span",t("我的搜索","My searches"),"section-title"),button(t("＋ 新建","+ New"),()=>edit(),"small"));saved.append(h);
+  const saved=row("list saved"),h=row("row spread"),add=button(t("＋ 新建","+ New"),()=>edit(),"small");add.dataset.xrhAction="new";h.append(text(doc,"span",t("我的搜索","My searches"),"section-title"),add);saved.append(h);
   if(!config.saved.length)saved.append(text(doc,"span",t("保存常用条件，一键再次搜索","Save your favorite search filters"),"empty"));
-  for(const p of config.saved){const item=row();item.append(button(p.name,()=>navigate(p.filters),"item"),iconButton("edit",t("编辑","Edit"),()=>edit(p)),button("↑",()=>void change({kind:"move",id:p.id,direction:-1}),"small"),button("↓",()=>void change({kind:"move",id:p.id,direction:1}),"small"),button("×",()=>{if(win.confirm(t("删除此模块？","Delete this preset?")))void change({kind:"delete",id:p.id});},"small"));saved.append(item);}body.append(saved);body.append(button(t("自定义高级搜索","Advanced search"),()=>edit(),"link-button"));place();
+  for(const [index,p] of config.saved.entries()){
+   const item=row();item.dataset.xrhSavedRow=p.id;
+   const run=button(p.name,()=>navigate(p.filters),"item"),editBtn=iconButton("edit",t("编辑","Edit"),()=>edit(p)),up=button("↑",()=>void change({kind:"move",id:p.id,direction:-1}),"small"),down=button("↓",()=>void change({kind:"move",id:p.id,direction:1}),"small"),del=button("×",()=>{if(win.confirm(t("删除此模块？","Delete this preset?")))void change({kind:"delete",id:p.id});},"small");
+   for(const [n,action,label] of [[run,"run",p.name],[editBtn,"edit",t("编辑","Edit")],[up,"up",t("上移","Move up")],[down,"down",t("下移","Move down")],[del,"delete",t("删除","Delete")]]){n.dataset.xrhSaved=action+":"+p.id;n.setAttribute("aria-label",label);}
+   up.disabled=index===0;down.disabled=index===config.saved.length-1;
+   item.append(run,editBtn,up,down,del);saved.append(item);
+  }body.append(saved);body.append(button(t("自定义高级搜索","Advanced search"),()=>edit(),"link-button"));place();
  }
  // Insert in normal flow only. X uses translated/sticky/fixed containers
  // for some sidebar variants; do not put a tall panel inside that box.
@@ -142,10 +158,10 @@ export function mountSearchAssistant({win,api}){
   if(!wrap||!side||wrap===side||!side.contains(wrap)||side.getBoundingClientRect().width<290)return null;
   for(let n=wrap.parentElement;n;n=n.parentElement){
    const c=win.getComputedStyle(n);
-   if(["sticky","fixed","absolute"].includes(c.position)||c.transform!=="none"||c.contain.includes("paint")||/hidden|clip|scroll|auto/.test(c.overflowY))return null;
-   if(n===side)break;
+   if(["sticky","fixed","absolute"].includes(c.position)||c.transform!=="none"||/paint|strict|content/.test(c.contain)||/hidden|clip|scroll|auto/.test(c.overflowY))return null;
+   if(n===doc.body||n===doc.documentElement)break;
   }
-  const box=wrap.getBoundingClientRect();return box.width>=180&&box.height>0?wrap:null;
+  const box=wrap.getBoundingClientRect(),rail=side.getBoundingClientRect();return box.width>=180&&box.height>0&&rail.left>=0&&rail.right<=win.innerWidth+1?wrap:null;
  }
  function place(){
   if(wide||!host||!anchor?.isConnected)return;
@@ -184,11 +200,11 @@ export function mountSearchAssistant({win,api}){
   host.hidden=false;
   if(changed){
    const modeChanged=wide!==isWide;wide=isWide;if(modeChanged)opened=!!active;host.dataset.xrhLayout=wide?"wide":"narrow";
-   if(wide){host.style.cssText="margin:10px 0;min-width:0;";slot.after(host);}else{host.style.cssText="";doc.body.append(host);}
+   themeKey="";if(wide){host.style.cssText="margin:10px 0;min-width:0;";slot.after(host);}else{host.style.cssText="";doc.body.append(host);}
    resizeObserver?.disconnect();resizeObserver?.observe(input);if(side)resizeObserver?.observe(side);
    render();
   }
-  place();
+  setTheme();place();
  }
 
  function schedule(){if(disposed||timer!==null)return;timer=win.setTimeout(()=>{timer=null;try{scan();}catch{}},150);}
@@ -207,7 +223,8 @@ export function mountSearchAssistant({win,api}){
   }))schedule();
  });observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["href","hidden","aria-hidden","inert","data-testid"]});
  if(typeof win.ResizeObserver==="function")resizeObserver=new win.ResizeObserver(schedule);
+ themeObserver=new win.MutationObserver(()=>{if(host?.isConnected)setTheme();});for(const n of [doc.documentElement,doc.body])if(n)themeObserver.observe(n,{attributes:true,attributeFilter:["class","style","data-theme"]});
  const stopWatch=watchConfig(api,()=>void refresh());win.addEventListener("resize",schedule);const scroll=()=>{if(!wide&&host?.isConnected&&!host.hidden)schedule();};win.addEventListener("scroll",scroll,{passive:true,capture:true});win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
  const escape=e=>{if(e.key==="Escape"&&!wide&&opened){opened=false;render();}};const outside=e=>{if(!wide&&opened&&host&&!e.composedPath().includes(host)){opened=false;render();}};doc.addEventListener("keydown",escape);doc.addEventListener("pointerdown",outside,true);void refresh();
- return()=>{disposed=true;revision++;activeRev++;clearFacts();observer.disconnect();resizeObserver?.disconnect();stopWatch();if(timer!==null)win.clearTimeout(timer);win.removeEventListener("resize",schedule);win.removeEventListener("scroll",scroll,true);win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);doc.removeEventListener("keydown",escape);doc.removeEventListener("pointerdown",outside,true);host?.remove();};
+ return()=>{disposed=true;revision++;activeRev++;clearFacts();observer.disconnect();themeObserver?.disconnect();resizeObserver?.disconnect();stopWatch();if(timer!==null)win.clearTimeout(timer);win.removeEventListener("resize",schedule);win.removeEventListener("scroll",scroll,true);win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);doc.removeEventListener("keydown",escape);doc.removeEventListener("pointerdown",outside,true);host?.remove();};
 }
