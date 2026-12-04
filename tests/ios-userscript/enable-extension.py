@@ -101,6 +101,7 @@ try:
         "appium:locale":"en_US",
         "appium:autoAcceptAlerts":False,
         "appium:newCommandTimeout":240,
+        "appium:simulatorStartupTimeout":300000,
         "appium:wdaLaunchTimeout":240000,
         "appium:showXcodeLog":True,
         "appium:derivedDataPath":os.environ["RUNNER_TEMP"]+"/ios-wda",
@@ -112,7 +113,7 @@ try:
         capabilities["appium:usePreinstalledWDA"]=True
         capabilities["appium:prebuiltWDAPath"]=prebuilt
     print("Starting XCUITest session; WDA mode:", "prebuilt" if prebuilt else "source", flush=True)
-    started=request("POST","/session",{"capabilities":{"alwaysMatch":capabilities,"firstMatch":[{}]}},timeout=540)
+    started=request("POST","/session",{"capabilities":{"alwaysMatch":capabilities,"firstMatch":[{}]}},timeout=900)
     SID=started["sessionId"]
     print("XCUITest session created",flush=True)
     evidence("settings-start")

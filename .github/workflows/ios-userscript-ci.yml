@@ -42,6 +42,8 @@ jobs:
           UDID=$(node tests/ios-userscript/select-device.mjs "$OUT/devices.json")
           printf 'SIMULATOR_UDID=%s\n' "$UDID" >> "$GITHUB_ENV"
           printf '%s\n' "$UDID" > "$OUT/device.txt"
+          # Match upstream Appium CI: launch the Simulator UI before waiting for boot.
+          open -Fn "$(xcode-select --print-path)/Applications/Simulator.app"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
       - name: Fingerprint simulator build inputs
@@ -173,7 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           APPIUM="$RUNNER_TEMP/ios-appium/node_modules/.bin/appium"
-          mkdir -p "$RUNNER_TEMP/prebuilt-wda"
+          # Upstream download-wda creates its own destination; it rejects existing paths.
+          test ! -e "$RUNNER_TEMP/prebuilt-wda"
           if "$APPIUM" driver run xcuitest download-wda -- --outdir="$RUNNER_TEMP/prebuilt-wda" --kind=sim --platform=ios 2>&1 | tee "$OUT/wda-download.log"; then
             WDA="$RUNNER_TEMP/prebuilt-wda/WebDriverAgentRunner-Runner.app"
             if test -f "$WDA/Info.plist"; then
@@ -191,6 +194,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          xcrun simctl list devices booted | tee "$OUT/pre-session-devices.txt"
           APPIUM="$RUNNER_TEMP/ios-appium/node_modules/.bin/appium"
           "$APPIUM" server --address 127.0.0.1 --port 4723 --log-no-colors > "$OUT/appium-server.log" 2>&1 &
           PID=$!
