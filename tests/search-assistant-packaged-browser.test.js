@@ -25,20 +25,37 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
    while(stack.length){const n=stack.pop();if(attr(n,key,value))return n;stack.push(...(n.children??[]),...(n.shadowRoots??[]));}return null;
   }
   const wait=async(fn,label)=>{for(let i=0;i<240;i++){const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,40));}throw Error("Search fixture timeout: "+label);};
-  async function click(n){const r=await call("DOM.getBoxModel",{nodeId:n.nodeId});const q=r.result.model.content,x=(q[0]+q[2])/2,y=(q[1]+q[5])/2;await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x,y});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y});}
-  const preset=await wait(()=>node("data-xrh-preset","new-blue"),"wide preset");
+  // Resolve again immediately before each physical click (Playwright locator
+  // principle). Retry only pre-dispatch stale-node failures, never a click.
+  async function click(key,value,expanded){
+   const target=await wait(async()=>{
+    const n=await node(key,value);if(!n||attr(n,"disabled","")||(expanded!==undefined&&!attr(n,"aria-expanded",String(expanded))))return null;
+    try{
+     const r=await call("DOM.getBoxModel",{backendNodeId:n.backendNodeId});const q=r.result.model.content;
+     const x=(q[0]+q[2]+q[4]+q[6])/4,y=(q[1]+q[3]+q[5]+q[7])/4;
+     if(!Number.isFinite(x)||!Number.isFinite(y))throw Error("Invalid click coordinates");
+     const current=await node(key,value);if(!current||current.backendNodeId!==n.backendNodeId||attr(current,"disabled",""))return null;
+     return {x,y};
+    }catch(e){if(/Could not find node with given id|No node with given id|Could not compute box model/i.test(String(e)))return null;throw e;}
+   },"click target "+key+"="+value);
+   await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...target});
+   await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...target});
+  }
+  await wait(()=>node("data-xrh-preset","new-blue"),"wide preset");
   assert.equal(await evaluate('document.querySelectorAll("[data-xrh-search-assistant]").length'),1);
   assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").dataset.xrhLayout'),"wide");
-  await click(preset);
+  await click("data-xrh-preset","new-blue");
   await wait(()=>evaluate("location.href==="+JSON.stringify(search)+"&&document.readyState==='complete'"),"native query navigation");
   await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
   // User can collapse active discovery and reopen it without losing results.
-  await click(await node("data-xrh-action","collapse"));
-  await wait(async()=>!(await node("data-xrh-result","alice")),"active panel collapsed");
-  await click(await node("data-xrh-action","collapse"));
+  await click("data-xrh-action","collapse",true);
+  await wait(async()=>{const n=await node("data-xrh-action","collapse");return n&&attr(n,"aria-expanded","false")&&!attr(n,"disabled","")&&!(await node("data-xrh-result","alice"));},"active panel collapsed");
+  await wait(()=>evaluateExtension('chrome.storage.local.get("xrh.search-assistant.v1").then(v=>v["xrh.search-assistant.v1"]?.collapsed===true)'),"collapsed preference committed");
+  await click("data-xrh-action","collapse",false);
   await wait(()=>node("data-xrh-result","alice"),"active panel reopened");
+  await wait(()=>evaluateExtension('chrome.storage.local.get("xrh.search-assistant.v1").then(v=>v["xrh.search-assistant.v1"]?.collapsed===false)'),"expanded preference committed");
   assert.ok(fixtureRequests.includes(search));
   assert.ok(!fixtureRequests.some(x=>x.includes("/i/api/graphql/")));
   // Follow transition: the author leaves the confirmed result list without a request.

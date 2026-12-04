@@ -8,7 +8,7 @@ const STYLE=":host{display:block;box-sizing:border-box;font:13px/1.4 system-ui,s
 const text=(doc,tag,value,cls)=>{const n=doc.createElement(tag);if(value!==undefined)n.textContent=value;if(cls)n.className=cls;return n;};
 export function mountSearchAssistant({win,api}){
  const doc=win.document,zh=!/^en\b/i.test(doc.documentElement.lang||win.navigator.language||"zh"),t=(a,b)=>zh?a:b;
- let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null;
+ let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null,refreshPending=false;
  let active=null,activeRoute="",activeRev=0,stopFacts=null,result=null,resultSignature="",navigating=false,expiryTimer=null,activeExpanded=null;
  function clearFacts(){stopFacts?.();stopFacts=null;active=null;activeExpanded=null;result=null;resultSignature="";if(expiryTimer!==null)win.clearTimeout(expiryTimer);expiryTimer=null;}
  function renderResults(){
@@ -47,8 +47,22 @@ export function mountSearchAssistant({win,api}){
  function button(label,action,cls){const n=text(doc,"button",label,cls);n.type="button";n.addEventListener("click",e=>{if(e.isTrusted)action();});return n;}
  function row(cls="row"){return text(doc,"div",undefined,cls);}
  function setTheme(){if(!host)return;const bg=win.getComputedStyle(doc.body).backgroundColor||"";const m=bg.match(/\d+/g),dark=m&&(+m[0]+ +m[1]+ +m[2])<380;host.style.color=dark?"#e7e9ea":"#0f1419";host.style.setProperty("--bg",dark?(bg==="rgba(0, 0, 0, 0)"?"#15202b":bg):"#fff");host.style.setProperty("--line",dark?"#536471":"#e1e8ed");host.style.setProperty("--muted",dark?"#a5b3c0":"#536471");host.style.setProperty("--hover",dark?"#273340":"#f1f5f9");}
- async function refresh(){const r=++revision;try{const c=await getConfig(api);if(!disposed&&r===revision){config=c;render();schedule();}}catch{if(!disposed&&r===revision){error=t("设置读取失败，请重新加载插件","Settings unavailable; reload extension");render();}}}
- async function change(action){if(running||disposed)return;running=true;const r=++revision;try{const c=await updateConfig(api,action);if(!disposed&&r===revision){config=c;error="";}}catch{error=t("保存失败，请重试","Save failed; retry");}finally{running=false;if(!disposed){render();void refresh();}}}
+ async function refresh(){
+  if(disposed)return;if(running){refreshPending=true;return;}
+  const r=++revision;
+  try{const c=await getConfig(api);if(!disposed&&r===revision){
+   const changed=JSON.stringify(config)!==JSON.stringify(c);config=c;
+   if(changed){render();schedule();}
+  }}catch{if(!disposed&&r===revision){error=t("设置读取失败，请重新加载插件","Settings unavailable; reload extension");render();}}
+ }
+ async function change(action){
+  if(running||disposed)return false;running=true;const r=++revision;
+  let ok=false;
+  try{const c=await updateConfig(api,action);if(!disposed&&r===revision){config=c;error="";ok=true;}}
+  catch{if(!disposed)error=t("保存失败，请重试","Save failed; retry");}
+  finally{running=false;if(!disposed){render();if(refreshPending){refreshPending=false;void refresh();}}}
+  return ok;
+ }
  async function navigate(f){
   if(navigating)return;navigating=true;
   const owner=visibleViewerHandle(doc),href=win.location.href;
@@ -73,8 +87,13 @@ export function mountSearchAssistant({win,api}){
   const panel=text(doc,"section",undefined,wide?"panel":"panel popup");const title=row("row spread");
   const toggle=button(wide?(collapsed?"＋":"−"):"×",()=>{
    if(!wide){opened=false;render();return;}
-   if(active){activeExpanded=collapsed;render();}
-   void change({kind:"prefs",collapsed:!collapsed});
+   if(running)return;
+   const before=activeExpanded,session=active;
+   if(active)activeExpanded=collapsed;
+   toggle.disabled=true;
+   void change({kind:"prefs",collapsed:!collapsed}).then(ok=>{
+    if(!ok&&!disposed&&active===session){activeExpanded=before;render();}
+   });
   },"toggle");toggle.dataset.xrhAction="collapse";toggle.setAttribute("aria-label",wide?t(collapsed?"展开搜索助手":"折叠搜索助手",collapsed?"Expand search assistant":"Collapse search assistant"):t("关闭搜索助手","Close search assistant"));toggle.setAttribute("aria-expanded",String(wide?!collapsed:opened));
   title.append(text(doc,"strong",t("搜索助手","Search assistant")),toggle);panel.append(title);root.append(panel);
   if(wide&&collapsed)return;
@@ -144,7 +163,7 @@ export function mountSearchAssistant({win,api}){
    return true;
   }))schedule();
  });observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["href","hidden","aria-hidden","inert","data-testid"]});
- const stopWatch=watchConfig(api,()=>{if(!running)void refresh();});win.addEventListener("resize",schedule);const scroll=()=>{if(!wide&&host?.isConnected&&!host.hidden)schedule();};win.addEventListener("scroll",scroll,{passive:true,capture:true});win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
+ const stopWatch=watchConfig(api,()=>void refresh());win.addEventListener("resize",schedule);const scroll=()=>{if(!wide&&host?.isConnected&&!host.hidden)schedule();};win.addEventListener("scroll",scroll,{passive:true,capture:true});win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
  const escape=e=>{if(e.key==="Escape"&&!wide&&opened){opened=false;render();}};const outside=e=>{if(!wide&&opened&&host&&!e.composedPath().includes(host)){opened=false;render();}};doc.addEventListener("keydown",escape);doc.addEventListener("pointerdown",outside,true);void refresh();
  return()=>{disposed=true;revision++;activeRev++;clearFacts();observer.disconnect();stopWatch();if(timer!==null)win.clearTimeout(timer);win.removeEventListener("resize",schedule);win.removeEventListener("scroll",scroll,true);win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);doc.removeEventListener("keydown",escape);doc.removeEventListener("pointerdown",outside,true);host?.remove();};
 }
