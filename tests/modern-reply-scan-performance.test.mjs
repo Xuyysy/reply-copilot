@@ -16,6 +16,9 @@ test('modern X Chromium A/B: fresh per-snapshot visibility and native reply evid
   const run=(before,after)=>{
    const init=source=>{delete globalThis.ZaneReplyCopilotContent;new Function(source)();return globalThis.ZaneReplyCopilotContent;};
    const apis={before:init(before),after:init(after)};
+   // Local file only: same X document base as the trusted CDP flow. A file:
+   // base URI correctly fails the production same-origin native link guard.
+   if(document.baseURI!=='https://x.com/home')throw Error('fixture base URI missing');
    const home='https://x.com/home',compose='https://x.com/compose/post?in_reply_to=202',id='202',url='https://x.com/fixture/status/202',text='Synthetic modern original',quote='Synthetic quoted content';
    const body=t=>'<div dir="auto" class="whitespace-pre-wrap">'+t+'</div>';
    const native='<div data-engagement-action="reply"><a href="'+compose+'">Reply</a></div>';
@@ -89,7 +92,7 @@ test('modern X Chromium A/B: fresh per-snapshot visibility and native reply evid
   };
   const escape=s=>JSON.stringify(s).replace(/</g,'\\u003c');
   const file=path.join(dir,'ab.html');
-  writeFileSync(file,'<!doctype html><html data-app-version="fixture"><body><script>try{('+run.toString()+')('+escape(before)+','+escape(after)+')}catch(e){document.body.innerHTML="<output id=result></output>";document.getElementById("result").textContent=JSON.stringify({error:String(e)});}</script></body></html>');
+  writeFileSync(file,'<!doctype html><html data-app-version="fixture"><head><base href="https://x.com/home"></head><body><script>try{('+run.toString()+')('+escape(before)+','+escape(after)+')}catch(e){document.body.innerHTML="<output id=result></output>";document.getElementById("result").textContent=JSON.stringify({error:String(e)});}</script></body></html>');
   const browser=process.env.CHROME_BINARY||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const r=spawnSync(browser,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-gpu','--no-first-run','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:65000,maxBuffer:2*1024*1024});
   assert.equal(r.status,0,r.stderr);
