@@ -34,6 +34,11 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
+  // User can collapse active discovery and reopen it without losing results.
+  await click(await node("data-xrh-action","collapse"));
+  await wait(async()=>!(await node("data-xrh-result","alice")),"active panel collapsed");
+  await click(await node("data-xrh-action","collapse"));
+  await wait(()=>node("data-xrh-result","alice"),"active panel reopened");
   assert.ok(fixtureRequests.includes(search));
   assert.ok(!fixtureRequests.some(x=>x.includes("/i/api/graphql/")));
   // Follow transition: the author leaves the confirmed result list without a request.
@@ -47,8 +52,7 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   // Account switch and session state invalidation.
   await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
   await wait(async()=>{const n=await node("data-xrh-confirmed","1");return !n||attr(n,"hidden","");},"viewer fence");
-  const active=await evaluateExtension('chrome.storage.session.get(null).then(v=>Object.keys(v).filter(k=>k.startsWith("xrh.search.active.v1.")))');
-  assert.equal(active.length,0);
+  await wait(async()=>(await evaluateExtension('chrome.storage.session.get(null).then(v=>Object.keys(v).filter(k=>k.startsWith("xrh.search.active.v1.")))')).length===0,"session cleared");
  },{extensionPath,fixtureUrl:home,fixtureDocuments:{[search]:page}});
 });
 test("production build excludes unapproved search modules and retains permissions",{timeout:30000},()=>{

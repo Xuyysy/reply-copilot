@@ -9,8 +9,8 @@ const text=(doc,tag,value,cls)=>{const n=doc.createElement(tag);if(value!==undef
 export function mountSearchAssistant({win,api}){
  const doc=win.document,zh=!/^en\b/i.test(doc.documentElement.lang||win.navigator.language||"zh"),t=(a,b)=>zh?a:b;
  let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null;
- let active=null,activeRoute="",activeRev=0,stopFacts=null,result=null,resultSignature="",navigating=false,expiryTimer=null;
- function clearFacts(){stopFacts?.();stopFacts=null;active=null;result=null;resultSignature="";if(expiryTimer!==null)win.clearTimeout(expiryTimer);expiryTimer=null;}
+ let active=null,activeRoute="",activeRev=0,stopFacts=null,result=null,resultSignature="",navigating=false,expiryTimer=null,activeExpanded=null;
+ function clearFacts(){stopFacts?.();stopFacts=null;active=null;activeExpanded=null;result=null;resultSignature="";if(expiryTimer!==null)win.clearTimeout(expiryTimer);expiryTimer=null;}
  function renderResults(){
   const box=root?.querySelector(".confirmed");if(!box)return;
   box.replaceChildren();
@@ -33,8 +33,8 @@ export function mountSearchAssistant({win,api}){
   const owner=visibleViewerHandle(doc),href=win.location.href,key=href+"|"+(owner||"");
   if(key===activeRoute)return;activeRoute=key;const rev=++activeRev;clearFacts();renderResults();
   if(!owner)return;
-  try{const a=await getActiveSearch(api,owner);if(disposed||rev!==activeRev||!a||a.owner!==visibleViewerHandle(doc)||href!==win.location.href||!Number.isFinite(a.expiresAt)||Date.now()>=a.expiresAt)return;active=a;opened=true;
-   expiryTimer=win.setTimeout(()=>{clearFacts();renderResults();},Math.max(0,a.expiresAt-Date.now()));
+  try{const a=await getActiveSearch(api,owner);if(disposed||rev!==activeRev||!a||a.owner!==visibleViewerHandle(doc)||href!==win.location.href||!Number.isFinite(a.expiresAt)||Date.now()>=a.expiresAt)return;active=a;opened=true;activeExpanded=true;
+   expiryTimer=win.setTimeout(()=>{clearFacts();render();},Math.max(0,a.expiresAt-Date.now()));
    render();
    stopFacts=subscribeInsightFacts(win,packet=>{
     if(!active||Date.now()>=active.expiresAt||!packet||packet.owner!==active.owner||packet.href!==win.location.href||visibleViewerHandle(doc)!==active.owner){result=null;resultSignature="";renderResults();return;}
@@ -69,8 +69,15 @@ export function mountSearchAssistant({win,api}){
  function render(){
   if(!root||disposed)return;setTheme();root.replaceChildren(text(doc,"style",STYLE));if(!config)return;
   if(!wide){const trigger=button(t("搜索助手","Search assistant"),()=>{opened=!opened;render();place();},"small");trigger.dataset.xrhAction="trigger";trigger.setAttribute("aria-expanded",String(opened));root.append(trigger);if(!opened)return;}
-  const panel=text(doc,"section",undefined,wide?"panel":"panel popup");const title=row("row spread");title.append(text(doc,"strong",t("搜索助手","Search assistant")),button(wide?(config.collapsed?"＋":"−"):"×",()=>wide?void change({kind:"prefs",collapsed:!config.collapsed}):(opened=false,render()),"toggle"));panel.append(title);root.append(panel);
-  if(wide&&config.collapsed&&!active)return;
+  const collapsed=active&&activeExpanded!==null?!activeExpanded:config.collapsed;
+  const panel=text(doc,"section",undefined,wide?"panel":"panel popup");const title=row("row spread");
+  const toggle=button(wide?(collapsed?"＋":"−"):"×",()=>{
+   if(!wide){opened=false;render();return;}
+   if(active){activeExpanded=collapsed;render();}
+   void change({kind:"prefs",collapsed:!collapsed});
+  },"toggle");toggle.dataset.xrhAction="collapse";toggle.setAttribute("aria-label",wide?t(collapsed?"展开搜索助手":"折叠搜索助手",collapsed?"Expand search assistant":"Collapse search assistant"):t("关闭搜索助手","Close search assistant"));toggle.setAttribute("aria-expanded",String(wide?!collapsed:opened));
+  title.append(text(doc,"strong",t("搜索助手","Search assistant")),toggle);panel.append(title);root.append(panel);
+  if(wide&&collapsed)return;
   if(error)panel.append(text(doc,"div",error,"error"));
   const confirmed=text(doc,"div",undefined,"list confirmed");confirmed.dataset.xrhConfirmed="1";panel.append(confirmed);renderResults();
   if(editing){
@@ -83,6 +90,7 @@ export function mountSearchAssistant({win,api}){
    select(t("排序","Sort"),"sort",[["latest",t("最新","Latest")],["top",t("热门","Top")]],f);
    select(t("关注关系","Relationship"),"relationship",RELATIONS.map((v,i)=>[v,[t("不限","Any"),t("我尚未关注","Not following"),t("关注我但我未关注","Follows me, not followed"),t("我已关注","Following"),t("互关","Mutual")][i]]),f);
    f.append(text(doc,"div",buildQuery(editing.filters),"preview"));
+   f.append(button(t("复制搜索语句","Copy query"),()=>{const q=buildQuery(editing.filters);if(!q)return;void win.navigator.clipboard.writeText(q).then(()=>{error=t("已复制搜索语句","Query copied");render();},()=>{error=t("复制失败，可手动选择语句","Copy failed; select the query manually");render();});},"small"));
    f.append(button(t("搜索","Search"),()=>navigate(editing.filters),"primary"));
    f.append(button(t("保存个人模块","Save preset"),()=>{const e=editing;if(!e.name.trim()){error=t("请输入模块名称","Enter a name");render();return;}editing=null;void change({kind:"save",item:{id:e.id||win.crypto.randomUUID(),name:e.name,filters:e.filters}});}));
    f.append(button(t("取消","Cancel"),()=>{editing=null;error="";render();}));panel.append(f);place();return;
@@ -106,7 +114,8 @@ export function mountSearchAssistant({win,api}){
  function scan(){
   if(disposed||!config||!doc.body)return;
   // Avoid new DOM/layout work during reply composition.
-  if(doc.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"],[role="dialog"] [data-media-upload-dropzone] form'))return;
+  if(win.location.pathname==="/compose/post"||doc.querySelector('[role="dialog"] [data-testid="tweetTextarea_0"],[role="dialog"] [data-media-upload-dropzone] form,[role="dialog"] [contenteditable="true"][role="textbox"]')){if(host&&!host.hidden)host.hidden=true;return;}
+  if(host?.hidden)host.hidden=false;
   void syncActive();
   const side=doc.querySelector('[data-testid="sidebarColumn"]');
   const inputs=[...doc.querySelectorAll(INPUT)].filter(visible);
@@ -121,8 +130,21 @@ export function mountSearchAssistant({win,api}){
   }else place();
  }
  function schedule(){if(disposed||timer!==null)return;timer=win.setTimeout(()=>{timer=null;try{scan();}catch{}},150);}
- observer=new win.MutationObserver(records=>{if(records.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !host?.contains(n)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x===host));}))schedule();});observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["href","hidden","aria-hidden","inert","data-testid"]});
- const stopWatch=watchConfig(api,()=>{if(!running)void refresh();});win.addEventListener("resize",schedule);win.addEventListener("scroll",schedule,{passive:true,capture:true});win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
- const escape=e=>{if(e.key==="Escape"&&!wide&&opened){opened=false;render();}};doc.addEventListener("keydown",escape);void refresh();
- return()=>{disposed=true;revision++;activeRev++;clearFacts();observer.disconnect();stopWatch();if(timer!==null)win.clearTimeout(timer);win.removeEventListener("resize",schedule);win.removeEventListener("scroll",schedule,true);win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);doc.removeEventListener("keydown",escape);host?.remove();};
+ // Ignore churn inside individual native posts when our anchor is intact;
+ // the existing insights runtime owns all per-post observations.
+ observer=new win.MutationObserver(records=>{
+  if(!host?.isConnected||!anchor?.isConnected){schedule();return;}
+  if(records.some(r=>{
+   const n=r.target.nodeType===1?r.target:r.target.parentElement;
+   if(!n||host.contains(n))return false;
+   const nodes=r.type==="childList"?[...r.addedNodes,...r.removedNodes]:[];
+   if(nodes.length&&nodes.every(x=>x===host))return false;
+   if(n===anchor||n.contains(anchor)||anchor.contains(n))return true;
+   if(n.closest('article,[data-testid="cellInnerDiv"]')&&!n.closest('[role="dialog"]'))return false;
+   return true;
+  }))schedule();
+ });observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["href","hidden","aria-hidden","inert","data-testid"]});
+ const stopWatch=watchConfig(api,()=>{if(!running)void refresh();});win.addEventListener("resize",schedule);const scroll=()=>{if(!wide&&host?.isConnected&&!host.hidden)schedule();};win.addEventListener("scroll",scroll,{passive:true,capture:true});win.addEventListener("popstate",schedule);win.navigation?.addEventListener("currententrychange",schedule);
+ const escape=e=>{if(e.key==="Escape"&&!wide&&opened){opened=false;render();}};const outside=e=>{if(!wide&&opened&&host&&!e.composedPath().includes(host)){opened=false;render();}};doc.addEventListener("keydown",escape);doc.addEventListener("pointerdown",outside,true);void refresh();
+ return()=>{disposed=true;revision++;activeRev++;clearFacts();observer.disconnect();stopWatch();if(timer!==null)win.clearTimeout(timer);win.removeEventListener("resize",schedule);win.removeEventListener("scroll",scroll,true);win.removeEventListener("popstate",schedule);win.navigation?.removeEventListener("currententrychange",schedule);doc.removeEventListener("keydown",escape);doc.removeEventListener("pointerdown",outside,true);host?.remove();};
 }
