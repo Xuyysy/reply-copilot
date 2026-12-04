@@ -51,7 +51,7 @@ if (packagedChannel) {
     manifest.background.service_worker = "staging/service-worker.js";
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
     manifest.content_scripts[0].js.push("staging/search-assistant/bootstrap.js");
-    manifest.web_accessible_resources.push({resources:["runtime.js","core.js","preferences.js"].map(name=>"staging/search-assistant/"+name),matches:["https://x.com/*","https://twitter.com/*"]});
+    manifest.web_accessible_resources.push({resources:["runtime.js","core.js","preferences.js","results.js"].map(name=>"staging/search-assistant/"+name),matches:["https://x.com/*","https://twitter.com/*"]});
   }
   const insightsDir=channel==="staging"?"staging/insights":"insights";
   manifest.content_scripts[0].js.push(insightsDir+"/bootstrap.js");

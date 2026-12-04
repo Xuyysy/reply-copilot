@@ -1,13 +1,31 @@
-import {normalizeConfig,ORIGINS} from "./core.js";
+import {normalizeConfig,normalizeFilters,buildQuery,searchUrl,ORIGINS} from "./core.js";
 const KEY="xrh.search-assistant.v1",GET="XRH_SEARCH_GET_V1",CHANGE="XRH_SEARCH_CHANGE_V1",UPDATE="XRH_SEARCH_UPDATE_V1";
 export function registerSearchPreferences(api){
  let queue=Promise.resolve();
+ const activeKey=tab=>"xrh.search.active.v1."+tab;
+ const validOwner=v=>typeof v==="string"&&/^[a-z0-9_]{1,15}$/.test(v);
+ const activeTypes=["XRH_SEARCH_START_V1","XRH_SEARCH_ACTIVE_V1"];
  const read=async()=>normalizeConfig((await api.storage.local.get(KEY))[KEY]);
  const listener=(m,s,reply)=>{
-  if(![GET,UPDATE].includes(m?.type))return false;
+  if(![GET,UPDATE,...activeTypes].includes(m?.type))return false;
   let origin;try{origin=new URL(s.url).origin;}catch{}
   if(s?.id!==api.runtime.id||s.frameId!==0||!Number.isInteger(s.tab?.id)||!ORIGINS.has(origin)){reply({ok:false});return false;}
   const job=async()=>{
+   const key=activeKey(s.tab.id);
+   if(m.type==="XRH_SEARCH_START_V1"){
+    const f=normalizeFilters(m.filters),url=searchUrl(f,origin);
+    if(f.relationship!=="all"){
+     if(!validOwner(m.owner))throw Error("Viewer unknown");
+     await api.storage.session.set({[key]:{owner:m.owner,origin,query:buildQuery(f),filters:f,at:Date.now()}});
+    }else await api.storage.session.remove(key);
+    reply({ok:true,url});return;
+   }
+   if(m.type==="XRH_SEARCH_ACTIVE_V1"){
+    const v=(await api.storage.session.get(key))[key];let active=null;
+    const u=new URL(s.url);
+    if(v&&validOwner(m.owner)&&v.owner===m.owner&&v.origin===origin&&Date.now()-v.at<=1800000&&u.pathname==="/search"&&u.searchParams.get("q")===v.query&&((u.searchParams.get("f")==="live")===(v.filters.sort==="latest")))active={owner:v.owner,query:v.query,filters:normalizeFilters(v.filters)};
+    reply({ok:true,active});return;
+   }
    let config=await read();
    if(m.type===UPDATE){
     const a=m.action;
@@ -28,9 +46,14 @@ export function registerSearchPreferences(api){
   queue=queue.then(job).catch(()=>reply({ok:false}));return true;
  };
  const changes=(c,area)=>{if(area==="local"&&Object.hasOwn(c,KEY))void api.tabs.query({}).then(ts=>Promise.allSettled(ts.filter(t=>Number.isInteger(t.id)).map(t=>api.tabs.sendMessage(t.id,{type:CHANGE},{frameId:0})))).catch(()=>{});};
+ const removed=tab=>{void api.storage.session.remove(activeKey(tab)).catch(()=>{});};
+ api.tabs.onRemoved.addListener(removed);
  api.runtime.onMessage.addListener(listener);api.storage.onChanged.addListener(changes);
- return ()=>{api.runtime.onMessage.removeListener(listener);api.storage.onChanged.removeListener(changes);};
+ return ()=>{api.runtime.onMessage.removeListener(listener);api.storage.onChanged.removeListener(changes);api.tabs.onRemoved.removeListener(removed);};
 }
 export async function getConfig(api){const r=await api.runtime.sendMessage({type:GET});if(!r?.ok)throw Error("Preferences unavailable");return normalizeConfig(r.config);}
 export async function updateConfig(api,action){const r=await api.runtime.sendMessage({type:UPDATE,action});if(!r?.ok)throw Error("Preferences unavailable");return normalizeConfig(r.config);}
 export function watchConfig(api,callback){const fn=(m,s)=>{if(m?.type===CHANGE&&s.id===api.runtime.id&&!s.tab)callback();};api.runtime.onMessage.addListener(fn);return()=>api.runtime.onMessage.removeListener(fn);}
+
+export async function startSearch(api,filters,owner){const r=await api.runtime.sendMessage({type:"XRH_SEARCH_START_V1",filters,owner});if(!r?.ok||typeof r.url!=="string")throw Error("Search unavailable");return r.url;}
+export async function getActiveSearch(api,owner){const r=await api.runtime.sendMessage({type:"XRH_SEARCH_ACTIVE_V1",owner});return r?.ok?r.active:null;}

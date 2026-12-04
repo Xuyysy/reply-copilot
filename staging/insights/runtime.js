@@ -46,11 +46,18 @@ function postFacts(article,now){
  let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
  return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a,button[data-engagement-action="like"]')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a,button[data-engagement-action="retweet"]')),bookmarks:get("bookmark","bookmark"),createdAt,now};
 }
+// Optional isolated-world consumer. No page messages, storage or network calls.
+const factConsumers=new WeakMap();
+export function subscribeInsightFacts(win,fn){
+ const set=factConsumers.get(win)??new Set();set.add(fn);factConsumers.set(win,set);
+ return ()=>{set.delete(fn);if(!set.size)factConsumers.delete(win);};
+}
+function emitFacts(win,value){for(const fn of factConsumers.get(win)??[]){try{fn(value);}catch{}}}
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
  const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline();
  function report(value){try{onStatus(value);}catch{}}
- function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();page.clear();}
+ function clear(){if(factConsumers.has(win))emitFacts(win,null);tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -181,8 +188,10 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    if(identity?.statusId)postIds.push(identity.statusId);
   }
   page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
+  const factRows=factConsumers.has(win)&&win.location.pathname==="/search"&&settings.relationships?[]:null;
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
+   if(factRows&&s.surface.matches("article"))factRows.push({surface:s.surface,name:s.name,handle:s.handle,following:r.following,followsYou:r.followsYou});
    const account=settings.accounts?{...accounts.get(s.handle)}:null;
    if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);
@@ -192,6 +201,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const detail=[relationIntroduction(symbol)||relation,data,post?.detail??""].filter(Boolean).join("\n");
    mark(s.name,s.name,s.surface,short|| (data?"资料":""),detail,live,symbol,post?.signal??"",post?.hotKind??null);
   }
+  if(factConsumers.has(win))emitFacts(win,factRows?{owner,href,rows:factRows}:null);
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
   for(const [article,observed] of posts){
