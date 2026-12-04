@@ -4,3 +4,6 @@ registerMomentumTesting({momentum, momentumView, accountStates, accountClient});
 
 import {registerInsightsPreferences} from "./insights/preferences.js";
 registerInsightsPreferences(chrome);
+
+import {registerSearchPreferences} from "./search-assistant/preferences.js";
+registerSearchPreferences(chrome);
