@@ -10,6 +10,7 @@
     "build:pages:staging": "npm --prefix web run build:staging",
     "deploy:pages:staging": "node scripts/deploy-staging-pages.mjs",
     "build:production": "node scripts/build.js production",
-    "test:browser:extension": "node tests/extension-browser-smoke.mjs"
+    "test:browser:extension": "node tests/extension-browser-smoke.mjs",
+    "test:search:fast": "node --test tests/search-assistant-core.test.mjs tests/search-assistant-preferences.test.mjs tests/search-assistant-results.test.mjs tests/extension-test-lab-infrastructure.test.js"
   }
 }
