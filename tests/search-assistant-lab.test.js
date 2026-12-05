@@ -40,7 +40,7 @@ test("Test Lab: packed search assistant responsive matrix, theme, clipped sideba
   assert.ok(!ctx.fixtureRequests.some(x=>x.includes("/i/api/graphql/")));
  });
 });
-test("Test Lab: packed personal searches create, edit, reorder, reload and execute",{timeout:120000},async()=>{
+test("Test Lab: packed personal searches CRUD, independent languages, failed save retry and execute",{timeout:120000},async()=>{
  build();const target=searchUrl({keywords:"agent tools"});
  await runLabCase("search-personal-workflow",wrap({fixtureDocuments:{[target]:fixture()}}),async ctx=>{
   const {call,evaluate,evaluateExtension,capture}=ctx,d=labDriver(ctx);await call("Page.bringToFront");await call("DOM.enable");
@@ -54,6 +54,47 @@ test("Test Lab: packed personal searches create, edit, reorder, reload and execu
   await d.wait(()=>d.node("data-xrh-saved","up:"+id),"move enabled");await d.click("data-xrh-saved","up:"+id);await d.wait(async()=>(await saved())[0]?.id===id,"reordered");
   await call("Page.reload");await d.wait(()=>d.node("data-xrh-saved","run:"+id),"reload retains template");
   await capture("saved-and-reloaded",{saved:(await saved()).map(p=>({name:p.name,filters:p.filters})),...await d.panelGeometry()});
+  // Exercise native select change inside the closed shadow root; the real
+  // browser handles the settings event, while CDP drives physical buttons.
+  async function choose(key,value){
+   const n=await d.wait(()=>d.node("data-xrh-preference",key),"preference "+key);
+   const {result:{object}}=await call("DOM.resolveNode",{backendNodeId:n.backendNodeId});
+   try{const result=await call("Runtime.callFunctionOn",{objectId:object.objectId,functionDeclaration:"function(v){this.value=v;this.dispatchEvent(new Event('change',{bubbles:true}));return this.value;}",arguments:[{value}],returnByValue:true});assert.equal(result.result.result.value,value);}
+   finally{await call("Runtime.releaseObject",{objectId:object.objectId});}
+  }
+  const prefs=()=>evaluateExtension('chrome.storage.local.get('+JSON.stringify(key)+').then(v=>v['+JSON.stringify(key)+'])');
+  await d.click("data-xrh-action","settings");await choose("ui-language","en");
+  await d.wait(async()=>{const n=await d.node("data-xrh-preset","new-blue");return n?.attributes?.includes("Discover new blue checks");},"English interface");
+  assert.equal((await prefs()).language,"zh");
+  await choose("post-language","en");
+  await d.wait(async()=>(await prefs())?.language==="en","post language persisted");
+  await choose("ui-language","zh");
+  await d.wait(async()=>{const n=await d.node("data-xrh-preset","new-blue");return n?.attributes?.includes("发现新蓝 V");},"Chinese interface independent of post language");
+  assert.equal((await prefs()).language,"en");
+  await d.click("data-xrh-action","settings");
+  // Real capacity rejection: seed only disposable fixture storage, preserve
+  // the user's draft on failed save, free capacity, then retry the same ID.
+  const initial=await prefs(),full={...initial,saved:[...initial.saved,...Array.from({length:48},(_,i)=>({id:"fixture-"+i,name:"Fixture "+i,filters:{keywords:"fixture"}}))]};
+  await evaluateExtension('chrome.storage.local.set('+JSON.stringify({[key]:full})+').then(()=>true)');
+  await d.wait(()=>d.node("data-xrh-saved","run:fixture-47"),"capacity fixture loaded");
+  await d.click("data-xrh-action","new");await d.fill("data-xrh-field","name","Retry draft");await d.fill("data-xrh-field","keywords","retry query");await d.click("data-xrh-action","save");
+  await d.wait(()=>d.node("data-xrh-status","1"),"capacity feedback");
+  const draft=await d.node("data-xrh-field","name");assert.ok(draft);
+  const draftRef=(await call("DOM.resolveNode",{backendNodeId:draft.backendNodeId})).result.object.objectId;
+  try{const v=await call("Runtime.callFunctionOn",{objectId:draftRef,functionDeclaration:"function(){return this.value}",returnByValue:true});assert.equal(v.result.result.value,"Retry draft");}finally{await call("Runtime.releaseObject",{objectId:draftRef});}
+  assert.equal((await saved()).length,50);
+  await evaluateExtension('chrome.storage.local.set('+JSON.stringify({[key]:initial})+').then(()=>true)');
+  await d.wait(async()=>(await saved()).length===2,"fixture capacity released");
+  await d.click("data-xrh-action","save");
+  const retried=await d.wait(async()=>{const a=await saved();return a.length===3&&a.at(-1).name==="Retry draft"?a.at(-1):null;},"retry preserved draft");
+  await d.wait(()=>d.node("data-xrh-saved","delete:"+retried.id),"delete ready");
+  await d.click("data-xrh-saved","delete:"+retried.id);await d.click("data-xrh-saved","cancel-delete:"+retried.id);
+  assert.equal((await saved()).length,3);
+  await d.click("data-xrh-saved","delete:"+retried.id);await d.click("data-xrh-saved","confirm-delete:"+retried.id);
+  await d.wait(async()=>(await saved()).length===2,"delete persisted");
+  await call("Page.reload");await d.wait(()=>d.node("data-xrh-saved","run:"+id),"saved settings survive reload");
+  assert.equal((await prefs()).uiLanguage,"zh");assert.equal((await prefs()).language,"en");
+  assert.equal(await d.node("data-xrh-saved","run:"+retried.id),null);
   await d.click("data-xrh-saved","run:"+id);
   await d.wait(()=>evaluate("location.href==="+JSON.stringify(target)),"execute exact saved search");
   await capture("native-query",{query:new URL(target).searchParams.get("q")});

@@ -13,7 +13,7 @@ const LANG_LABELS={all:["不限","Any"],zh:["中文","Chinese"],en:["英文","En
 const text=(doc,tag,value,cls)=>{const n=doc.createElement(tag);if(value!==undefined)n.textContent=value;if(cls)n.className=cls;return n;};
 export function mountSearchAssistant({win,api}){
  const doc=win.document;let zh=true;const t=(a,b)=>zh?a:b;
- let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null,refreshPending=false,slot=null,sideAnchor=null,settingsOpen=false,resizeObserver=null,themeObserver=null,themeKey="";
+ let config=null,disposed=false,host=null,root=null,anchor=null,wide=false,opened=false,editing=null,timer=null,revision=0,error="",running=false,observer=null,refreshPending=false,slot=null,sideAnchor=null,settingsOpen=false,resizeObserver=null,themeObserver=null,themeKey="",deleting=null;
  let active=null,activeRoute="",activeRev=0,stopFacts=null,result=null,resultSignature="",navigating=false,expiryTimer=null,activeExpanded=null;
  function clearFacts(){stopFacts?.();stopFacts=null;active=null;activeExpanded=null;result=null;resultSignature="";if(expiryTimer!==null)win.clearTimeout(expiryTimer);expiryTimer=null;}
  function renderResults(){
@@ -65,9 +65,10 @@ export function mountSearchAssistant({win,api}){
  }
  async function change(action){
   if(running||disposed)return false;running=true;const r=++revision;
+  const panel=root?.querySelector("[data-xrh-panel]");if(panel)panel.inert=true;
   let ok=false;
   try{const c=await updateConfig(api,action);if(!disposed&&r===revision){config=c;error="";ok=true;}}
-  catch{if(!disposed)error=t("保存失败，请重试","Save failed; retry");}
+  catch(e){if(!disposed){error=e?.code==="limit"?t("个人模块已达 50 个上限，请删除一个后重试","50 preset limit reached; delete one and retry"):e?.code==="conflict"?t("模块已被修改或删除，请取消后重新打开","Preset changed or deleted; cancel and reopen"):e?.code==="invalid"?t("搜索条件无效，请检查后重试","Invalid search conditions; review and retry"):t("保存失败，请重试","Save failed; retry");}}
   finally{running=false;if(!disposed){render();if(refreshPending){refreshPending=false;void refresh();}}}
   return ok;
  }
@@ -83,7 +84,7 @@ export function mountSearchAssistant({win,api}){
   }catch{error=t("搜索条件无效或账号身份未知","Invalid search or unknown viewer");render();}
   finally{navigating=false;}
  }
- function edit(p){editing={id:p?.id||null,name:p?.name||"",filters:normalizeFilters(p?.filters||{...DEFAULT_FILTERS,blue:config.blue,language:config.language})};render();}
+ function edit(p){if(running)return;error="";deleting=null;editing={id:p?.id||null,mode:p?.id?"edit":"create",name:p?.name||"",filters:normalizeFilters(p?.filters||{...DEFAULT_FILTERS,blue:config.blue,language:config.language})};render();}
  function select(label,key,opts,parent){const l=text(doc,"label",label),s=doc.createElement("select");for(const [v,n] of opts){const o=text(doc,"option",n);o.value=String(v);s.append(o);}s.dataset.xrhField=key;s.value=String(editing.filters[key]);s.addEventListener("change",()=>{editing.filters[key]=typeof editing.filters[key]==="number"?Number(s.value):s.value;preview();});l.append(s);parent.append(l);}
  function field(label,key,parent,type="text"){const l=text(doc,"label",label),n=doc.createElement("input");n.type=type;n.dataset.xrhField=key;n.value=editing.filters[key];if(type==="number"){n.min="0";n.max="100000000";n.step="1";}n.addEventListener("input",()=>{editing.filters[key]=type==="number"?Number(n.value):n.value;preview();});l.append(n);parent.append(l);}
  function check(label,key,parent){const l=row(),n=doc.createElement("input");n.type="checkbox";n.dataset.xrhField=key;n.checked=editing.filters[key];n.addEventListener("change",()=>{editing.filters[key]=n.checked;preview();});const w=text(doc,"label",label);w.prepend(n);l.append(w);parent.append(l);}
@@ -92,7 +93,7 @@ export function mountSearchAssistant({win,api}){
   if(!root||disposed)return;zh=config?.uiLanguage!=="en";setTheme();root.replaceChildren(text(doc,"style",STYLE));if(!config)return;
   if(!wide){const trigger=button(t("搜索助手","Search assistant"),()=>{opened=!opened;render();place();},"trigger");trigger.prepend(glyph(doc,"search"));trigger.dataset.xrhAction="trigger";trigger.setAttribute("aria-expanded",String(opened));root.append(trigger);if(!opened){place();return;}}
   const collapsed=active&&activeExpanded!==null?!activeExpanded:config.collapsed;
-  const panel=text(doc,"section",undefined,wide?"panel":"panel popup");panel.dataset.xrhPanel="1";const title=row("row spread panel-head");
+  const panel=text(doc,"section",undefined,wide?"panel":"panel popup");panel.dataset.xrhPanel="1";panel.inert=running;const title=row("row spread panel-head");
   const toggle=iconButton(wide?(collapsed?"down":"up"):"close",t("折叠或关闭","Collapse or close"),()=>{
    if(!wide){opened=false;render();return;}
    if(running)return;
@@ -103,11 +104,11 @@ export function mountSearchAssistant({win,api}){
     if(!ok&&!disposed&&active===session){activeExpanded=before;render();}
    });
   },"toggle");toggle.dataset.xrhAction="collapse";toggle.setAttribute("aria-label",wide?t(collapsed?"展开搜索助手":"折叠搜索助手",collapsed?"Expand search assistant":"Collapse search assistant"):t("关闭搜索助手","Close search assistant"));toggle.setAttribute("aria-expanded",String(wide?!collapsed:opened));
-  const heading=row();heading.append(glyph(doc,"search"),text(doc,"strong",t("搜索助手","Search assistant")));const actions=row();actions.append(iconButton("settings",t("搜索设置","Search settings"),()=>{settingsOpen=!settingsOpen;render();}),toggle);title.append(heading,actions);panel.append(title);root.append(panel);
+  const heading=row();heading.append(glyph(doc,"search"),text(doc,"strong",t("搜索助手","Search assistant")));const actions=row();const settingsButton=iconButton("settings",t("搜索设置","Search settings"),()=>{settingsOpen=!settingsOpen;render();});settingsButton.dataset.xrhAction="settings";actions.append(settingsButton,toggle);title.append(heading,actions);panel.append(title);root.append(panel);
   if(wide&&collapsed)return;
   const body=row("body");panel.append(body);
-  if(error)body.append(text(doc,"div",error,"error"));
-  if(settingsOpen){const settings=row("row spread settings");settings.append(text(doc,"span",t("界面语言","Interface language")));const s=doc.createElement("select");for(const [v,n] of [["zh","中文"],["en","English"]]){const o=text(doc,"option",n);o.value=v;s.append(o);}s.value=config.uiLanguage;s.setAttribute("aria-label",t("界面语言","Interface language"));s.addEventListener("change",()=>void change({kind:"prefs",uiLanguage:s.value}));settings.append(s);body.append(settings);}
+  if(error){const status=text(doc,"div",error,"error");status.setAttribute("role","status");status.dataset.xrhStatus="1";body.append(status);}
+  if(settingsOpen){const settings=row("row spread settings");settings.append(text(doc,"span",t("界面语言","Interface language")));const s=doc.createElement("select");for(const [v,n] of [["zh","中文"],["en","English"]]){const o=text(doc,"option",n);o.value=v;s.append(o);}s.value=config.uiLanguage;s.dataset.xrhPreference="ui-language";s.setAttribute("aria-label",t("界面语言","Interface language"));s.addEventListener("change",()=>void change({kind:"prefs",uiLanguage:s.value}));settings.append(s);body.append(settings);}
   const confirmed=text(doc,"div",undefined,"list confirmed");confirmed.dataset.xrhConfirmed="1";body.append(confirmed);renderResults();
   if(editing){
    const f=text(doc,"div",undefined,"fields"),name=doc.createElement("input");name.dataset.xrhField="name";name.setAttribute("aria-label",t("模块名称","Preset name"));name.placeholder=t("模块名称","Preset name");name.value=editing.name;name.maxLength=48;name.addEventListener("input",()=>{editing.name=name.value;});f.append(name);
@@ -129,12 +130,12 @@ export function mountSearchAssistant({win,api}){
     // committing a different version from the one the user clicked Save on.
     e.id=e.id||win.crypto.randomUUID();
     for(const n of f.querySelectorAll("button,input,select"))n.disabled=true;
-    const ok=await change({kind:"save",item:{id:e.id,name:e.name,filters:{...e.filters}}});
+    const ok=await change({kind:"save",mode:e.mode,item:{id:e.id,name:e.name,filters:{...e.filters}}});
     if(ok&&!disposed&&editing===e){editing=null;render();}
    },"primary");save.dataset.xrhAction="save";f.append(save);
    f.append(button(t("取消","Cancel"),()=>{editing=null;error="";render();}));body.append(f);place();return;
   }
-  const opts=row("row spread toolbar"),blue=doc.createElement("input");blue.type="checkbox";blue.checked=config.blue;blue.addEventListener("change",()=>void change({kind:"prefs",blue:blue.checked}));const bl=text(doc,"label",t("仅蓝 V","Blue only"));bl.prepend(blue);const lang=doc.createElement("select");lang.setAttribute("aria-label",t("帖子语言","Post language"));for(const v of LANGS){const o=text(doc,"option",langLabel(v));o.value=v;lang.append(o);}lang.value=config.language;lang.addEventListener("change",()=>void change({kind:"prefs",language:lang.value}));opts.append(bl,lang);body.append(opts);
+  const opts=row("row spread toolbar"),blue=doc.createElement("input");blue.type="checkbox";blue.checked=config.blue;blue.addEventListener("change",()=>void change({kind:"prefs",blue:blue.checked}));const bl=text(doc,"label",t("仅蓝 V","Blue only"));bl.prepend(blue);const lang=doc.createElement("select");lang.dataset.xrhPreference="post-language";lang.setAttribute("aria-label",t("帖子语言","Post language"));for(const v of LANGS){const o=text(doc,"option",langLabel(v));o.value=v;lang.append(o);}lang.value=config.language;lang.addEventListener("change",()=>void change({kind:"prefs",language:lang.value}));opts.append(bl,lang);body.append(opts);
   const cards=row("grid");PRESETS.forEach((p,i)=>{
    const filters={...p.filters,blue:p.id==="new-blue"?true:config.blue,language:config.language},meta=META[i];
    const tile=row("tile"+(i===0?" accent":""));
@@ -146,10 +147,11 @@ export function mountSearchAssistant({win,api}){
   if(!config.saved.length)saved.append(text(doc,"span",t("保存常用条件，一键再次搜索","Save your favorite search filters"),"empty"));
   for(const [index,p] of config.saved.entries()){
    const item=row();item.dataset.xrhSavedRow=p.id;
-   const run=button(p.name,()=>navigate(p.filters),"item"),editBtn=iconButton("edit",t("编辑","Edit"),()=>edit(p)),up=button("↑",()=>void change({kind:"move",id:p.id,direction:-1}),"small"),down=button("↓",()=>void change({kind:"move",id:p.id,direction:1}),"small"),del=button("×",()=>{if(win.confirm(t("删除此模块？","Delete this preset?")))void change({kind:"delete",id:p.id});},"small");
+   const run=button(p.name,()=>navigate(p.filters),"item"),editBtn=iconButton("edit",t("编辑","Edit"),()=>edit(p)),up=button("↑",()=>void change({kind:"move",id:p.id,direction:-1}),"small"),down=button("↓",()=>void change({kind:"move",id:p.id,direction:1}),"small"),del=button("×",()=>{deleting=p.id;error="";render();},"small");
    for(const [n,action,label] of [[run,"run",p.name],[editBtn,"edit",t("编辑","Edit")],[up,"up",t("上移","Move up")],[down,"down",t("下移","Move down")],[del,"delete",t("删除","Delete")]]){n.dataset.xrhSaved=action+":"+p.id;n.setAttribute("aria-label",label);}
    up.disabled=index===0;down.disabled=index===config.saved.length-1;
    item.append(run,editBtn,up,down,del);saved.append(item);
+   if(deleting===p.id){const confirmRow=row("row spread");const label=text(doc,"span",t("删除此模块？","Delete this preset?"),"sub");const yes=button(t("删除","Delete"),async()=>{if(await change({kind:"delete",id:p.id})){deleting=null;render();}},"small"),no=button(t("取消","Cancel"),()=>{deleting=null;render();},"small");yes.dataset.xrhSaved="confirm-delete:"+p.id;no.dataset.xrhSaved="cancel-delete:"+p.id;confirmRow.append(label,yes,no);saved.append(confirmRow);}
   }body.append(saved);body.append(button(t("自定义高级搜索","Advanced search"),()=>edit(),"link-button"));place();
  }
  // Insert in normal flow only. X uses translated/sticky/fixed containers
