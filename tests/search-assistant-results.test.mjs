@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize} from "../staging/search-assistant/results.js";
+import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
 function fixture(handle,blue,following,id="1"){
  const badge={closest:s=>s==="article"?surface:null,getAttribute:k=>k==="fill"?blue:null,style:{},querySelector:()=>null,querySelectorAll:()=>[]};
  const name={isConnected:true,querySelectorAll:()=>blue?[badge]:[]};
@@ -7,3 +7,23 @@ function fixture(handle,blue,following,id="1"){
 }
 test("only explicit owned blue badge is confirmed; absence is unknown",()=>{const a=fixture("alice","#1d9bf0",false);assert.equal(nativeBlue(a.name,a.surface),true);const b=fixture("bob",null,false);assert.equal(nativeBlue(b.name,b.surface),null);});
 test("strict candidates require canonical author and explicit not-following, deduplicate",()=>{globalThis.ZaneReplyCopilotContent={postExtractor:{postIdentity:s=>s.identity}};try{const rows=[fixture("alice","#1d9bf0",false),fixture("alice","#1d9bf0",false,"2"),fixture("bob","#1d9bf0",true),fixture("carol","#1d9bf0",null),fixture("dave",null,false),fixture("viewer","#1d9bf0",false),fixture("eve","#1d9bf0",false)];rows[6].surface.identity.sourceUrl="https://x.com/other/status/1";const r=summarize(rows,{blue:true,relationship:"not-following"},"viewer");assert.deepEqual(r.matches.map(x=>x.handle),["alice"]);assert.equal(r.unknown,2);assert.equal(r.excluded,2);assert.equal(r.total,5);}finally{delete globalThis.ZaneReplyCopilotContent;}});
+
+test("current native relationship evidence rejects missing and contradictory observations",()=>{
+ assert.deepEqual(mergeSearchRelationship([{following:false,followsYou:null},{following:true,followsYou:true}]),{following:null,followsYou:true});
+ assert.deepEqual(mergeSearchRelationship([{following:null,followsYou:null,followingConflict:true},{following:false,followsYou:false}]),{following:null,followsYou:false});
+ assert.deepEqual(mergeSearchRelationship([{following:null,followsYou:null},{following:false,followsYou:null}]),{following:false,followsYou:null});
+ assert.deepEqual(mergeSearchRelationship([]),{following:null,followsYou:null});
+});
+test("non-blue and contradictory badge colors are not confirmed",()=>{
+ const gold=fixture("gold","#e2b719",false);assert.equal(nativeBlue(gold.name,gold.surface),false);
+ const blue=fixture("blue","#1d9bf0",false);assert.equal(nativeBlue(blue.name,blue.surface,{getComputedStyle:()=>({fill:"rgb(226,183,25)"})}),null);
+ assert.equal(nativeBlue(blue.name,blue.surface,{getComputedStyle:()=>({display:"none",fill:"#1d9bf0"})}),null);
+});
+test("unknown result reasons distinguish badge and relationship evidence; duplicates count once",()=>{
+ globalThis.ZaneReplyCopilotContent={postExtractor:{postIdentity:s=>s.identity}};
+ try{
+  const rows=[fixture("alice","#1d9bf0",null),fixture("bob",null,false),fixture("carol",null,null),fixture("dave","#1d9bf0",false),fixture("dave","#1d9bf0",true,"2")];
+  const r=summarize(rows,{blue:true,relationship:"not-following"},"viewer");
+  assert.equal(r.total,4);assert.equal(r.unknown,4);assert.equal(r.matches.length,0);assert.deepEqual(r.unknownReasons,{blue:2,relationship:2,conflict:1});
+ }finally{delete globalThis.ZaneReplyCopilotContent;}
+});

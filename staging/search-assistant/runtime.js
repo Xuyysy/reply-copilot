@@ -21,9 +21,12 @@ export function mountSearchAssistant({win,api}){
   box.replaceChildren();
   if(!active){box.hidden=true;return;}box.hidden=false;
   box.append(text(doc,"strong",active.filters.relationship==="not-following"?t("已确认：尚未关注","Confirmed: not following"):t("已确认的关系匹配","Confirmed relationship matches")));
-  if(!result){box.append(text(doc,"div",t("正在等待当前页面的可靠账号洞察…","Waiting for available account insights…"),"sub"));return;}
-  box.append(text(doc,"div",t("已确认 "+result.matches.length+" · 待确认 "+result.unknown+" · 排除 "+result.excluded,"Confirmed "+result.matches.length+" · Unknown "+result.unknown+" · Excluded "+result.excluded),"sub"));
-  box.append(text(doc,"div",t("仅列出当前已加载且证据明确的作者。原生结果保持不变。","Only loaded authors with confirmed evidence are listed. Native results are unchanged."),"sub"));
+  if(!result){box.append(text(doc,"div",t("等待当前页面的关系证据；若长期无结果，请检查账号洞察的关注关系设置。","Waiting for current relationship evidence; check account-insight relationship settings if this persists."),"sub"));return;}
+  const summary=text(doc,"div",t("已识别 "+result.total+" 位 · 确认 "+result.matches.length+" · 待确认 "+result.unknown+" · 排除 "+result.excluded,"Recognized "+result.total+" · Confirmed "+result.matches.length+" · Unknown "+result.unknown+" · Excluded "+result.excluded),"sub");
+  summary.dataset.xrhResultCounts=[result.matches.length,result.unknown,result.excluded,result.total].join(":");summary.setAttribute("role","status");box.append(summary);
+  box.append(text(doc,"div",t("只确认当前可见证据，不代表全量搜索。原生结果保持不变。","Only current visible evidence is confirmed; this is not the full search. Native results are unchanged."),"sub"));
+  if(result.unknown){const q=result.unknownReasons;box.append(text(doc,"div",t("待确认原因（可重叠）：认证 "+q.blue+" · 关系 "+q.relationship+" · 重复证据冲突 "+q.conflict,"Unknown reasons (may overlap): badge "+q.blue+" · relationship "+q.relationship+" · conflicting rows "+q.conflict),"sub"));}
+  if(!result.matches.length)box.append(text(doc,"div",result.total?t("当前没有可确认的匹配作者，可继续浏览原生结果。","No confirmed matches yet; continue browsing native results."):t("尚无可识别作者，请等待原生结果或继续浏览。","No recognizable authors yet; wait for native results or continue browsing."),"empty"));
   for(const item of result.matches.slice(0,20)){
    const b=button("@"+item.handle,()=>{
     const current=result?.matches.find(x=>x.handle===item.handle);
@@ -44,7 +47,7 @@ export function mountSearchAssistant({win,api}){
    stopFacts=subscribeInsightFacts(win,packet=>{
     if(!active||Date.now()>=active.expiresAt||!packet||packet.owner!==active.owner||packet.href!==win.location.href||visibleViewerHandle(doc)!==active.owner){result=null;resultSignature="";renderResults();return;}
     result=summarize(packet.rows,active.filters,active.owner,win);
-    const signature=JSON.stringify([result.matches.map(x=>[x.handle,x.id]),result.unknown,result.excluded]);
+    const signature=JSON.stringify([result.matches.map(x=>[x.handle,x.id]),result.unknown,result.excluded,result.total,result.unknownReasons]);
     if(signature!==resultSignature){resultSignature=signature;renderResults();}
    });renderResults();
   }catch{}

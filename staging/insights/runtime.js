@@ -1,7 +1,7 @@
 import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts} from "./presentation.js";
-import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
+import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,mergeSearchRelationship,formatRelationship,handleOf} from "./relationships.js";
 import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
 const blocked='[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."],[data-testid="UserDescription"]';
@@ -174,7 +174,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
     history.observe(facts);posts.set(article,{facts,metric});
   }}
   if(settings.accounts||settings.relationships){
-   for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[],fact=readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile});rows.push(fact);relations.set(s.handle,rows);const prior=priorSurfaces.get(s.surface);nextSurfaces.set(s.surface,{handle:s.handle,...fact});if(prior?.handle===s.handle&&typeof prior.following==="boolean"&&typeof fact.following==="boolean"&&prior.following!==fact.following){const c=changes.get(s.handle)??new Set();c.add(fact.following);changes.set(s.handle,c);}}
+   for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[],fact=readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile,includeConflicts:true});rows.push(fact);relations.set(s.handle,rows);const prior=priorSurfaces.get(s.surface);nextSurfaces.set(s.surface,{handle:s.handle,...fact});if(prior?.handle===s.handle&&typeof prior.following==="boolean"&&typeof fact.following==="boolean"&&prior.following!==fact.following){const c=changes.get(s.handle)??new Set();c.add(fact.following);changes.set(s.handle,c);}}
     if(settings.accounts){const a=profileData(s,now);if(Object.keys(a).length)accounts.set(s.handle,{...accounts.get(s.handle),...a,at:now});}}
   }
   // Native committed control transitions take precedence over stale timeline data, even after a hover card closes.
@@ -191,7 +191,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const factRows=factConsumers.has(win)&&win.location.pathname==="/search"&&settings.relationships?[]:null;
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
-   if(factRows&&s.surface.matches("article"))factRows.push({surface:s.surface,name:s.name,handle:s.handle,following:r.following,followsYou:r.followsYou});
+   if(factRows&&s.surface.matches("article"))factRows.push({surface:s.surface,name:s.name,handle:s.handle,...mergeSearchRelationship(relations.get(s.handle)??[])});
    const account=settings.accounts?{...accounts.get(s.handle)}:null;
    if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);

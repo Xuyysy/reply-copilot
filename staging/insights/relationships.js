@@ -20,7 +20,7 @@ const unfollow=new Set(["following","unfollow","已关注","正在关注","取�
 const indicatorFalse=new Set(["does not follow you","not following you","未关注你","没有关注你","未關注你","フォローされていません"]);
 const indicatorTrue=new Set(["follows you","关注了你","关注你","關注了你","關注你","フォローされています"]);
 const consensus=values=>values.size===1?[...values][0]:null;
-export function readRelationship(surface,handle,{list=null,profile=false}={}){
+export function readRelationship(surface,handle,{list=null,profile=false,includeConflicts=false}={}){
  const out=new Set(),incoming=new Set();
  if(typeof handle!=="string"||!/^\w{1,15}$/.test(handle))return {following:null,followsYou:null};
  for(const button of surface.querySelectorAll('button,[role="button"]')){
@@ -43,7 +43,8 @@ export function readRelationship(surface,handle,{list=null,profile=false}={}){
  }
  if(list==="following")out.add(true);
  if(list==="followers")incoming.add(true);
- return {following:consensus(out),followsYou:consensus(incoming)};
+ const facts={following:consensus(out),followsYou:consensus(incoming)};
+ return includeConflicts?{...facts,followingConflict:out.size>1,followsYouConflict:incoming.size>1}:facts;
 }
 function routeList(href,viewer){try{const m=new URL(href).pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/(following|followers)\/?$/);return m&&m[1].toLowerCase()===viewer?m[2]:null;}catch{return null;}}
 export function findSurfaces(doc,href,viewer){
@@ -76,6 +77,14 @@ export function findSurfaces(doc,href,viewer){
  return result;
 }
 export function mergeFacts(rows){const a=new Set(),b=new Set();for(const r of rows){if(r.following!==null)a.add(r.following);if(r.followsYou!==null)b.add(r.followsYou);}return {following:consensus(a),followsYou:consensus(b)};}
+// Search confirmation is deliberately stricter than continuity of an insight
+// badge. Missing evidence is not negative; contradictory native controls
+// cannot be repaired by a cached or page-world value.
+export function mergeSearchRelationship(rows){
+ const current=mergeFacts(rows);
+ return {following:rows.some(r=>r.followingConflict)?null:current.following,
+         followsYou:rows.some(r=>r.followsYouConflict)?null:current.followsYou};
+}
 export function formatRelationship(r){
  const {following:a,followsYou:b}=r;
  if(a===true&&b===true)return "互相关注";

@@ -1,6 +1,8 @@
 import {classify} from "./core.js";
 import {handleOf} from "../insights/relationships.js";
-const blueColor=v=>["#1d9bf0","rgb(29,155,240)","rgb(29, 155, 240)"].includes((v??"").trim().toLowerCase());
+const color=v=>String(v??"").replace(/\s+/g,"").toLowerCase();
+const blueColor=v=>["#1d9bf0","rgb(29,155,240)"].includes(color(v));
+const otherColor=v=>["#e2b719","#d4af37","#829aab","rgb(226,183,25)","rgb(212,175,55)","rgb(130,154,171)"].includes(color(v));
 // Only owned native author badge, never a quoted account or arbitrary blue text.
 // Generic "Verified account" and missing/ambiguous markup are unknown.
 export function nativeBlue(name,surface,win){
@@ -17,17 +19,16 @@ export function nativeBlue(name,surface,win){
  }
  const badges=[...header.querySelectorAll('svg[data-testid="icon-verified"]')].filter(n=>n.closest("article")===surface&&!n.closest('[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[hidden],[aria-hidden="true"],[inert]')&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent?.(n,surface));
  if(badges.length!==1)return null;
- const n=badges[0],label=(n.getAttribute("aria-label")||"").trim().toLowerCase();
- if(["business verified","government verified","organization verified","verified organization","government account"].includes(label))return false;
+ const n=badges[0],label=(n.getAttribute("aria-label")||"").normalize("NFKC").trim().toLowerCase(),computed=win?.getComputedStyle?.(n);
+ if(computed&&(computed.display==="none"||computed.visibility==="hidden"||computed.visibility==="collapse"))return null;
+ if(["business verified","government verified","organization verified","verified organization","government account","verified business","企业认证","政府认证","机构认证"].includes(label))return false;
  if(n.querySelector("linearGradient,radialGradient"))return null;
- if(["blue verified","blue checkmark","蓝v认证","蓝色认证标记"].includes(label))return true;
- if(blueColor(n.getAttribute("fill"))||blueColor(n.style.color)||blueColor(n.style.fill))return true;
- // Native badge may inherit its fill from an inline style; no computed style/layout reads.
- const p=[...n.querySelectorAll("path[fill]")];if(p.some(x=>blueColor(x.getAttribute("fill"))))return true;
- // Only one already-owned, recognized native badge, not arbitrary blue text.
- // Read computed color only for currentColor, as X can inherit theme styles.
- if(win?.getComputedStyle){const c=win.getComputedStyle(n);if(blueColor(c.fill)||(c.fill==="currentcolor"&&blueColor(c.color)))return true;}
- return null;
+ const explicit=["blue verified","blue checkmark","蓝v认证","蓝色认证标记"].includes(label);
+ const colors=[n.getAttribute("fill"),n.style.color,n.style.fill,computed?.fill,...[...n.querySelectorAll("path[fill]")].map(p=>p.getAttribute("fill"))];
+ if(color(computed?.fill)==="currentcolor")colors.push(computed.color);
+ const blue=explicit||colors.some(blueColor),other=colors.some(otherColor);
+ if(blue&&other)return null;
+ return blue?true:other?false:null;
 }
 export function summarize(rows,filters,owner,win){
  const extractor=globalThis.ZaneReplyCopilotContent?.postExtractor,unique=new Map();
@@ -37,11 +38,15 @@ export function summarize(rows,filters,owner,win){
   if(!identity?.statusId||!identity.sourceUrl)continue;
   let author;try{const u=new URL(identity.sourceUrl);author=u.pathname.split("/")[1].toLowerCase();if(!["https://x.com","https://twitter.com"].includes(u.origin))continue;}catch{continue;}
   if(author!==r.handle)continue;
-  const status=classify({blue:nativeBlue(r.name,r.surface,win),following:r.following,followsYou:r.followsYou,self:r.handle===owner},filters);
+  const blue=nativeBlue(r.name,r.surface,win);
+  const status=classify({blue,following:r.following,followsYou:r.followsYou,self:r.handle===owner},filters);
+  const reasons=status==="unknown"?{blue:filters.blue!==false&&blue===null,relationship:filters.relationship!=="all"&&(typeof r.following!=="boolean"||(["incoming","mutual"].includes(filters.relationship)&&typeof r.followsYou!=="boolean"))}:null;
   const prev=unique.get(r.handle);
-  if(!prev)unique.set(r.handle,{...r,id:identity.statusId,status});
-  else if(prev.status!==status)unique.set(r.handle,{...prev,status:"unknown"});
+  if(!prev)unique.set(r.handle,{...r,id:identity.statusId,status,reasons});
+  else if(prev.status!==status)unique.set(r.handle,{...prev,status:"unknown",reasons:{blue:!!(prev.reasons?.blue||reasons?.blue),relationship:!!(prev.reasons?.relationship||reasons?.relationship),conflict:true}});
+  else if(status==="unknown")unique.set(r.handle,{...prev,reasons:{blue:!!(prev.reasons?.blue||reasons?.blue),relationship:!!(prev.reasons?.relationship||reasons?.relationship),conflict:!!prev.reasons?.conflict}});
  }
  const values=[...unique.values()];
- return {matches:values.filter(r=>r.status==="match"),unknown:values.filter(r=>r.status==="unknown").length,excluded:values.filter(r=>r.status==="excluded").length,total:values.length};
+ const unknown=values.filter(r=>r.status==="unknown");
+ return {matches:values.filter(r=>r.status==="match"),unknown:unknown.length,excluded:values.filter(r=>r.status==="excluded").length,total:values.length,unknownReasons:{blue:unknown.filter(r=>r.reasons?.blue).length,relationship:unknown.filter(r=>r.reasons?.relationship).length,conflict:unknown.filter(r=>r.reasons?.conflict).length}};
 }

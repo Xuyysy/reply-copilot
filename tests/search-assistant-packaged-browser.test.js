@@ -51,6 +51,19 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
+  await wait(()=>node("data-xrh-result-counts","1:1:2:4"),"recognized author counts");
+  // Add contradictory native evidence for Alice. Search must not reuse the
+  // previous cached false relationship to classify her as confirmed.
+  await evaluate('(()=>{const b=document.createElement("button");b.setAttribute("aria-label","Following @alice");b.textContent="Following";b.id="conflicting-control";document.querySelector("#alice [data-testid=User-Name]").append(b);return true})()');
+  await wait(()=>node("data-xrh-result-counts","0:2:2:4"),"conflicting relation unknown");
+  assert.equal(await node("data-xrh-result","alice"),null);
+  await evaluate('document.querySelector("#conflicting-control").remove();true');
+  await wait(()=>node("data-xrh-result","alice"),"current unambiguous evidence restored");
+  await evaluate('document.querySelector("#alice button").remove();true');
+  await wait(()=>node("data-xrh-result-counts","0:2:2:4"),"missing relationship no stale confirmation");
+  await evaluate('(()=>{const b=document.createElement("button");b.setAttribute("aria-label","Follow @alice");b.textContent="Follow";document.querySelector("#alice [data-testid=User-Name]").append(b);return true})()');
+  await wait(()=>node("data-xrh-result","alice"),"restored native control");
+  assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
   // User can collapse active discovery and reopen it without losing results.
   await click("data-xrh-action","collapse",true);
   await wait(async()=>{const n=await node("data-xrh-action","collapse");return n&&attr(n,"aria-expanded","false")&&!attr(n,"disabled","")&&!(await node("data-xrh-result","alice"));},"active panel collapsed");
