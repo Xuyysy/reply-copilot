@@ -1,13 +1,58 @@
-"""Recognize the actual Safari permissions banner; review only, never grant."""
+"""Safari native UI observations, never grant website permissions."""
 from settings_geometry import rect
 
-def review_target(root):
+HOSTS={"127.0.0.1","127.0.0.1:18765","http://127.0.0.1:18765/","http://127.0.0.1:18765"}
+TIP_TITLE="View Bookmarks, Share Menu, and Open Tabs"
+def visible_nodes(root):
     visible=[e for e in root.iter() if e.get("visible")=="true"]
     if any(e.tag=="XCUIElementTypeAlert" for e in visible):
         raise RuntimeError("Unexpected alert: collect evidence, no authorization")
-    values={v.strip() for e in visible for k in ("name","label","value") if (v:=e.get(k))}
-    if not values.intersection({"127.0.0.1","127.0.0.1:18765","http://127.0.0.1:18765/","http://127.0.0.1:18765"}):
+    return visible
+
+def normalized(v):
+    return (v or "").strip().strip("\u200e\u200f").strip()
+
+def verify_loopback_address(root):
+    fields=[e for e in visible_nodes(root) if e.tag=="XCUIElementTypeTextField"
+            and e.get("name")=="TabBarItemTitle" and e.get("label")=="Address"]
+    if len(fields)!=1 or normalized(fields[0].get("value")) not in HOSTS:
         raise RuntimeError("Exact loopback Safari address not verified")
+    return True
+
+def button_center(b):
+    if b.get("enabled")!="true":
+        raise RuntimeError("Target button disabled")
+    x,y,w,h=rect(b)
+    if x<0 or y<0:raise RuntimeError("Invalid button position")
+    return x+w/2,y+h/2
+
+def onboarding_close_target(root):
+    visible=visible_nodes(root)
+    tips=[e for e in visible if e.get("name")=="TipView"]
+    if not tips:return None
+    popovers=[e for e in visible if e.tag=="XCUIElementTypePopover"]
+    if len(tips)!=1 or len(popovers)!=1 or tips[0] not in list(popovers[0].iter()):
+        raise RuntimeError("Unknown Safari onboarding popover")
+    tip=tips[0]
+    if not any(e.get("visible")=="true" and e.get("label")==TIP_TITLE for e in tip.iter()):
+        raise RuntimeError("Unknown Safari onboarding tip")
+    # The real accessibility tree places Close inside this same native popover.
+    buttons=[e for e in popovers[0].iter() if e.tag=="XCUIElementTypeButton"
+             and e.get("visible")=="true" and e.get("name")=="xmark.circle.fill" and e.get("label")=="Close"]
+    if len(buttons)!=1:raise RuntimeError("Ambiguous Safari onboarding Close")
+    return button_center(buttons[0])
+
+def page_menu_target(root):
+    verify_loopback_address(root)
+    buttons=[e for e in visible_nodes(root) if e.tag=="XCUIElementTypeButton"
+             and e.get("name")=="PageFormatMenuButton" and e.get("label")=="Page Menu"]
+    if len(buttons)!=1:raise RuntimeError("Exact Safari Page Menu not verified")
+    return button_center(buttons[0])
+
+def review_target(root):
+    verify_loopback_address(root)
+    visible=visible_nodes(root)
+    values={normalized(v) for e in visible for k in ("name","label","value") if (v:=e.get(k))}
     banner=any("Additional Permissions Requested" in v for v in values)
     buttons=[e for e in visible if e.tag=="XCUIElementTypeButton"
              and "Review" in (e.get("name"),e.get("label"))]
@@ -15,10 +60,4 @@ def review_target(root):
         return None
     if not banner or not any("Userscripts-Debug" in v for v in values) or len(buttons)!=1:
         raise RuntimeError("Ambiguous Userscripts permission banner")
-    b=buttons[0]
-    if b.get("enabled")!="true":
-        raise RuntimeError("Review button disabled")
-    x,y,w,h=rect(b)
-    if x<0 or y<0:
-        raise RuntimeError("Invalid Review position")
-    return x+w/2,y+h/2
+    return button_center(buttons[0])

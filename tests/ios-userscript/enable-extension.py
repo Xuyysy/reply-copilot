@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -118,25 +118,60 @@ def navigate(label,names,max_swipes):
     evidence("missing-"+label)
     raise RuntimeError(f"Could not find exact Settings row: {names}")
 
-def inspect_safari_permission():
-    # This callback runs only after a real loopback HTTP GET was observed.
-    active=execute("mobile: activeAppInfo",{})
-    if active.get("bundleId")!="com.apple.mobilesafari":
-        raise RuntimeError("Safari not foreground; no permission action")
-    root=evidence("safari-permission-before")
-    target=review_target(root)
-    if target is None:
-        print("No review banner observed; proceed to actual injection gate",flush=True)
-        return
-    # Recheck native foreground immediately before the one non-authorizing tap.
+def require_safari():
     if execute("mobile: activeAppInfo",{}).get("bundleId")!="com.apple.mobilesafari":
-        raise RuntimeError("Safari foreground changed")
+        raise RuntimeError("Safari not foreground; no UI action")
+
+def tap_safari(target):
+    require_safari()
     x,y=target
     execute("mobile: tap",{"x":x,"y":y})
+
+def open_review(root):
+    target=review_target(root)
+    if target is None:return False
+    tap_safari(target)
     time.sleep(2)
     evidence("safari-permission-review")
     (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\n")
     raise RuntimeError("Safari Review opened for evidence only; no website permission granted")
+
+def inspect_safari_permission():
+    # The fixture has already received its real bootstrap GET. Bind a new
+    # native session to Safari rather than the potentially terminated Settings.
+    global SID
+    safari_caps=dict(capabilities)
+    safari_caps.update({"appium:bundleId":"com.apple.mobilesafari",
+                        "appium:forceAppLaunch":False,
+                        "appium:shouldTerminateApp":False,
+                        "appium:useNewWDA":False})
+    started=request("POST","/session",{"capabilities":{"alwaysMatch":safari_caps,"firstMatch":[{}]}},timeout=900)
+    SID=started["sessionId"]
+    print("Safari-specific native session created",flush=True)
+    require_safari()
+    root=evidence("safari-permission-before")
+    # Actual first-run popover from artifact 15908916950; no generic dismissal.
+    tip=onboarding_close_target(root)
+    if tip is not None:
+        tap_safari(tip)
+        time.sleep(2)
+        root=evidence("safari-after-onboarding")
+        if onboarding_close_target(root) is not None:
+            raise RuntimeError("Known onboarding popover did not close")
+    verify_loopback_address(root)
+    open_review(root)
+    print("No review banner observed; proceed to actual injection gate",flush=True)
+
+def diagnose_failed_gm(phase,report):
+    # Failure diagnostics only: never overwrite or retry phase evidence.
+    require_safari()
+    root=evidence("safari-gm-failed-"+str(phase))
+    open_review(root)
+    target=page_menu_target(root)
+    tap_safari(target)
+    time.sleep(2)
+    evidence("safari-page-menu")
+    print("Captured Page Menu after failed GM; no permission granted",flush=True)
 
 def live_product(product,udid,out,open_url):
     def tap_reply(case):
@@ -147,7 +182,8 @@ def live_product(product,udid,out,open_url):
         if any(e.tag=="XCUIElementTypeAlert" for e in visible):
             raise RuntimeError("Unexpected alert")
         names={v.strip() for e in visible for k in ("name","label","value") if (v:=e.get(k))}
-        if "RH product fixture" not in names or not names.intersection({"127.0.0.1","127.0.0.1:18765"}):
+        verify_loopback_address(root)
+        if "RH product fixture" not in names:
             raise RuntimeError("Local product fixture identity not verified")
         buttons=[e for e in visible if e.tag=="XCUIElementTypeButton" and "Reply" in (e.get("name"),e.get("label")) and e.get("enabled")=="true"]
         if len(buttons)!=1:raise RuntimeError("Expected unique native Reply button")
@@ -213,8 +249,12 @@ try:
     print("USERSCRIPTS_SETTINGS_ENABLE=PASS",flush=True)
     (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_SETTINGS_ENABLE=PASS\nREPLY_AUTOFILL=NOT_TESTED\nPHYSICAL_IPHONE=NOT_TESTED\n")
     stage="safari"
-    # Keep the same native WDA session; no second session launch or UI reset.
-    run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),before_probe=inspect_safari_permission,after_probe=live_product)
+    # Keep server and simulator, end Settings-bound session before navigation.
+    call("DELETE","",timeout=60)
+    SID=None
+    run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),
+             before_probe=inspect_safari_permission,after_probe=live_product,
+             on_probe_failure=diagnose_failed_gm)
 except Exception as exc:
     print(stage.upper()+"_PROBE_FAILED:",exc,file=sys.stderr,flush=True)
     if SID:

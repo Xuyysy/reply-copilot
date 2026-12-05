@@ -149,7 +149,7 @@ def open_url(udid,url):
             subprocess.run(["xcrun","simctl","bootstatus",udid],check=True,timeout=180)
             time.sleep(5)
 
-def run_gate(udid,out,before_probe=None,after_probe=None):
+def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
     evidence=Evidence()
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
@@ -179,6 +179,7 @@ def run_gate(udid,out,before_probe=None,after_probe=None):
             save()
             subprocess.run(["xcrun","simctl","io",udid,"screenshot",str(out/f"gm-phase-{phase}.png")],check=False,timeout=45)
             if report is None or not report["ok"]:
+                if on_probe_failure is not None:on_probe_failure(phase,report)
                 raise RuntimeError(f"Live GM phase {phase} not verified: {report!r}; check site permission/popup and page evidence")
         reports=evidence.snapshot()["reports"]
         timing=all(reports[i]["report"]["probe"]["readyState"]=="loading" for i in (1,2))
