@@ -82,6 +82,14 @@ export class OfflineDeviceAuthorization {
     if(this.#clock()>=this.#session.expiresAt){this.#status="revocation-required";throw fail("SESSION_EXPIRED");}
     this.#status="connected";return this.view();
   }
+  // Trusted fixture coordinator only. Never return this from a UI view.
+  authorize(ownerId){
+    if(this.#status!=="connected"||!this.#session||ownerId!==this.#identity)throw fail("AUTH_REQUIRED");
+    if(this.#clock()>=this.#session.expiresAt){
+      this.#identity=null;this.#status="revocation-required";throw fail("SESSION_EXPIRED");
+    }
+    return this.#session.token;
+  }
   failed(op){
     if(this.#op?.op!==op)throw fail("STALE_OPERATION");
     const kind=this.#op.kind;this.#op=null;
