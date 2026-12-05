@@ -1,0 +1,112 @@
+// Offline fixture protocol only; not bundled or wired to the real API.
+// Descriptors containing fixture secrets are for trusted test transport, never UI.
+// Existing endpoint shapes are modeled, not an approved Safari origin policy.
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CODE=/^[A-F0-9]{8}$/;
+const TOKEN=/^[a-f0-9]{64}$/;
+const fail=code=>Object.assign(new Error(code),{code});
+const fixtureSite="https://fixture.invalid";
+const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max)throw fail("INVALID_EXPIRY");return ms;};
+export class OfflineDeviceAuthorization {
+  #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;
+  constructor({deviceId,clock=Date.now}){
+    if(!UUID.test(deviceId||"")||typeof clock!=="function")throw fail("INVALID_DEVICE");
+    this.#device=deviceId;this.#clock=clock;
+  }
+  view(){
+    return Object.freeze({status:this.#status,
+      ...(this.#status==="pending"&&this.#pending?{deviceCode:this.#pending.code,verificationUrl:this.#pending.url,expiresAt:this.#pending.expiresAt,nextPollAt:this.#next}:{}),
+      ...(["identity-review","connected"].includes(this.#status)&&this.#identity?{ownerId:this.#identity}:{}),
+    });
+  }
+  #command(kind,method,path,body,bearer){
+    const op=++this.#seq;this.#op={kind,op};
+    return Object.freeze({op,method,path,...(body?{body:Object.freeze({...body})}:{}),...(bearer?{bearer}:{})});
+  }
+  #require(op,kind){if(this.#op?.op!==op||this.#op.kind!==kind)throw fail("STALE_OPERATION");}
+  begin(){
+    if(!["idle","expired","cancelled"].includes(this.#status))throw fail("BINDING_NOT_IDLE");
+    this.#status="requesting";
+    return this.#command("code","POST","/v1/extension/device-code",{deviceId:this.#device});
+  }
+  acceptCode(op,response){
+    this.#require(op,"code");
+    this.#op=null;
+    try{
+      const now=this.#clock();
+      if(!CODE.test(response?.deviceCode||"")||!TOKEN.test(response?.deviceToken||""))throw fail("INVALID_BINDING_RESPONSE");
+      const expiresAt=expiry(response.expiresAt,now,600000);
+      const interval=response.intervalSeconds;
+      if(!Number.isInteger(interval)||interval<3||interval>60)throw fail("INVALID_POLL_INTERVAL");
+      const url=fixtureSite+"/account?device_code="+response.deviceCode;
+      if(response.verificationUrl!==url)throw fail("INVALID_VERIFICATION_URL");
+      this.#pending={code:response.deviceCode,token:response.deviceToken,expiresAt,interval:interval*1000,url};
+      this.#next=now+this.#pending.interval;this.#status="pending";return this.view();
+    }catch(error){this.#status="idle";this.#pending=null;throw error;}
+  }
+  poll(){
+    if(this.#status!=="pending"||!this.#pending)throw fail("NO_PENDING_BINDING");
+    const now=this.#clock();
+    if(now>=this.#pending.expiresAt){this.#pending=null;this.#status="expired";throw fail("DEVICE_CODE_EXPIRED");}
+    if(now<this.#next)throw fail("POLL_TOO_EARLY");
+    this.#status="exchanging";
+    return this.#command("exchange","POST","/v1/extension/exchange",{deviceToken:this.#pending.token});
+  }
+  acceptExchange(op,response){
+    this.#require(op,"exchange");this.#op=null;
+    const now=this.#clock();
+    if(response?.status==="pending"){
+      if(now>=this.#pending.expiresAt){this.#pending=null;this.#status="expired";return null;}
+      this.#next=now+this.#pending.interval;this.#status="pending";return null;
+    }
+    // A malformed or lost response may already have redeemed the code.
+    // Never initiate another binding automatically in that uncertain state.
+    try{
+      if(response?.status!=="approved"||!TOKEN.test(response.accessToken||""))throw fail("INVALID_EXCHANGE_RESPONSE");
+      const expiresAt=expiry(response.expiresAt,now,90*86400000);
+      this.#session={token:response.accessToken,expiresAt};
+      this.#pending=null;this.#status="verifying-identity";
+      return this.#command("identity","GET","/v1/me",null,this.#session.token);
+    }catch(error){this.#pending=null;this.#status="exchange-outcome-unknown";throw error;}
+  }
+  acceptIdentity(op,response){
+    this.#require(op,"identity");this.#op=null;
+    const owner=response?.user?.userId;
+    if(!this.#session||this.#clock()>=this.#session.expiresAt||typeof owner!=="string"||!owner||response.user.status!=="active"||response.user.emailVerified!==true){
+      this.#status="revocation-required";throw fail("IDENTITY_NOT_VERIFIED");
+    }
+    this.#identity=owner;this.#status="identity-review";return this.view();
+  }
+  confirmIdentity(ownerId){
+    if(this.#status!=="identity-review"||ownerId!==this.#identity)throw fail("IDENTITY_MISMATCH");
+    if(this.#clock()>=this.#session.expiresAt){this.#status="revocation-required";throw fail("SESSION_EXPIRED");}
+    this.#status="connected";return this.view();
+  }
+  failed(op){
+    if(this.#op?.op!==op)throw fail("STALE_OPERATION");
+    const kind=this.#op.kind;this.#op=null;
+    if(kind==="code"){this.#status="idle";return;}
+    if(kind==="exchange"){this.#pending=null;this.#status="exchange-outcome-unknown";return;}
+    if(kind==="identity"||kind==="revoke"){this.#status="revocation-required";return;}
+    throw fail("INVALID_TRANSITION");
+  }
+  cancel(){
+    // In-flight exchange can consume a binding even after its UI is closed.
+    const kind=this.#op?.kind;
+    this.#op=null;this.#pending=null;this.#identity=null;
+    if(kind==="exchange"||this.#status==="exchange-outcome-unknown")this.#status="exchange-outcome-unknown";
+    else if(this.#session)this.#status="revocation-required";
+    else this.#status="cancelled";
+    return this.view();
+  }
+  revoke(){
+    if(!this.#session||!["connected","identity-review","revocation-required"].includes(this.#status))throw fail("NO_VERIFIED_SESSION");
+    this.#identity=null;this.#status="revoking";
+    return this.#command("revoke","POST","/v1/auth/logout",{},this.#session.token);
+  }
+  acceptRevocation(op,response){
+    this.#require(op,"revoke");this.#op=null;
+    if(response?.ok!==true){this.#status="revocation-required";throw fail("REVOCATION_UNCONFIRMED");}
+    this.#session=null;this.#identity=null;this.#status="idle";return this.view();
+  }
+}
