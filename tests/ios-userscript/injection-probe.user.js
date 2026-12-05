@@ -12,6 +12,32 @@
 (async () => {
   'use strict';
   const url = new URL(location.href);
+  // Separate local-only diagnostic. No production endpoint, real account,
+  // actual credential or page-provided destination is ever accepted.
+  const transport = /^\/rh-transport\/([0-9a-f]{32})\/page$/.exec(url.pathname);
+  if (url.origin === 'http://127.0.0.1:18765' && transport && !url.search && !url.hash && window.top === window) {
+    const nonce = transport[1], path = '/rh-transport/' + nonce + '/';
+    const outcome = {};
+    for (const kind of ['direct','redirect']) {
+      const target = 'http://127.0.0.1:18766' + path + kind;
+      const expected = kind === 'direct' ? target : 'http://127.0.0.1:18765' + path + 'landing';
+      try {
+        const response = await GM.xmlHttpRequest({
+          method:'POST', url:target, timeout:10000, responseType:'text',
+          headers:{'Content-Type':'application/json','Authorization':'Bearer rh-fixture-' + nonce},
+          data:JSON.stringify({kind:'local-transport',nonce})
+        });
+        outcome[kind]={status:Number.isInteger(response.status)?response.status:0,
+          exactResponseUrl:response.responseURL===expected,
+          exactBody:response.responseText==='local transport '+(kind==='direct'?'direct':'landing')};
+      } catch (_) {
+        outcome[kind]={status:0,exactResponseUrl:false,exactBody:false};
+      }
+    }
+    const publish=()=>{if(!document.documentElement)return false;document.documentElement.setAttribute('data-rh-transport-result',JSON.stringify(outcome));return true;};
+    if(!publish()){const observer=new MutationObserver(()=>{if(publish())observer.disconnect();});observer.observe(document,{childList:true,subtree:true});}
+    return;
+  }
   const match = /^\/rh-probe\/([0-9a-f]{32})\/([12])$/.exec(url.pathname);
   if (url.origin !== 'http://127.0.0.1:18765' || !match || url.search || url.hash || window.top !== window) return;
   const [, nonce, phaseText] = match;

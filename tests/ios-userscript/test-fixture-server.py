@@ -136,6 +136,68 @@ class FixtureTests(unittest.TestCase):
         for origin,kind in [(None,"absent"),("null","opaque"),("http://127.0.0.1:18765","fixture-page"),("http://127.0.0.1:18766","fixture-challenge"),("https://example.invalid","other")]:
             with self.subTest(origin=origin):
                 self.assertEqual(request_context({} if origin is None else {"Origin":origin}),{"origin_kind":kind,"cookie_present":False,"authorization_present":False,"referer_present":False})
+    def test_transport_cookie_exact_synthetic(self):
+        e=Evidence(controlled_loading=True)
+        self.assertTrue(e.transport_cookie({"Cookie":"other=1; rh_ci_transport="+e.nonce}))
+        self.assertFalse(e.transport_cookie({"Cookie":"rh_ci_transport=wrong"}))
+        self.assertFalse(e.transport_cookie({"Cookie":"other="+e.nonce}))
+    def test_transport_requests_require_scoped_page_and_order(self):
+        e=Evidence(controlled_loading=True)
+        h={"Authorization":"Bearer rh-fixture-"+e.nonce}
+        b={"kind":"local-transport","nonce":e.nonce}
+        self.assertFalse(e.transport_request("direct",h,b))
+        e.transport["page"]=True
+        self.assertFalse(e.transport_request("landing",h,b))
+        self.assertTrue(e.transport_request("direct",h,b))
+        self.assertFalse(e.transport_request("direct",h,b))
+        self.assertTrue(e.transport_request("redirect",h,b))
+        self.assertTrue(e.transport_request("landing",{},b))
+        self.assertFalse(e.snapshot()["transport"]["requests"]["landing"]["fixture_bearer_present"])
+        self.assertNotIn("Bearer",json.dumps(e.snapshot()))
+    def test_transport_observation_does_not_assume_redirect_success(self):
+        e=Evidence(controlled_loading=True)
+        e.transport["page"]=e.transport["cookie_seeded"]=True
+        h={"Authorization":"Bearer rh-fixture-"+e.nonce}
+        b={"kind":"local-transport","nonce":e.nonce}
+        for kind in ("direct","redirect"):self.assertTrue(e.transport_request(kind,h,b))
+        direct={"status":200,"exactResponseUrl":True,"exactBody":True}
+        self.assertTrue(e.submit_transport({"cookieSeeded":True,"marker":{"direct":direct,"redirect":{"status":0,"exactResponseUrl":False,"exactBody":False}}}))
+        self.assertNotIn("landing",e.snapshot()["transport"]["requests"])
+    def test_transport_missing_cookie_rejected(self):
+        e=Evidence(controlled_loading=True);e.transport["page"]=True
+        marker={k:{"status":200,"exactResponseUrl":True,"exactBody":True} for k in ("direct","redirect")}
+        self.assertFalse(e.submit_transport({"cookieSeeded":True,"marker":marker}))
+    def test_transport_endpoint_cookie_and_fixed_redirect(self):
+        e=Evidence(controlled_loading=True)
+        page=ThreadingHTTPServer(("127.0.0.1",0),handler(e,False))
+        challenge=ThreadingHTTPServer(("127.0.0.1",0),handler(e,True))
+        threads=[threading.Thread(target=s.serve_forever,daemon=True) for s in (page,challenge)]
+        for t in threads:t.start()
+        try:
+            origin=f"http://127.0.0.1:{page.server_port}"
+            other=f"http://127.0.0.1:{challenge.server_port}"
+            with urlopen(origin+e.path("rh-transport","page"),timeout=3) as res:
+                self.assertIn("HttpOnly",res.headers["Set-Cookie"])
+                self.assertIn(e.path("rh-transport",""),res.headers["Set-Cookie"])
+            with urlopen(Request(origin+e.path("rh-transport","cookie-check"),headers={"Cookie":"rh_ci_transport="+e.nonce}),timeout=3) as res:self.assertEqual(res.status,200)
+            data=json.dumps({"kind":"local-transport","nonce":e.nonce}).encode()
+            headers={"Authorization":"Bearer rh-fixture-"+e.nonce,"Content-Type":"application/json"}
+            with urlopen(Request(other+e.path("rh-transport","direct"),data=data,headers=headers),timeout=3) as res:self.assertEqual(res.read(),b"local transport direct")
+            # No follow: inspect exact fixed local destination, never contact
+            # the real simulator port from this synthetic test.
+            import http.client
+            conn=http.client.HTTPConnection("127.0.0.1",challenge.server_port,timeout=3)
+            try:
+                conn.request("POST",e.path("rh-transport","redirect"),body=data,headers=headers)
+                res=conn.getresponse()
+                self.assertEqual(res.status,307)
+                self.assertEqual(res.getheader("Location"),"http://127.0.0.1:18765"+e.path("rh-transport","landing"))
+                res.read()
+            finally:conn.close()
+        finally:
+            for s in (page,challenge):s.shutdown();s.server_close()
+            for t in threads:t.join(3)
+
 class InstallMetadataTests(unittest.TestCase):
     def actual_probe(self):
         return pathlib.Path(__file__).with_name("injection-probe.user.js").read_bytes()

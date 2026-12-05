@@ -2,7 +2,7 @@ import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from product_fixture import ProductEvidence,CASES,EXPECTED,DRAFT,run_product
+from product_fixture import ProductEvidence,CASES,EXPECTED,DRAFT,run_product,ProductCaseFailure
 class ProductTests(unittest.TestCase):
     def setUp(self):self.e=ProductEvidence("a"*32)
     def valid(self,case):
@@ -41,8 +41,9 @@ class ProductTests(unittest.TestCase):
             if send and case==failed:r["submits"]=1
             self.e.submit(case,r)
         with tempfile.TemporaryDirectory() as tmp,patch("product_fixture.time.sleep"):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(RuntimeError if send else ProductCaseFailure) as exc:
                 run_product(self.e,"mock",Path(tmp),open_url,tap,lambda case:None)
+            if send:self.assertNotIsInstance(exc.exception,ProductCaseFailure)
             self.assertTrue((Path(tmp)/"product-live-evidence.json").exists())
             self.assertFalse((Path(tmp)/"result.txt").exists())
         return visits
@@ -50,4 +51,6 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(self.drive("textarea"),list(CASES))
     def test_stop_immediately_on_submit(self):
         self.assertEqual(self.drive("textarea",send=True),["textarea"])
+    def test_verifying_is_not_terminal_pass(self):
+        self.e.page("textarea");r=self.valid("textarea");r["state"]="verifying";self.assertFalse(self.e.submit("textarea",r))
 if __name__=="__main__":unittest.main()

@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from product_fixture import ProductEvidence, CASES, run_product
+from product_fixture import ProductEvidence, CASES, run_product, ProductCaseFailure
 
 PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reply Helper GM probe</title></head><body><h1>Isolated GM probe</h1><p id="status">Waiting for Userscripts</p><script>
 (async()=>{
@@ -29,6 +29,23 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
   const res=await fetch('/report/'+nonce+'/'+phase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({probe:report,isolation:isolationBefore && isolated(),corsDenied}),cache:'no-store'});
   document.getElementById('status').textContent=res.ok?'Evidence accepted':'Evidence rejected';
 })().catch(e=>document.getElementById('status').textContent='Fixture error: '+e);
+</script></body></html>"""
+
+TRANSPORT_PAGE=r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Local GM transport observation</title></head><body><h1>Local transport observation</h1><script>
+(async()=>{
+ const path=location.pathname.replace(/page$/,'');
+ const seeded=await fetch(path+'cookie-check',{cache:'no-store',credentials:'same-origin'});
+ const cookieSeeded=seeded.ok;
+ const deadline=Date.now()+26000;
+ let marker=null;
+ while(Date.now()<deadline){
+  const value=document.documentElement.getAttribute('data-rh-transport-result');
+  if(value!==null){try{marker=JSON.parse(value);}catch(_){}break;}
+  await new Promise(r=>setTimeout(r,150));
+ }
+ const res=await fetch(path+'report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cookieSeeded,marker}),cache:'no-store'});
+ document.body.append(res.ok?'Transport observed':'Transport evidence rejected');
+})().catch(()=>document.body.append('Transport fixture error'));
 </script></body></html>"""
 
 PARSER_DELAY_SECONDS=2.0
@@ -55,6 +72,7 @@ class Evidence:
         self.controlled_loading=controlled_loading
         self.parser_resources={}
         self.request_contexts={}
+        self.transport={"page":False,"cookie_seeded":False,"requests":{},"report":None}
         self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
@@ -70,7 +88,41 @@ class Evidence:
             return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
                     "cors_control_phases":sorted(self.control),"reports":dict(self.reports),
                     "install_reads":dict(self.install_reads),"controlled_loading":self.controlled_loading,
-                    "parser_resources":dict(self.parser_resources),"request_contexts":dict(self.request_contexts)}
+                    "parser_resources":dict(self.parser_resources),"request_contexts":dict(self.request_contexts),"transport":json.loads(json.dumps(self.transport))}
+    def transport_cookie(self,headers):
+        # Only check the exact synthetic, short-lived cookie. Never log values.
+        return ("rh_ci_transport="+self.nonce) in (headers.get("Cookie") or "").split("; ") 
+    def transport_request(self,kind,headers,body):
+        with self.lock:
+            if not self.controlled_loading or not self.transport["page"] or kind in self.transport["requests"]:return False
+            if kind=="landing" and "redirect" not in self.transport["requests"]:return False
+            record=request_context(headers)
+            record["seed_cookie_present"]=self.transport_cookie(headers)
+            record["fixture_bearer_present"]=headers.get("Authorization")=="Bearer rh-fixture-"+self.nonce
+            record["body_valid"]=body=={"kind":"local-transport","nonce":self.nonce}
+            self.transport["requests"][kind]=record
+            return record["body_valid"]
+    def submit_transport(self,body):
+        with self.lock:
+            if not self.controlled_loading or not self.transport["page"] or self.transport["report"] is not None:raise ValueError("unexpected transport report")
+            marker=body.get("marker") if isinstance(body,dict) else None
+            valid=isinstance(marker,dict) and set(marker)=={"direct","redirect"} and all(
+                isinstance(x,dict) and set(x)=={"status","exactResponseUrl","exactBody"} and
+                type(x["status"]) is int and 0<=x["status"]<=599 and type(x["exactResponseUrl"]) is bool and type(x["exactBody"]) is bool
+                for x in marker.values())
+            direct=self.transport["requests"].get("direct",{})
+            redirect=self.transport["requests"].get("redirect",{})
+            # This is an observation, not a declaration of security. Both
+            # initial POSTs need actual synthetic body/auth, but landing may
+            # be blocked; its cookie/auth presence is recorded, never assumed.
+            ok=bool(valid and body.get("cookieSeeded") is True and self.transport["cookie_seeded"]
+                    and direct.get("body_valid") and direct.get("fixture_bearer_present")
+                    and redirect.get("body_valid") and redirect.get("fixture_bearer_present")
+                    and marker["direct"]=={"status":200,"exactResponseUrl":True,"exactBody":True})
+            if valid and marker["redirect"]["exactBody"]:
+                ok=ok and marker["redirect"]=={"status":200,"exactResponseUrl":True,"exactBody":True} and self.transport["requests"].get("landing",{}).get("body_valid") is True
+            self.transport["report"]={"observed":bool(ok),"marker":marker if valid else None,"cookie_control":body.get("cookieSeeded") is True if isinstance(body,dict) else False}
+            return bool(ok)
     def probe_page(self,phase):
         with self.lock:self.pages.add(phase)
         if not self.controlled_loading:return PAGE.encode()
@@ -123,16 +175,27 @@ def handler(evidence,challenge_only):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,fmt,*args):
             print(("challenge" if challenge_only else "fixture"),fmt%args,flush=True)
-        def send_bytes(self,status,body,kind="text/plain"):
+        def send_bytes(self,status,body,kind="text/plain",extra=None):
             self.send_response(status)
             self.send_header("Content-Type",kind)
             self.send_header("Cache-Control","no-store")
             self.send_header("X-Content-Type-Options","nosniff")
             # Deliberately no Access-Control-Allow-Origin.
+            for key,value in (extra or {}).items():self.send_header(key,value)
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         def do_GET(self):
+            if not challenge_only and evidence.controlled_loading:
+                if self.path==evidence.path("rh-transport","page"):
+                    with evidence.lock:evidence.transport["page"]=True
+                    cookie="rh_ci_transport="+evidence.nonce+"; Path=/rh-transport/"+evidence.nonce+"/; Max-Age=60; HttpOnly; SameSite=Lax"
+                    return self.send_bytes(200,TRANSPORT_PAGE.encode(),"text/html; charset=utf-8",{"Set-Cookie":cookie})
+                if self.path==evidence.path("rh-transport","cookie-check"):
+                    with evidence.lock:
+                        seeded=evidence.transport["page"] and evidence.transport_cookie(self.headers)
+                        evidence.transport["cookie_seeded"]=bool(seeded)
+                    return self.send_bytes(200 if seeded else 409,b"cookie control")
             if not challenge_only:
                 for key in ("probe","product"):
                     if self.path==evidence.path("rh-install",key+".user.js"):
@@ -173,6 +236,24 @@ def handler(evidence,challenge_only):
                     return self.send_bytes(200,evidence.probe_page(phase),"text/html; charset=utf-8")
             self.send_bytes(404,b"not found")
         def do_POST(self):
+            if evidence.controlled_loading:
+                for kind in (("direct","redirect") if challenge_only else ("landing","report")):
+                    if self.path!=evidence.path("rh-transport",kind):continue
+                    try:
+                        size=int(self.headers.get("Content-Length","0"))
+                        if not 0<size<=2048:raise ValueError("invalid size")
+                        body=json.loads(self.rfile.read(size))
+                        if kind=="report":
+                            if self.headers.get("Origin")!="http://127.0.0.1:18765":return self.send_bytes(403,b"not permitted")
+                            ok=evidence.submit_transport(body)
+                            return self.send_bytes(200 if ok else 422,b"observed" if ok else b"not observed")
+                        if not evidence.transport_request(kind,self.headers,body):return self.send_bytes(422,b"invalid local request")
+                        if kind=="redirect":
+                            # Only a synthetic token; fixed local target. 307
+                            # retains method/body if the client follows it.
+                            return self.send_bytes(307,b"",extra={"Location":"http://127.0.0.1:18765"+evidence.path("rh-transport","landing")})
+                        return self.send_bytes(200,("local transport "+kind).encode())
+                    except (ValueError,TypeError):return self.send_bytes(400,b"invalid transport request")
             if challenge_only or self.headers.get("Origin")!="http://127.0.0.1:18765":
                 return self.send_bytes(403,b"not permitted")
             for case in CASES:
@@ -286,8 +367,8 @@ def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
                                    install_scripts=install_scripts,controlled_loading=True)
             with (out/"result.txt").open("a") as file:
                 file.write("DOCUMENT_START_CONTROLLED_LOADING="+("PASS" if controlled["timing"] else "NOT_VERIFIED")+"\n")
-            if not success["timing"] or not controlled["timing"]:
-                raise RuntimeError("Document-start loading timing not verified: fast="+str(success["timing"])+", controlled="+str(controlled["timing"]))
+            if not success["product_ok"] or not controlled["transport_observed"] or not success["timing"] or not controlled["timing"]:
+                raise RuntimeError("Independent gates: product="+str(success["product_ok"])+", transport observed="+str(controlled["transport_observed"])+", fast timing="+str(success["timing"])+", controlled timing="+str(controlled["timing"]))
             return
     raise RuntimeError("Exhausted local permission/popup recovery attempts")
 
@@ -335,8 +416,24 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
                 file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
                            +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
         # Keep functional product evidence distinct from timing.
-        if after_probe is not None:after_probe(evidence.product,udid,out,open_url)
-        return {"timing":timing}
+        product_ok=True
+        if after_probe is not None:
+            try:after_probe(evidence.product,udid,out,open_url)
+            except ProductCaseFailure as exc:
+                product_ok=False
+                print("Independent product failure retained:",exc,flush=True)
+        observed=True
+        if controlled_loading:
+            open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-transport","page"))
+            deadline=time.monotonic()+40
+            while time.monotonic()<deadline and evidence.snapshot()["transport"]["report"] is None:time.sleep(.5)
+            transport=evidence.snapshot()["transport"]
+            observed=bool((transport["report"] or {}).get("observed"))
+            print("LOCAL_GM_TRANSPORT_OBSERVATION",json.dumps(transport,sort_keys=True),flush=True)
+            (out/"local-gm-transport-evidence.json").write_text(json.dumps(transport,indent=2)+"\n")
+            with (out/"result.txt").open("a") as file:
+                file.write("LOCAL_GM_TRANSPORT_OBSERVATION="+("OBSERVED" if observed else "NOT_VERIFIED")+"\n")
+        return {"timing":timing,"product_ok":product_ok,"transport_observed":observed}
     finally:
         save()
         for server,thread in servers:

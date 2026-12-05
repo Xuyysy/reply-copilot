@@ -21,3 +21,18 @@ test('reject second phase with fresh storage',async()=>{const r=await run(url(2)
 test('reject failed GM HTTP',async()=>{const r=await run(url(1),{http:500,store:new Map()});assert.match(r.value.error,/HTTP response/);});
 test('never execute outside exact fixture',async()=>{for(const href of ['https://x.com/home','http://127.0.0.1:18766/rh-probe/'+nonce+'/1',url(1)+'?q=1','http://127.0.0.1:18765/other']){const r=await run(href);assert.equal(r.value,null);assert.equal(r.calls,0);}});
 test('ignore subframes',async()=>{const r=await run(url(1),{top:false});assert.equal(r.value,null);assert.equal(r.calls,0);});
+
+test('transport diagnostic sends only two fixed local synthetic requests and redacts result',async()=>{
+ const window={};window.top=window;const calls=[];let marker;
+ const path='/rh-transport/'+nonce+'/';
+ await runInNewContext(code,{URL,location:{href:'http://127.0.0.1:18765'+path+'page'},window,document:{documentElement:{setAttribute(k,v){assert.equal(k,'data-rh-transport-result');marker=JSON.parse(v);}}},
+ GM:{async xmlHttpRequest(r){calls.push(r);const kind=r.url.endsWith('/direct')?'direct':'redirect';return {status:200,responseURL:kind==='direct'?r.url:'http://127.0.0.1:18765'+path+'landing',responseText:'local transport '+(kind==='direct'?'direct':'landing')};}}});
+ assert.equal(calls.length,2);for(let i=0;i<2;i++){assert.equal(calls[i].method,'POST');assert.equal(calls[i].url,'http://127.0.0.1:18766'+path+['direct','redirect'][i]);assert.equal(calls[i].headers.Authorization,'Bearer rh-fixture-'+nonce);assert.deepEqual(JSON.parse(calls[i].data),{kind:'local-transport',nonce});}
+ assert.deepEqual(marker,{direct:{status:200,exactResponseUrl:true,exactBody:true},redirect:{status:200,exactResponseUrl:true,exactBody:true}});
+});
+test('transport diagnostic never runs outside exact top-level local page',async()=>{
+ for(const href of ['https://x.com/rh-transport/'+nonce+'/page','http://127.0.0.1:18765/rh-transport/'+nonce+'/page?bad=1','http://127.0.0.1:18766/rh-transport/'+nonce+'/page']){
+  const r=await run(href);assert.equal(r.calls,0);assert.equal(r.value,null);
+ }
+ const r=await run('http://127.0.0.1:18765/rh-transport/'+nonce+'/page',{top:false});assert.equal(r.calls,0);
+});

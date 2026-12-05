@@ -32,8 +32,15 @@ reply.addEventListener('click',ev=>{
  if(kind==='attachment'){const node=document.createElement('div');node.dataset.testid='attachments';const preview=document.createElement('span');preview.textContent='Local attachment placeholder';node.append(preview);form.append(node);}
  const submit=document.createElement('button');submit.type='submit';submit.textContent='Post';submit.disabled=!(editor.value??editor.innerText).length;editor.addEventListener('input',()=>{submit.disabled=!(editor.value??editor.innerText).length;});form.append(submit);
  dialog.append(form);main.append(dialog);
+ const started=performance.now();
  editor.focus();
+ // Wait for a real terminal state, with the original safety checks.
+ // A slow runner can delay two animation frames beyond the old 1800ms sample.
  setTimeout(async()=>{
+  const terminal=new Set(['filled','protected','copy-only','error']);
+  while(performance.now()-started<6000&&!submits&&!terminal.has(document.querySelector('[data-rc-ios-poc]')?.dataset.state)){
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
   const hosts=[...document.querySelectorAll('[data-rc-ios-poc]')],host=hosts[0];
   // Report actual viewport geometry, not an inferred success from DOM state.
   const bounds=host?.getBoundingClientRect(),native=editor.getBoundingClientRect();
@@ -44,12 +51,15 @@ reply.addEventListener('click',ev=>{
   const within=r=>r.left>=left-1&&r.right<=right+1&&r.left>=-1&&r.right<=layoutWidth+1;
   const inline=Boolean(host&&getComputedStyle(host).position==='static'&&host.parentElement===wrapper.parentElement&&wrapper.nextElementSibling===host&&bounds.width>0&&within(bounds)&&within(native)&&children.length===6&&children.every(within)&&geometry.scrollWidth<=layoutWidth+1);
   const r={kind,clicked,inputs,submits,text:editor.value??editor.innerText,hostCount:hosts.length,
-   submitEnabled:!submit.disabled,state:host?.dataset.state??null,inline,geometry};
+   submitEnabled:!submit.disabled,state:host?.dataset.state??null,inline,geometry,elapsedMs:Math.round(performance.now()-started)};
   const response=await fetch(here.origin+'/rh-product-report/'+here.pathname.split('/').at(-2)+'/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r),cache:'no-store'});
   document.getElementById('result').textContent=response.ok?'Product evidence accepted':'Product evidence rejected';
- },1800);
+ },100);
 });
 </script></body></html>"""
+
+class ProductCaseFailure(RuntimeError):
+    """All scenarios reported zero submits, but at least one failed its gate."""
 
 class ProductEvidence:
     def __init__(self,nonce):
@@ -108,6 +118,6 @@ def run_product(product,udid,out,open_url,tap_reply,screenshot):
                 print("LIVE_PRODUCT_FAIL",case,report,flush=True)
             else:
                 print("LIVE_PRODUCT_PASS",case,flush=True)
-        if failures:raise RuntimeError(f"Product cases failed: {failures!r}")
+        if failures:raise ProductCaseFailure(f"Product cases failed: {failures!r}")
         with (out/"result.txt").open("a") as f:f.write("REPLY_AUTOFILL_LOCAL_SAFARI_FIXTURE=PASS\n")
     finally:save()
