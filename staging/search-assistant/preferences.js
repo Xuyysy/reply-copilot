@@ -14,8 +14,8 @@ export function registerSearchPreferences(api){
    const key=activeKey(s.tab.id);
    if(m.type==="XRH_SEARCH_START_V1"){
     const f=normalizeFilters(m.filters),url=searchUrl(f,origin);
-    if(f.relationship!=="all"){
-     if(!validOwner(m.owner))throw Error("Viewer unknown");
+    if(f.relationship!=="all"&&!validOwner(m.owner))throw Error("Viewer unknown");
+    if(validOwner(m.owner)){
      await api.storage.session.set({[key]:{owner:m.owner,origin,query:buildQuery(f),filters:f,at:Date.now()}});
     }else await api.storage.session.remove(key);
     reply({ok:true,url});return;
@@ -31,7 +31,7 @@ export function registerSearchPreferences(api){
    let config=await read();
    if(m.type===UPDATE){
     const a=m.action;
-    if(a?.kind==="prefs")config=normalizeConfig({...config,...Object.fromEntries(["collapsed","blue","language","uiLanguage"].filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]]))});
+    if(a?.kind==="prefs")config=normalizeConfig({...config,...Object.fromEntries(["collapsed","blue","language","uiLanguage","creatorFocus"].filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]]))});
     else if(a?.kind==="save"){
      const n=normalizeConfig({saved:[a.item]}).saved[0];if(!n||!buildQuery(n.filters)||!["create","edit"].includes(a.mode)){reply({ok:false,code:"invalid"});return;}
      const i=config.saved.findIndex(p=>p.id===n.id);

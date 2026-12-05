@@ -2,7 +2,7 @@ import {PRESETS,LANGS,RELATIONS,DEFAULT_FILTERS,normalizeFilters,buildQuery,sear
 import {getConfig,updateConfig,watchConfig,startSearch,getActiveSearch} from "./preferences.js";
 import {visibleViewerHandle} from "../insights/relationships.js";
 import {subscribeInsightFacts} from "../insights/runtime.js";
-import {summarize,resultStillOwnsPost,followedExclusion,sensitivePost} from "./results.js";
+import {summarize,resultStillOwnsPost,followedExclusion,sensitivePost,politicalPost} from "./results.js";
 const INPUT='input[data-testid="SearchBox_Search_Input"],input[role="combobox"][aria-autocomplete],input[type="search"]';
 const STYLE=`:host{display:block;box-sizing:border-box;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:inherit;min-width:0}:host([hidden]){display:none!important}*{box-sizing:border-box}button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:transparent;border:1px solid var(--line);border-radius:9px;padding:7px;text-align:left}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled){background:var(--hover)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}.panel{border:1px solid var(--line);background:var(--bg);border-radius:16px;padding:11px;display:flex;flex-direction:column;gap:9px;min-width:0;max-height:min(430px,calc(100dvh - 76px));overflow:hidden}.panel-head{flex:none;min-height:26px}.panel-head strong{font-size:16px;letter-spacing:-.2px}.body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:9px;scrollbar-width:thin}.body>*{flex:0 0 auto;min-width:0}.row{display:flex;align-items:center;gap:6px;min-width:0}.spread{justify-content:space-between}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sub{font-size:11px;line-height:1.3;color:var(--muted)}.item{min-width:0;overflow-wrap:anywhere}.primary{background:#1d9bf0;color:white;border-color:#1d9bf0;font-weight:600;text-align:center}.fields{display:grid;gap:8px}.fields label{display:grid;gap:3px}input:not([type=checkbox]),select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:6px;background:var(--bg)}.toggle,.icon-action{border:0;padding:5px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted);border-radius:7px}.icon-action{width:26px;height:26px}.popup{position:fixed;z-index:2147483000;box-shadow:0 8px 24px #0003}.error{color:#d97706;overflow-wrap:anywhere}.preview{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.4 monospace;background:var(--hover);padding:8px;border-radius:8px}.list{display:grid;gap:5px}[hidden]{display:none!important}.list .item{flex:1}.small{padding:4px 6px;font-size:11px}.tile{position:relative;min-width:0;border:1px solid var(--line);border-radius:11px;background:var(--card);display:flex;align-items:stretch;overflow:hidden}.tile:hover{border-color:#1d9bf0}.tile .item{border:0;flex:1;padding:8px 5px 8px 9px;display:grid;gap:3px;min-height:58px;align-content:center}.tile .item strong{font-size:12px;line-height:1.25;font-weight:650}.tile .icon-action{align-self:flex-start;margin:3px 3px 0 0;width:22px;height:22px}.tile.accent{border-color:var(--blue-line);background:var(--blue-bg)}.tile.accent strong{color:var(--blue-text)}.toolbar{background:var(--card);border-radius:9px;padding:5px 7px}.toolbar label{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:12px}.toolbar select{width:auto;max-width:116px;padding:3px 5px}.section-title{font-size:12px;font-weight:650;color:var(--muted)}.saved{border-top:1px solid var(--line);padding-top:8px}.link-button{border:0;color:var(--blue-text);text-align:center;font-weight:600;padding:6px}.trigger{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--blue-line);color:var(--blue-text);border-radius:999px;padding:6px 10px;font-weight:650;white-space:nowrap;box-shadow:0 2px 8px #0001}.glyph{width:16px;height:16px;flex:none;color:var(--blue-text)}.icon-action .glyph,.toggle .glyph{width:14px;height:14px;color:inherit}.confirmed:not([hidden]){border:1px solid var(--blue-line);background:var(--blue-bg);border-radius:10px;padding:8px;max-height:none;overflow:visible}.confirmed .sub{overflow-wrap:anywhere}.saved .row{gap:3px}.saved .item{padding:6px}.saved .small{border:0}.empty{font-size:11px;color:var(--muted);padding:1px 0}.settings{border:1px solid var(--line);border-radius:9px;padding:8px}.settings select{width:auto}.confirmed details{border-top:1px solid var(--blue-line);padding-top:5px;min-width:0}.confirmed summary{cursor:pointer;padding:3px 0}.confirmed details button{display:block;width:100%;margin-top:4px;overflow-wrap:anywhere}`;
 const ICONS={search:"M21 21l-5-5 M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0",new:"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M19 8v6 M16 11h6",hot:"M12 22c-4 0-7-3-7-7 0-3 2-5 4-8 0 3 2 4 3 4 2-3 2-6 1-9 4 4 7 8 7 13 0 4-4 7-8 7Z",zap:"M13 2 3 14h8l-1 8L21 10h-8Z",check:"M12 2l3 3 4 1 1 4 2 2-2 3-1 4-4 1-3 2-3-2-4-1-1-4-2-3 2-2 1-4 4-1Z M8 12l3 3 5-6",users:"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M17 3a4 4 0 0 1 0 8",clock:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2",edit:"M13 6l5 5 M4 20l5-1L21 7l-5-5L4 14Z",settings:"M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6",down:"m6 9 6 6 6-6",up:"m6 15 6-6 6 6",close:"m6 6 12 12 M18 6 6 18",back:"m15 18-6-6 6-6"};
@@ -32,7 +32,7 @@ export function mountSearchAssistant({win,api}){
   const next=new Set();
   for(const article of doc.querySelectorAll('main [data-testid="primaryColumn"] article')){
    if(article.closest('[role="dialog"],[data-testid="sidebarColumn"]')||article.parentElement?.closest("article"))continue;
-   const reason=safe&&sensitivePost(article)?"sensitive":followedExclusion(facts.get(article),filters)?"followed":null;
+   const reason=safe&&sensitivePost(article)?"sensitive":filters&&politicalPost(article)?"political":followedExclusion(facts.get(article),filters)?"followed":null;
    if(reason){next.add(article);if(article.getAttribute(FILTER_ATTR)!==reason)article.setAttribute(FILTER_ATTR,reason);}
   }
   for(const node of hiddenPosts)if(!next.has(node))node.removeAttribute(FILTER_ATTR);
@@ -43,12 +43,12 @@ export function mountSearchAssistant({win,api}){
  function renderResults(){
   const box=root?.querySelector(".confirmed");if(!box)return;
   box.replaceChildren();
-  if(!active){box.hidden=true;return;}box.hidden=false;
+  if(!active||active.filters.relationship==="all"){box.hidden=true;return;}box.hidden=false;
   box.append(text(doc,"strong",active.filters.relationship==="not-following"?t("已确认：尚未关注","Confirmed: not following"):t("已确认的关系匹配","Confirmed relationship matches")));
   if(!result){box.append(text(doc,"div",t("等待当前页面的关系证据；若长期无结果，请检查账号洞察的关注关系设置。","Waiting for current relationship evidence; check account-insight relationship settings if this persists."),"sub"));return;}
   const summary=text(doc,"div",t("已识别 "+result.total+" 位 · 确认 "+result.matches.length+" · 待确认 "+result.unknown+" · 排除 "+result.excluded,"Recognized "+result.total+" · Confirmed "+result.matches.length+" · Unknown "+result.unknown+" · Excluded "+result.excluded),"sub");
   summary.dataset.xrhResultCounts=[result.matches.length,result.unknown,result.excluded,result.total].join(":");summary.setAttribute("role","status");box.append(summary);
-  box.append(text(doc,"div",t("已关注作者按已知证据隐藏；未知关系保留待核实。敏感内容尽量过滤。","Known followed authors are hidden; unknown relationships remain unconfirmed. Sensitive content is filtered where detected."),"sub"));
+  box.append(text(doc,"div",t("已关注作者按已知证据隐藏；未知关系保留待核实。过滤已识别成人及政治内容。","Known followed authors are hidden; unknown relationships remain unconfirmed. Detected adult and political posts are filtered."),"sub"));
   if(result.unknown){const q=result.unknownReasons;box.append(text(doc,"div",t("待确认原因（可重叠）：认证 "+q.blue+" · 关系 "+q.relationship+" · 重复证据冲突 "+q.conflict,"Unknown reasons (may overlap): badge "+q.blue+" · relationship "+q.relationship+" · conflicting rows "+q.conflict),"sub"));}
   if(!result.matches.length)box.append(text(doc,"div",result.total?t("当前没有可确认的匹配作者，可继续浏览原生结果。","No confirmed matches yet; continue browsing native results."):t("尚无可识别作者，请等待原生结果或继续浏览。","No recognizable authors yet; wait for native results or continue browsing."),"empty"));
   function locate(item,kind){
@@ -76,9 +76,10 @@ export function mountSearchAssistant({win,api}){
   const owner=visibleViewerHandle(doc),href=win.location.href,key=href+"|"+(owner||"");
   if(key===activeRoute)return;activeRoute=key;const rev=++activeRev;clearFacts();applyTimeline();renderResults();
   if(!owner)return;
-  try{const a=await getActiveSearch(api,owner);if(disposed||rev!==activeRev||!a||a.owner!==visibleViewerHandle(doc)||href!==win.location.href||!Number.isFinite(a.expiresAt)||Date.now()>=a.expiresAt)return;active=a;activeExpanded=true;
+  try{const a=await getActiveSearch(api,owner);if(disposed||rev!==activeRev||!a||a.owner!==visibleViewerHandle(doc)||href!==win.location.href||!Number.isFinite(a.expiresAt)||Date.now()>=a.expiresAt)return;active=a;activeExpanded=a.filters.relationship!=="all"?true:null;applyTimeline();
    expiryTimer=win.setTimeout(()=>{clearFacts();applyTimeline();render();},Math.max(0,a.expiresAt-Date.now()));
    render();
+   if(a.filters.relationship==="all")return;
    stopFacts=subscribeInsightFacts(win,packet=>{
     if(!active||Date.now()>=active.expiresAt||!packet||packet.owner!==active.owner||packet.href!==win.location.href||visibleViewerHandle(doc)!==active.owner){timelineFacts=null;applyTimeline();result=null;resultSignature="";renderResults();return;}
     timelineFacts=packet;applyTimeline();result=summarize(packet.rows,active.filters,active.owner,win);
@@ -155,7 +156,7 @@ export function mountSearchAssistant({win,api}){
    select(t("语言","Language"),"language",LANGS.map(v=>[v,langLabel(v)]),f);
    select(t("时间范围","Time range"),"hours",[0,1,3,6,12,24,72,168,720].map(v=>[v,v?v+" h":t("不限","Any")]),f);
    field(t("最低点赞","Minimum likes"),"minLikes",f,"number");field(t("最低回复","Minimum replies"),"minReplies",f,"number");field(t("指定作者","Author"),"author",f);
-   check(t("蓝 V","Blue checks"),"blue",f);check(t("排除回复","Exclude replies"),"excludeReplies",f);check(t("排除转发","Exclude reposts"),"excludeReposts",f);
+   check(t("创作者主题（未填写关键词时）","Creator topics (without keywords)"),"creatorFocus",f);check(t("蓝 V","Blue checks"),"blue",f);check(t("排除回复","Exclude replies"),"excludeReplies",f);check(t("排除转发","Exclude reposts"),"excludeReposts",f);
    select(t("排序","Sort"),"sort",[["latest",t("最新","Latest")],["top",t("热门","Top")]],f);
    select(t("关注关系","Relationship"),"relationship",RELATIONS.map((v,i)=>[v,[t("不限","Any"),t("我尚未关注","Not following"),t("关注我但我未关注","Follows me, not followed"),t("我已关注","Following"),t("互关","Mutual")][i]]),f);
    f.append(text(doc,"div",buildQuery(editing.filters),"preview"));
@@ -175,8 +176,9 @@ export function mountSearchAssistant({win,api}){
    f.append(button(t("取消","Cancel"),()=>{editing=null;error="";render();}));body.append(f);place();return;
   }
   const opts=row("row spread toolbar"),blue=doc.createElement("input");blue.type="checkbox";blue.checked=config.blue;blue.addEventListener("change",()=>void change({kind:"prefs",blue:blue.checked}));const bl=text(doc,"label",t("仅蓝 V","Blue only"));bl.prepend(blue);const lang=doc.createElement("select");lang.dataset.xrhPreference="post-language";lang.setAttribute("aria-label",t("帖子语言","Post language"));for(const v of LANGS){const o=text(doc,"option",langLabel(v));o.value=v;lang.append(o);}lang.value=config.language;lang.addEventListener("change",()=>void change({kind:"prefs",language:lang.value}));opts.append(bl,lang);body.append(opts);
+  const focusLabel=text(doc,"label",t("创作者优选（AI / 商业 / 创作）","Creator focus (AI / business / content)"),"row sub");const focus=doc.createElement("input");focus.type="checkbox";focus.checked=config.creatorFocus;focus.dataset.xrhPreference="creator-focus";focus.addEventListener("change",()=>void change({kind:"prefs",creatorFocus:focus.checked}));focusLabel.prepend(focus);body.append(focusLabel);
   const cards=row("grid");PRESETS.forEach((p,i)=>{
-   const filters={...p.filters,blue:p.id==="new-blue"?true:config.blue,language:config.language},meta=META[i];
+   const filters={...p.filters,blue:p.id==="new-blue"?true:config.blue,language:config.language,creatorFocus:config.creatorFocus},meta=META[i];
    const tile=row("tile"+(i===0?" accent":""));
    const btn=button("",()=>p.id==="same-topic"?edit({name:zh?p.zh:p.en,filters}):navigate(filters),"item");btn.dataset.xrhPreset=p.id;btn.setAttribute("aria-label",zh?p.zh:p.en);
    const top=row();top.append(glyph(doc,meta[0]),text(doc,"strong",zh?p.zh:p.en));btn.append(top,text(doc,"span",t(meta[1],meta[2]),"sub"));

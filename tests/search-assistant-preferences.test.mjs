@@ -46,7 +46,10 @@ test("relationship search session is exact-route, account and tab bound; stale s
   assert.equal((await call(request,{...sender,url})).active,null);
   assert.deepEqual(api.storage.session.data,{});
   await call({type:"XRH_SEARCH_START_V1",filters,owner:"viewer"});
-  await call({type:"XRH_SEARCH_START_V1",filters:{...filters,relationship:"all"},owner:"viewer"});
+  const ordinary={...filters,relationship:"all"};
+  await call({type:"XRH_SEARCH_START_V1",filters:ordinary,owner:"viewer"});
+  assert.equal((await call(request,{...sender,url:searchUrl(ordinary)})).active.filters.relationship,"all");
+  assert.equal((await call(request,{...sender,url:"https://x.com/search?q=unrelated"})).active,null);
   assert.deepEqual(api.storage.session.data,{});
  }finally{stop();}
 });

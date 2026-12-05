@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize,resultStillOwnsPost,followedExclusion,sensitivePost} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
+import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize,resultStillOwnsPost,followedExclusion,sensitivePost,politicalText,adultText} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
 function fixture(handle,blue,following,id="1"){
  const badge={closest:s=>s==="article"?surface:null,getAttribute:k=>k==="fill"?blue:null,style:{},querySelector:()=>null,querySelectorAll:()=>[]};
  const name={isConnected:true,querySelectorAll:()=>blue?[badge]:[]};
@@ -57,3 +57,5 @@ test("safe fallback detects native sensitive warning and explicit adult solicita
  assert.equal(sensitivePost(article(null,"成人视频，完整版私信")),true);
  assert.equal(sensitivePost(article(null,"企业发布 AI 新产品，点击链接")),false);
 });
+
+test("creator noise rules cover Chinese and English without generic technology exceptions or generic policy false positives",()=>{for(const s of ["总统大选结果，AI分析","国会候选人竞选拉票","Presidential election coverage","Prime minister faces impeachment"])assert.equal(politicalText(s),true,s);for(const s of ["AI产品发布，新订阅政策","X 创作者收益政策更新","business campaign metrics","president of our company released a product"])assert.equal(politicalText(s),false,s);for(const s of ["成人视频合集","NＳＦＷ clips","福利视频完整版私信","OnlyFans link in bio","色情视频 免费领取"])assert.equal(adultText(s),true,s);for(const s of ["如何过滤涉黄内容","成人电影研究：讨论行业监管","AI 编程教程，主页链接","成人教育课程"])assert.equal(adultText(s),false,s);});

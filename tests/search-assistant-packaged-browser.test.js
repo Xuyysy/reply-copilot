@@ -56,6 +56,10 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
   await wait(()=>node("data-xrh-result-counts","1:1:2:4"),"recognized author counts");
+  await evaluate('document.querySelector("#dave [data-testid=tweetText]").textContent="总统大选结果与竞选集会";true');
+  await wait(()=>evaluate('document.querySelector("#dave").getAttribute("data-xrh-search-hidden")==="political"'),"political article hidden");
+  await evaluate('document.querySelector("#dave [data-testid=tweetText]").textContent="X 创作者收益政策更新";true');
+  await wait(()=>evaluate('!document.querySelector("#dave").hasAttribute("data-xrh-search-hidden")'),"creator policy content preserved");
   await wait(()=>evaluate('document.querySelector("#bob").getAttribute("data-xrh-search-hidden")==="followed"&&getComputedStyle(document.querySelector("#bob")).display==="none"'),"known followed author actually hidden");
   assert.equal(await evaluate('document.querySelector("#dave").hasAttribute("data-xrh-search-hidden")'),false,"nonadult government account not hidden by adult filter");
   await evaluate('(()=>{const n=document.createElement("div");n.dataset.testid="sensitiveMediaWarning";n.textContent="This media may contain sensitive material";n.id="fixture-warning";document.querySelector("#dave").append(n);return true})()');
