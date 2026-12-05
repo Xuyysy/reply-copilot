@@ -12,7 +12,7 @@ HTML='''<!doctype html><html><base href="https://x.com/home"><meta name="viewpor
 const main=document.querySelector('main');window.sent=0;window.options={};window.fixtureHref="https://x.com/home";
 function article(id,modern=false,quoted=false){const a=document.createElement('article');if(!modern)a.dataset.testid='tweet';a.innerHTML=modern?`<a aria-hidden="true" href="/alex/status/${id}">time</a><div dir="auto" class="whitespace-pre-wrap">Building in public.</div><div data-engagement-action="reply"><a class="reply" href="/compose/post?in_reply_to=${id}">Reply</a></div>`:`<a href="/alex/status/${id}"><time>now</time></a><div data-testid="tweetText">Building in public.</div><button class="reply" data-testid="reply">Reply</button>`;if(quoted){const q=document.createElement('div');q.dataset.testid='quoteTweet';q.innerHTML='<a href="/quoted/status/777"><time>quote</time></a><div data-testid="tweetText">Nested</div><button data-testid="reply" id="quote-reply">Reply</button>';a.append(q);}return a;}
 function editor(kind){const e=document.createElement(kind==='old'?'div':'textarea');e.id='edit';e.setAttribute('aria-label','Post your reply');e.dataset.testid='tweetTextarea_0';if(kind==='old'){e.contentEditable='true';e.setAttribute('role','textbox');if(options.acceptPaste!==false)e.addEventListener('paste',ev=>{ev.preventDefault();e.textContent=ev.clipboardData.getData('text/plain');e.dispatchEvent(new InputEvent('input',{bubbles:true}));});}return e;}
-function openComposer(id){const o=options;let area;if(o.modal){area=document.createElement('section');area.setAttribute('role','dialog');main.append(area);}else{window.fixtureHref=new URL(o.badRoute?'/compose/post?in_reply_to=999':o.legacyRoute?'/compose/tweet':'/compose/post?in_reply_to='+id,'https://x.com').href;main.replaceChildren();area=main;}if(!o.noPreview)area.append(article(o.badPreview?999:id,!!o.modern));const f=document.createElement('form');f.addEventListener('submit',ev=>{ev.preventDefault();window.sent++;});const wrap=document.createElement('div'),e=editor(o.kind);wrap.append(e);if(o.mirror){e.style.color='transparent';const m=document.createElement('div');m.setAttribute('aria-hidden','true');m.style.whiteSpace='pre-wrap';wrap.append(m);if(o.mirror==='good')e.addEventListener('input',()=>m.textContent=e.value);}f.append(wrap);if(o.attachment){const m=document.createElement('div');m.dataset.testid='attachments';m.innerHTML='<span>attachment</span>';f.append(m);}const b=document.createElement('button');b.type='submit';b.textContent='Post';f.append(b);area.append(f);if(o.secondEditor){const f2=document.createElement('form');f2.append(editor('new'));area.append(f2);}if(o.draft){if(e.localName==='textarea')e.value=o.draft;else e.textContent=o.draft;}if(!o.noFocus)e.focus();if(o.reset)e.addEventListener('input',()=>{queueMicrotask(()=>{e.value='';});});}
+function openComposer(id){const o=options;let area;if(o.modal){area=document.createElement('section');area.setAttribute('role','dialog');main.append(area);}else{window.fixtureHref=new URL(o.badRoute?'/compose/post?in_reply_to=999':o.legacyRoute?'/compose/tweet':'/compose/post?in_reply_to='+id,'https://x.com').href;main.replaceChildren();area=main;}if(!o.noPreview)area.append(article(o.badPreview?999:id,!!o.modern));const f=document.createElement('form');f.addEventListener('submit',ev=>{ev.preventDefault();window.sent++;});const wrap=document.createElement('div'),e=editor(o.kind);wrap.append(e);if(o.mirror){e.style.color='transparent';const m=document.createElement('div');m.setAttribute('aria-hidden','true');m.style.whiteSpace='pre-wrap';wrap.append(m);if(o.mirror==='good')e.addEventListener('input',()=>m.textContent=e.value);}f.append(wrap);if(o.attachment){const m=document.createElement('div');m.dataset.testid='attachments';m.innerHTML='<span>attachment</span>';f.append(m);}const b=document.createElement('button');b.type='submit';b.textContent='Post';b.disabled=true;if(o.ariaDisabled)b.setAttribute('aria-disabled','true');e.addEventListener('input',()=>{if(o.sendDisabled)return;const enable=()=>{b.disabled=!(e.value??e.textContent).length;};if(o.sendDelay)setTimeout(enable,o.sendDelay);else enable();});if(!o.noSend)f.append(b);if(o.duplicateSend){const b2=b.cloneNode(true);b2.disabled=false;f.append(b2);}area.append(f);if(o.secondEditor){const f2=document.createElement('form');f2.append(editor('new'));area.append(f2);}if(o.draft){if(e.localName==='textarea')e.value=o.draft;else e.textContent=o.draft;}if(!o.noFocus)e.focus();if(o.reset)e.addEventListener('input',()=>{queueMicrotask(()=>{e.value='';});});}
 window.setup=(opts)=>{window.options=opts;main.replaceChildren();const a=article(123,!!opts.modern,!!opts.quote);main.append(a);a.querySelector('.reply').addEventListener('click',ev=>{ev.preventDefault();openComposer(123);});if(opts.quote)a.querySelector('#quote-reply').addEventListener('click',()=>openComposer(777));};
 </script>'''
 results=[]
@@ -51,6 +51,13 @@ with sync_playwright() as p:
     def route_only(pg):
         pg.evaluate("window.fixtureHref='https://x.com/compose/post?in_reply_to=999'");empty(pg)
     def remount(pg):filled(pg);pg.locator('[data-rc-ios-poc]').evaluate('(e)=>e.remove()');wait(pg,'filled');assert pg.locator('[data-rc-ios-poc]').count()==1
+    def manual_copy(pg):
+        rejected(pg);fallback=pg.locator('[data-action="manual-copy"]');assert fallback.is_visible();assert fallback.get_attribute('readonly') is not None;assert 'TEST DRAFT' in fallback.input_value();assert raw(pg)==''
+        pg.locator('[data-style="light_humor"]').click();wait(pg,'copy-only');assert 'mock joke' in fallback.input_value()
+    def send_unready(pg):
+        rejected(pg);assert 'TEST DRAFT' in raw(pg);assert pg.locator('[data-action="manual-copy"]').is_visible()
+    def failed_clipboard(pg):
+        filled(pg);pg.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('test refusal'))},configurable:true})");pg.locator('[data-action="copy"]').click();wait(pg,'copy-only');assert pg.locator('[data-action="manual-copy"]').input_value()==raw(pg)
     run('modern route textarea auto-fill + style',{'modern':True},style)
     run('legacy route contenteditable auto-fill + style',{'legacyRoute':True,'kind':'old'},style)
     run('legacy dialog auto-fill',{'modal':True,'kind':'old'},filled)
@@ -76,6 +83,13 @@ with sync_playwright() as p:
     run('attachment arrives while generating',{},late_attachment)
     run('editor replaced while generating',{},replaced)
     run('route changes without DOM mutation',{},route_only)
+    run('native send stays disabled',{'sendDisabled':True},send_unready)
+    run('native send aria disabled',{'ariaDisabled':True},send_unready)
+    run('native send missing',{'noSend':True},send_unready)
+    run('native send ambiguous',{'duplicateSend':True},send_unready)
+    run('native send enabled after controlled delay',{'sendDelay':150},filled)
+    run('manual fallback retains selected candidate',{'kind':'old','acceptPaste':False},manual_copy)
+    run('clipboard refused exposes selectable draft',{},failed_clipboard)
     browser.close()
 print(f"{sum(r['status']=='PASS' for r in results)}/{len(results)} pass")
 (ROOT/'tests/results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))

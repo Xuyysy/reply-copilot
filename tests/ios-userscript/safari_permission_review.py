@@ -124,7 +124,7 @@ def extension_menu_target(root):
     return button_center(matches[0])
 
 def popup_loaded(root):
-    return set(SCRIPT_NAMES).issubset(popup_values(root))
+    return "All Userscripts" not in popup_values(root) and popup_script_names(root)==set(SCRIPT_NAMES)
 
 
 # Native popup structure observed in 15918322686 / 019-safari-userscripts-popup-4.xml.
@@ -144,6 +144,30 @@ def popup_values(root):
     view=popup_webview(root)
     if view is None:return set()
     return {normalized(e.get(k)) for e in view.iter() if e.get("visible")=="true" for k in ("name","label","value")}
+
+def popup_script_names(root):
+    # Actual 017 inventory and 026 install result: PopupItem combines the
+    # script name and the JS file type into one accessible button label.
+    view=popup_webview(root)
+    if view is None:return set()
+    found=set()
+    for name in SCRIPT_NAMES:
+        label=name+" js"
+        rows=[e for e in view.iter("XCUIElementTypeButton") if e.get("visible")=="true"
+              and e.get("name")==e.get("label")==label]
+        if len(rows)>1:raise RuntimeError("Duplicate local script row: "+name)
+        if rows and rows[0].get("enabled")=="true" and rows[0].get("accessible")=="true":
+            found.add(name)
+    return found
+
+def loopback_address_pending(root):
+    # Actual 028 after navigating to the longer local script: Safari shows
+    # ReaderButton/Page Menu before its real address field returns (029).
+    # Only permits a bounded read-only wait; never substitutes for address.
+    visible=visible_nodes(root)
+    if any(e.tag=="XCUIElementTypeTextField" and e.get("name")=="TabBarItemTitle" for e in visible):
+        return False
+    return len([e for e in visible if e.tag=="XCUIElementTypeButton" and e.get("name")=="ReaderButton" and e.get("label")=="Page Menu"])==1
 
 def popup_button(root,names):
     view=popup_webview(root)

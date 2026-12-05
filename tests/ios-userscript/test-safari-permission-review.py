@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, popup_script_names, loopback_address_pending
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
 BASE='<root><XCUIElementTypeTextField visible="true" name="TabBarItemTitle" label="Address" value="127.0.0.1"/>{}</root>'
@@ -90,8 +90,8 @@ class PopupTests(unittest.TestCase):
         root=ET.fromstring('<root><XCUIElementTypePopover visible="true"><XCUIElementTypeButton name="Userscripts-Debug" enabled="true" visible="true" x="20" y="40" width="120" height="44"/><XCUIElementTypeButton name="Userscripts" enabled="true" visible="true" x="20" y="90" width="120" height="44"/></XCUIElementTypePopover></root>')
         with self.assertRaises(RuntimeError):extension_menu_target(root)
     def test_both_popup_scripts_required(self):
-        r=popup_fixture('<XCUIElementTypeStaticText visible="true" label="Reply Helper isolated simulator GM probe"/><XCUIElementTypeStaticText visible="true" label="Reply Helper LOCAL Safari fixture ONLY"/>')
-        self.assertTrue(popup_loaded(r));list(r.iter("XCUIElementTypeStaticText"))[-1].set("visible","false");self.assertFalse(popup_loaded(r))
+        r=popup_fixture(actual_script_rows())
+        self.assertTrue(popup_loaded(r));list(r.iter("XCUIElementTypeButton"))[-1].set("visible","false");self.assertFalse(popup_loaded(r))
 
 # Structural subset of actual artifact 15917860793, 014-safari-page-menu.xml.
 ACTUAL_CELL='<XCUIElementTypeCell name="Userscripts-Debug" label="Userscripts-Debug" enabled="true" visible="true" accessible="true" x="23" y="739" width="356" height="51"><XCUIElementTypeOther><XCUIElementTypeStaticText name="Userscripts-Debug" label="Userscripts-Debug" visible="true"/></XCUIElementTypeOther></XCUIElementTypeCell>'
@@ -143,4 +143,28 @@ class LocalInstallTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):install_confirmation(self.install_root(),"Reply Helper isolated simulator GM probe",("GM.setClipboard",))
     def test_reject_duplicate_button(self):
         with self.assertRaises(RuntimeError):install_confirmation(self.install_root(popup_btn("Install")),"Reply Helper LOCAL Safari fixture ONLY",("GM.setClipboard",))
+
+def actual_script_rows():
+    return ''.join(popup_btn(n+" js").replace('enabled="true"','enabled="true" accessible="true"') for n in ("Reply Helper isolated simulator GM probe","Reply Helper LOCAL Safari fixture ONLY"))
+class ActualScriptRowsTests(unittest.TestCase):
+    def test_actual_inventory_names_but_not_matches(self):
+        root=popup_fixture(popup_text("All Userscripts")+actual_script_rows())
+        self.assertEqual(popup_script_names(root),{"Reply Helper isolated simulator GM probe","Reply Helper LOCAL Safari fixture ONLY"})
+        self.assertFalse(popup_loaded(root))
+    def test_actual_installed_matches(self):
+        self.assertTrue(popup_loaded(popup_fixture(popup_text("Installed")+actual_script_rows())))
+    def test_plain_metadata_text_not_match(self):
+        self.assertFalse(popup_loaded(popup_fixture(popup_text("Reply Helper isolated simulator GM probe")+popup_text("Reply Helper LOCAL Safari fixture ONLY"))))
+    def test_duplicate_actual_row_rejected(self):
+        with self.assertRaises(RuntimeError):popup_loaded(popup_fixture(actual_script_rows()*2))
+    def test_inaccessible_row_not_counted(self):
+        self.assertFalse(popup_loaded(popup_fixture(actual_script_rows().replace('accessible="true"','accessible="false"',1))))
+    def test_reader_transition_only(self):
+        r=ET.fromstring('<root><XCUIElementTypeButton name="ReaderButton" label="Page Menu" visible="true"/></root>')
+        self.assertTrue(loopback_address_pending(r))
+        with self.assertRaises(RuntimeError):verify_loopback_address(r)
+    def test_wrong_visible_host_not_pending(self):
+        r=ET.fromstring('<root><XCUIElementTypeButton name="ReaderButton" label="Page Menu" visible="true"/><XCUIElementTypeTextField name="TabBarItemTitle" label="Address" value="x.com" visible="true"/></root>')
+        self.assertFalse(loopback_address_pending(r))
+        with self.assertRaises(RuntimeError):verify_loopback_address(r)
 if __name__=="__main__": unittest.main()

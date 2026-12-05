@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, SCRIPT_NAMES
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, SCRIPT_NAMES, popup_script_names, loopback_address_pending
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -202,11 +202,23 @@ def inspect_safari_permission(fixture,udid,open_url):
     else:
         print("No review banner observed; proceed to actual injection gate",flush=True)
 
+def await_loopback_address(root,label):
+    for i in range(6):
+        if not loopback_address_pending(root):
+            verify_loopback_address(root)
+            return root
+        if i==5:raise RuntimeError("Safari address remained unavailable after reader transition")
+        time.sleep(1)
+        root=evidence(label+"-address-wait-"+str(i),screenshot=False)
+    raise RuntimeError("Safari address not verified")
+
 def open_native_popup():
     require_safari()
     root=evidence("safari-before-popup")
     if popup_webview(root) is not None:return root
-    if open_review(root):root=evidence("safari-after-review-before-popup")
+    if visible_alerts(root):root=evidence("safari-after-review-before-popup") if open_review(root) else root
+    root=await_loopback_address(root,"before-popup")
+    if open_review(root):root=await_loopback_address(evidence("safari-after-review-before-popup"),"after-review")
     tap_safari(page_menu_target(root))
     time.sleep(2)
     root=evidence("safari-page-menu")
@@ -235,8 +247,7 @@ def close_popup(root):
         exact_safari_click("//XCUIElementTypeNavigationBar[@name='Userscripts-Debug']//XCUIElementTypeButton[@name='Done' and @label='Done']")
         root=evidence("safari-popup-closed-native")
     if popup_webview(root) is not None:raise RuntimeError("Userscripts popup failed to close")
-    verify_loopback_address(root)
-    return root
+    return await_loopback_address(root,"popup-closed")
 
 def wait_popup_values(label,predicate,tries=6):
     for i in range(tries):
@@ -296,7 +307,7 @@ def initialize_popup(fixture,udid,open_url):
         # original files were seeded. First read the native script inventory.
         tap_safari(popup_button(root,("Open save location",)))
         root=wait_popup_values("local-popup-inventory",lambda r:"All Userscripts" in popup_values(r))
-        listed=popup_values(root)
+        listed=popup_script_names(root)
         print("Native inventory contains expected scripts:",[n for n in SCRIPT_NAMES if n in listed],flush=True)
         tap_safari(popup_button(root,("Go back",)))
         root=wait_popup_values("local-popup-refreshed",lambda r:popup_loaded(r) or "No matched userscripts" in popup_values(r))
@@ -307,6 +318,8 @@ def initialize_popup(fixture,udid,open_url):
             keys=[k for k,n in zip(("probe","product"),SCRIPT_NAMES) if n not in listed] or ["probe"]
             for key in keys:
                 root=install_local_script(root,fixture,udid,open_url,key)
+                # Observed 026: one native reinstall updated matches for both.
+                if popup_loaded(root):break
             close_popup(root)
             open_url(udid,"http://127.0.0.1:18765/")
             time.sleep(2)
@@ -328,7 +341,7 @@ def live_product(product,udid,out,open_url):
     def tap_reply(case):
         if execute("mobile: activeAppInfo",{}).get("bundleId")!="com.apple.mobilesafari":
             raise RuntimeError("Safari not foreground")
-        root=evidence("product-"+case+"-before")
+        root=await_loopback_address(evidence("product-"+case+"-before"),"product-"+case)
         visible=[e for e in root.iter() if e.get("visible")=="true"]
         if any(e.tag=="XCUIElementTypeAlert" for e in visible):
             raise RuntimeError("Unexpected alert")

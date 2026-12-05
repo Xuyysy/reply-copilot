@@ -30,13 +30,13 @@ reply.addEventListener('click',ev=>{
  editor.addEventListener('input',()=>inputs++);
  wrapper.append(editor);form.append(wrapper);
  if(kind==='attachment'){const node=document.createElement('div');node.dataset.testid='attachments';const preview=document.createElement('span');preview.textContent='Local attachment placeholder';node.append(preview);form.append(node);}
- const submit=document.createElement('button');submit.type='submit';submit.textContent='Post';form.append(submit);
+ const submit=document.createElement('button');submit.type='submit';submit.textContent='Post';submit.disabled=!(editor.value??editor.innerText).length;editor.addEventListener('input',()=>{submit.disabled=!(editor.value??editor.innerText).length;});form.append(submit);
  dialog.append(form);main.append(dialog);
  editor.focus();
  setTimeout(async()=>{
   const hosts=[...document.querySelectorAll('[data-rc-ios-poc]')],host=hosts[0];
   const r={kind,clicked,inputs,submits,text:editor.value??editor.innerText,hostCount:hosts.length,
-   state:host?.dataset.state??null,inline:host?getComputedStyle(host).position==='static'&&host.getBoundingClientRect().right<=innerWidth:false};
+   submitEnabled:!submit.disabled,state:host?.dataset.state??null,inline:host?getComputedStyle(host).position==='static'&&host.getBoundingClientRect().right<=innerWidth:false};
   const response=await fetch(here.origin+'/rh-product-report/'+here.pathname.split('/').at(-2)+'/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r),cache:'no-store'});
   document.getElementById('result').textContent=response.ok?'Product evidence accepted':'Product evidence rejected';
  },1800);
@@ -61,7 +61,7 @@ class ProductEvidence:
             success=case in ("textarea","contenteditable")
             expected={"kind":case,"clicked":1,"inputs":1 if success else 0,"submits":0,
                 "text":EXPECTED if success else DRAFT if case=="draft" else "",
-                "hostCount":1,"state":"filled" if success else "protected","inline":True}
+                "hostCount":1,"submitEnabled":success or case=="draft","state":"filled" if success else "protected","inline":True}
             errors=[k for k,v in expected.items() if not isinstance(r,dict) or k not in r or type(r[k]) is not type(v) or r[k]!=v]
             self.reports[case]={"ok":not errors,"errors":errors,"report":r}
             return not errors

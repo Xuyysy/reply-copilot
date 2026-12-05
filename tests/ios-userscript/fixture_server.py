@@ -268,8 +268,11 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
         with (out/"result.txt").open("a") as file:
             file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
                        +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
-        if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
+        # The mock product runs at document-idle. Collect its independent
+        # native evidence even if the stricter document-start gate fails.
+        # Overall CI still fails for unverified start timing.
         if after_probe is not None:after_probe(evidence.product,udid,out,open_url)
+        if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
         return True
     finally:
         save()
