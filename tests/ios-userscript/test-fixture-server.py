@@ -5,7 +5,7 @@ import unittest
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS
+from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS, loading_verified, PARSER_DELAY_SECONDS
 
 class FixtureTests(unittest.TestCase):
     def setUp(self):
@@ -88,6 +88,43 @@ class FixtureTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as exc:urlopen(base+e.path("rh-install","other.user.js"),timeout=3)
             self.assertEqual(exc.exception.code,404)
             self.assertEqual(e.snapshot()["install_reads"],{"probe":1,"product":1})
+        finally:
+            server.shutdown();server.server_close();thread.join(3)
+
+    def test_fast_loading_gate_unchanged(self):
+        for phase in (1,2):self.assertTrue(self.e.submit(phase,self.valid(phase)))
+        self.assertTrue(loading_verified(self.e.snapshot()))
+        self.e.reports[1]["report"]["probe"]["readyState"]="complete"
+        self.assertFalse(loading_verified(self.e.snapshot()))
+    def test_controlled_resource_required_for_timing(self):
+        self.e.controlled_loading=True
+        for phase in (1,2):self.assertTrue(self.e.submit(phase,self.valid(phase)))
+        self.assertFalse(loading_verified(self.e.snapshot()))
+        for phase in (1,2):
+            self.assertTrue(self.e.begin_parser_resource(phase))
+            self.e.finish_parser_resource(phase,PARSER_DELAY_SECONDS)
+        self.assertTrue(loading_verified(self.e.snapshot()))
+        self.e.parser_resources[2]["elapsed_ms"]=1
+        self.assertFalse(loading_verified(self.e.snapshot()))
+    def test_fast_page_does_not_have_delay(self):
+        self.assertNotIn(b"rh-parser-resource",self.e.probe_page(1))
+        self.assertFalse(self.e.begin_parser_resource(1))
+    def test_controlled_http_resource_scope(self):
+        e=Evidence(controlled_loading=True)
+        server=ThreadingHTTPServer(("127.0.0.1",0),handler(e,False))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            base=f"http://127.0.0.1:{server.server_port}"
+            with self.assertRaises(HTTPError) as exc:urlopen(base+e.path("rh-parser-resource",1),timeout=5)
+            self.assertEqual(exc.exception.code,404)
+            with urlopen(base+e.path("rh-probe",1),timeout=5) as res:
+                self.assertIn(e.path("rh-parser-resource",1).encode(),res.read())
+            with urlopen(base+e.path("rh-parser-resource",1),timeout=5) as res:
+                self.assertEqual(res.read(),b"/* inert local parser-blocking resource */")
+            self.assertGreaterEqual(e.snapshot()["parser_resources"][1]["elapsed_ms"],2000)
+            for path in (e.path("rh-parser-resource",1),"/rh-parser-resource/wrong/1",e.path("rh-parser-resource",2)):
+                with self.assertRaises(HTTPError) as exc:urlopen(base+path,timeout=5)
+                self.assertEqual(exc.exception.code,404)
         finally:
             server.shutdown();server.server_close();thread.join(3)
 

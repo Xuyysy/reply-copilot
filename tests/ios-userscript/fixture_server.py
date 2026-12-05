@@ -31,11 +31,15 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
 })().catch(e=>document.getElementById('status').textContent='Fixture error: '+e);
 </script></body></html>"""
 
+PARSER_DELAY_SECONDS=2.0
+
 class Evidence:
-    def __init__(self,install_scripts=None):
+    def __init__(self,install_scripts=None,controlled_loading=False):
         self.nonce=secrets.token_hex(16)
         self.install_scripts=dict(install_scripts or {})
         self.install_reads={}
+        self.controlled_loading=controlled_loading
+        self.parser_resources={}
         self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
@@ -50,7 +54,23 @@ class Evidence:
         with self.lock:
             return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
                     "cors_control_phases":sorted(self.control),"reports":dict(self.reports),
-                    "install_reads":dict(self.install_reads)}
+                    "install_reads":dict(self.install_reads),"controlled_loading":self.controlled_loading,
+                    "parser_resources":dict(self.parser_resources)}
+    def probe_page(self,phase):
+        with self.lock:self.pages.add(phase)
+        if not self.controlled_loading:return PAGE.encode()
+        # Separate, deliberately parser-blocked navigation. The resource
+        # contains no code to alter readyState, GM, the marker or the report.
+        tag='<script src="'+self.path("rh-parser-resource",phase)+'"></script>'
+        return PAGE.replace("</head>",tag+"</head>",1).encode()
+    def begin_parser_resource(self,phase):
+        with self.lock:
+            if not self.controlled_loading or phase not in self.pages or phase in self.parser_resources:return False
+            self.parser_resources[phase]={"completed":False}
+            return True
+    def finish_parser_resource(self,phase,elapsed):
+        with self.lock:
+            self.parser_resources[phase]={"completed":True,"elapsed_ms":round(elapsed*1000)}
     def read_install(self,key):
         with self.lock:
             if key not in self.install_scripts:return None
@@ -126,9 +146,14 @@ def handler(evidence,challenge_only):
                             return self.send_bytes(409,b"page not requested")
                         evidence.issued.add(phase)
                     return self.send_bytes(200,evidence.challenges[phase].encode())
+                if not challenge_only and self.path==evidence.path("rh-parser-resource",phase):
+                    if not evidence.begin_parser_resource(phase):return self.send_bytes(404,b"not found")
+                    started=time.monotonic()
+                    time.sleep(PARSER_DELAY_SECONDS)
+                    evidence.finish_parser_resource(phase,time.monotonic()-started)
+                    return self.send_bytes(200,b"/* inert local parser-blocking resource */","application/javascript")
                 if not challenge_only and self.path==evidence.path("rh-probe",phase):
-                    with evidence.lock: evidence.pages.add(phase)
-                    return self.send_bytes(200,PAGE.encode(),"text/html; charset=utf-8")
+                    return self.send_bytes(200,evidence.probe_page(phase),"text/html; charset=utf-8")
             self.send_bytes(404,b"not found")
         def do_POST(self):
             if challenge_only or self.headers.get("Origin")!="http://127.0.0.1:18765":
@@ -216,6 +241,16 @@ def load_install_scripts(out):
     print("LOCAL_INSTALL_INPUTS=PASS "+json.dumps(digests,sort_keys=True),flush=True)
     return scripts
 
+def loading_verified(snapshot):
+    reports=snapshot["reports"]
+    if not all(reports.get(i,{}).get("ok") is True and
+               reports[i]["report"]["probe"]["readyState"]=="loading" for i in (1,2)):
+        return False
+    if not snapshot["controlled_loading"]:return True
+    resources=snapshot["parser_resources"]
+    return all(resources.get(i,{}).get("completed") is True and
+               resources[i].get("elapsed_ms",0)>=PARSER_DELAY_SECONDS*1000 for i in (1,2))
+
 def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
     out.mkdir(parents=True,exist_ok=True)
     install_scripts=load_install_scripts(out) if before_probe or on_probe_failure else {}
@@ -225,11 +260,22 @@ def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
         success=run_attempt(udid,out,attempt_out,before_probe if attempt==1 else None,
                             after_probe,on_probe_failure if attempt<3 else None,
                             bootstrap=(attempt==1),install_scripts=install_scripts)
-        if success:return
+        if success:
+            # Keep the original fast-page gate. A successful controlled
+            # loading experiment can never override a failed fast page.
+            control_out=out/"gm-controlled-loading"
+            control_out.mkdir(exist_ok=False)
+            controlled=run_attempt(udid,out,control_out,bootstrap=False,
+                                   install_scripts=install_scripts,controlled_loading=True)
+            with (out/"result.txt").open("a") as file:
+                file.write("DOCUMENT_START_CONTROLLED_LOADING="+("PASS" if controlled["timing"] else "NOT_VERIFIED")+"\n")
+            if not success["timing"] or not controlled["timing"]:
+                raise RuntimeError("Document-start loading timing not verified: fast="+str(success["timing"])+", controlled="+str(controlled["timing"]))
+            return
     raise RuntimeError("Exhausted local permission/popup recovery attempts")
 
-def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe_failure=None,bootstrap=True,install_scripts=None):
-    evidence=Evidence(install_scripts)
+def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe_failure=None,bootstrap=True,install_scripts=None,controlled_loading=False):
+    evidence=Evidence(install_scripts,controlled_loading=controlled_loading)
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
     servers=[]
@@ -263,17 +309,17 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
                         print("Actual permission/popup action; retain failure and retry with NEW nonce",flush=True)
                         return False
                 raise RuntimeError(f"Live GM phase {phase} not verified: {report!r}; check site permission/popup and page evidence")
-        reports=evidence.snapshot()["reports"]
-        timing=all(reports[i]["report"]["probe"]["readyState"]=="loading" for i in (1,2))
-        with (out/"result.txt").open("a") as file:
-            file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
-                       +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
-        # The mock product runs at document-idle. Collect its independent
-        # native evidence even if the stricter document-start gate fails.
-        # Overall CI still fails for unverified start timing.
+        snapshot=evidence.snapshot()
+        timing=loading_verified(snapshot)
+        states=[snapshot["reports"][i]["report"]["probe"]["readyState"] for i in (1,2)]
+        print("GM_NAVIGATION_TIMING", "controlled" if controlled_loading else "fast", states, "verified", timing,flush=True)
+        if not controlled_loading:
+            with (out/"result.txt").open("a") as file:
+                file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
+                           +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
+        # Keep functional product evidence distinct from timing.
         if after_probe is not None:after_probe(evidence.product,udid,out,open_url)
-        if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
-        return True
+        return {"timing":timing}
     finally:
         save()
         for server,thread in servers:
