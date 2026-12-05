@@ -1,7 +1,9 @@
-"""Wait for the exact selected simulator without racing a second boot command."""
+"""Boot the exact selected device; do not re-enumerate CoreSimulator after boot."""
 import json
+import pathlib
 import subprocess
 import sys
+import time
 
 def selected_state(data, udid):
     matches=[d for runtime,devices in data["devices"].items()
@@ -13,19 +15,34 @@ def selected_state(data, udid):
         raise RuntimeError(f"Unexpected simulator state: {state}")
     return state
 
-def ensure_booted(udid, run=subprocess.run):
-    def state():
-        result=run(["xcrun","simctl","list","devices","available","-j"],
-                   check=True,capture_output=True,text=True,timeout=30)
-        return selected_state(json.loads(result.stdout),udid)
-    print("Selected device before bootstatus:",state(),flush=True)
-    # -b starts a shutdown device if necessary; otherwise wait on the same target.
-    # No independent simctl boot call after Simulator.app can auto-boot it.
+def ensure_booted(udid, inventory, run=subprocess.run):
+    # The inventory is the same one used to select and fingerprint this device.
+    # It validates identity, not the current state after opening Simulator.app.
+    print("Selected device inventory state:",selected_state(inventory,udid),flush=True)
+    started=time.monotonic()
     run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=480)
-    final=state()
-    print("Selected device after bootstatus:",final,flush=True)
-    if final!="Booted":
-        raise RuntimeError("bootstatus returned without selected device Booted")
+    print(f"BOOTSTATUS_EXIT_ZERO={udid}; elapsed_seconds={time.monotonic()-started:.1f}",flush=True)
+    # An exact-UDID install/launch and initialized Documents check are the
+    # independent functional readiness gate downstream. Never infer those from
+    # bootstatus alone. Avoid another all-device inventory on a busy runner.
+
+def collect(udid,out,run=subprocess.run):
+    out.mkdir(parents=True,exist_ok=True)
+    commands=[("booted-devices.txt",["xcrun","simctl","list","devices","booted"])]
+    if udid:
+        commands.extend([
+            ("final-screen.log",["xcrun","simctl","io",udid,"screenshot",str(out/"final-screen.png")]),
+            ("shutdown.log",["xcrun","simctl","shutdown",udid])])
+    for name,cmd in commands:
+        with (out/name).open("w") as log:
+            try:
+                run(cmd,check=True,stdout=log,stderr=subprocess.STDOUT,timeout=45)
+            except (subprocess.SubprocessError,OSError) as exc:
+                print(f"Diagnostic {name}: {exc}",file=log)
+                print(f"Diagnostic {name} unavailable: {exc}",flush=True)
 
 if __name__=="__main__":
-    ensure_booted(sys.argv[1])
+    if sys.argv[1]=="collect":
+        collect(sys.argv[2],pathlib.Path(sys.argv[3]))
+    else:
+        ensure_booted(sys.argv[1],json.loads(pathlib.Path(sys.argv[2]).read_text()))

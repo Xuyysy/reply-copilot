@@ -11,7 +11,7 @@ class FixtureTests(unittest.TestCase):
         self.e=Evidence()
         self.e.pages.update((1,2))
         self.e.issued.update((1,2))
-        self.e.control=2
+        self.e.control.update((1,2))
     def valid(self,phase):
         return {"probe":{"nonce":self.e.nonce,"phase":phase,"prior":phase-1,"stored":phase,
                          "http":200,"challenge":self.e.challenges[phase],"error":None,"readyState":"loading"},
@@ -29,6 +29,10 @@ class FixtureTests(unittest.TestCase):
         r=self.valid(1);r["isolation"]=False;self.assertFalse(self.e.submit(1,r))
     def test_no_challenge(self):
         self.e.issued.clear();self.assertFalse(self.e.submit(1,self.valid(1)))
+    def test_control_must_be_phase_specific(self):
+        self.assertTrue(self.e.submit(1,self.valid(1)))
+        self.e.control={1}
+        self.assertFalse(self.e.submit(2,self.valid(2)))
     def test_duplicate(self):
         self.assertTrue(self.e.submit(1,self.valid(1)))
         with self.assertRaises(ValueError): self.e.submit(1,self.valid(1))
@@ -37,6 +41,15 @@ class FixtureTests(unittest.TestCase):
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         try:
             base=f"http://127.0.0.1:{server.server_port}"
+            self.e.control.clear()
+            control=base+self.e.path("cors-control",1)
+            with self.assertRaises(HTTPError) as exc: urlopen(control,timeout=3)
+            self.assertEqual(exc.exception.code,403)
+            self.assertEqual(self.e.control,set())
+            with urlopen(Request(control,headers={"Origin":"http://127.0.0.1:18765"}),timeout=3) as res:
+                self.assertIsNone(res.headers.get("Access-Control-Allow-Origin"))
+                self.assertEqual(res.read(),b"cors control")
+            self.assertEqual(self.e.control,{1})
             with urlopen(base+self.e.path("challenge",1),timeout=3) as res:
                 self.assertIsNone(res.headers.get("Access-Control-Allow-Origin"))
                 self.assertEqual(res.read().decode(),self.e.challenges[1])

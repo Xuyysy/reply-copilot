@@ -12,9 +12,10 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
 (async()=>{
   const [nonce, phaseText]=location.pathname.split('/').slice(2);
   const phase=Number(phaseText);
-  const isolation=typeof window.GM==='undefined' && typeof window.GM_info==='undefined' && typeof window.GM_xmlhttpRequest==='undefined';
+  const isolated=()=>typeof window.GM==='undefined' && typeof window.GM_info==='undefined' && typeof window.GM_xmlhttpRequest==='undefined';
+  const isolationBefore=isolated();
   let corsDenied=false;
-  try { await fetch('http://127.0.0.1:18766/cors-control',{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(5000)}); } catch (_) {corsDenied=true;}
+  try { await fetch('http://127.0.0.1:18766/cors-control/'+nonce+'/'+phase,{mode:'cors',cache:'no-store',signal:AbortSignal.timeout(5000)}); } catch (_) {corsDenied=true;}
   const deadline=Date.now()+25000;
   let report=null;
   while (Date.now()<deadline) {
@@ -22,7 +23,7 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
     if(value!==null) {try {report=JSON.parse(value);} catch (_) {} break;}
     await new Promise(r=>setTimeout(r,200));
   }
-  const res=await fetch('/report/'+nonce+'/'+phase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({probe:report,isolation,corsDenied}),cache:'no-store'});
+  const res=await fetch('/report/'+nonce+'/'+phase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({probe:report,isolation:isolationBefore && isolated(),corsDenied}),cache:'no-store'});
   document.getElementById('status').textContent=res.ok?'Evidence accepted':'Evidence rejected';
 })().catch(e=>document.getElementById('status').textContent='Fixture error: '+e);
 </script></body></html>"""
@@ -33,7 +34,7 @@ class Evidence:
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.pages=set()
         self.issued=set()
-        self.control=0
+        self.control=set()
         self.reports={}
         self.lock=threading.Lock()
     def path(self,kind,phase):
@@ -41,7 +42,7 @@ class Evidence:
     def snapshot(self):
         with self.lock:
             return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
-                    "cors_control_requests":self.control,"reports":dict(self.reports)}
+                    "cors_control_phases":sorted(self.control),"reports":dict(self.reports)}
     def submit(self,phase,body):
         # The report must come from the controlled page and contain a challenge
         # available only from the separate origin. This is not remote attestation.
@@ -62,7 +63,7 @@ class Evidence:
                     errors.append("invalid readyState")
             if not isinstance(body,dict) or body.get("isolation") is not True:
                 errors.append("GM visible in page world or isolation missing")
-            if not isinstance(body,dict) or body.get("corsDenied") is not True or self.control<phase:
+            if not isinstance(body,dict) or body.get("corsDenied") is not True or phase not in self.control:
                 errors.append("cross-origin control missing or unexpectedly accessible")
             if phase not in self.issued: errors.append("challenge not requested")
             if phase==2 and not self.reports.get(1,{}).get("ok"):
@@ -84,12 +85,17 @@ def handler(evidence,challenge_only):
             self.end_headers()
             self.wfile.write(body)
         def do_GET(self):
-            if challenge_only and self.path=="/cors-control":
-                with evidence.lock: evidence.control+=1
-                return self.send_bytes(200,b"cors control")
             if not challenge_only and self.path=="/":
                 return self.send_bytes(200,b"<title>Reply Helper local fixture</title><h1>Local fixture ready</h1>","text/html")
             for phase in (1,2):
+                if challenge_only and self.path==evidence.path("cors-control",phase):
+                    if self.headers.get("Origin")!="http://127.0.0.1:18765":
+                        return self.send_bytes(403,b"invalid origin")
+                    with evidence.lock:
+                        if phase not in evidence.pages:
+                            return self.send_bytes(409,b"page not requested")
+                        evidence.control.add(phase)
+                    return self.send_bytes(200,b"cors control")
                 if challenge_only and self.path==evidence.path("challenge",phase):
                     with evidence.lock:
                         if phase not in evidence.pages:
