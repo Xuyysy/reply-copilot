@@ -52,6 +52,15 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
   await wait(()=>node("data-xrh-result-counts","1:1:2:4"),"recognized author counts");
+  await wait(()=>node("data-xrh-candidate","carol"),"unknown relationship candidate");
+  assert.equal(await node("data-xrh-candidate","bob"),null);assert.equal(await node("data-xrh-candidate","dave"),null);
+  // Model an already-open native author hover card, not an automated visit.
+  await evaluate('(()=>{const card=document.createElement("div");card.id="fixture-hover";card.dataset.testid="HoverCard";const name=document.createElement("div");name.dataset.testid="User-Name";const a=document.createElement("a");a.href="/carol";a.textContent="@carol";name.append(a);const b=document.createElement("button");b.setAttribute("aria-label","Follow @carol");b.textContent="Follow";card.append(name,b);document.body.append(card);return true})()');
+  await wait(()=>node("data-xrh-result","carol"),"current native author card provides evidence");
+  assert.equal(await node("data-xrh-candidate","carol"),null);
+  await evaluate('document.querySelector("#fixture-hover").remove();true');
+  await wait(()=>node("data-xrh-candidate","carol"),"closed author card returns to candidate");
+  assert.equal(await node("data-xrh-result","carol"),null);
   // Add contradictory native evidence for Alice. Search must not reuse the
   // previous cached false relationship to classify her as confirmed.
   await evaluate('(()=>{const b=document.createElement("button");b.setAttribute("aria-label","Following @alice");b.textContent="Following";b.id="conflicting-control";document.querySelector("#alice [data-testid=User-Name]").append(b);return true})()');

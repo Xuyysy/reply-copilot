@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
+import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize,resultStillOwnsPost} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
 function fixture(handle,blue,following,id="1"){
  const badge={closest:s=>s==="article"?surface:null,getAttribute:k=>k==="fill"?blue:null,style:{},querySelector:()=>null,querySelectorAll:()=>[]};
  const name={isConnected:true,querySelectorAll:()=>blue?[badge]:[]};
@@ -24,6 +24,19 @@ test("unknown result reasons distinguish badge and relationship evidence; duplic
  try{
   const rows=[fixture("alice","#1d9bf0",null),fixture("bob",null,false),fixture("carol",null,null),fixture("dave","#1d9bf0",false),fixture("dave","#1d9bf0",true,"2")];
   const r=summarize(rows,{blue:true,relationship:"not-following"},"viewer");
-  assert.equal(r.total,4);assert.equal(r.unknown,4);assert.equal(r.matches.length,0);assert.deepEqual(r.unknownReasons,{blue:2,relationship:2,conflict:1});
+  assert.equal(r.total,4);assert.equal(r.unknown,4);assert.equal(r.matches.length,0);assert.deepEqual(r.unknownReasons,{blue:2,relationship:2,conflict:1});assert.deepEqual(r.candidates.map(x=>x.handle),["alice"]);
+ }finally{delete globalThis.ZaneReplyCopilotContent;}
+});
+
+test("candidate list excludes badge-unknown, known followed and conflicting duplicates; stale identity cannot locate",()=>{
+ globalThis.ZaneReplyCopilotContent={postExtractor:{postIdentity:s=>s.identity}};
+ try{
+  const rows=[fixture("alice","#1d9bf0",null),fixture("bob",null,null),fixture("carol","#1d9bf0",true),fixture("dave","#1d9bf0",false),fixture("dave","#1d9bf0",null,"2"),fixture("eve","#1d9bf0",null)];
+  rows[5].surface.identity.sourceUrl="https://x.com/eve/status/999";
+  const r=summarize(rows,{blue:true,relationship:"not-following"},"viewer");
+  assert.deepEqual(r.candidates.map(x=>x.handle),["alice"]);assert.equal(r.matches.length,0);
+  const row=r.candidates[0];assert.equal(resultStillOwnsPost(row),true);
+  row.surface.identity.sourceUrl="https://x.com/other/status/1";assert.equal(resultStillOwnsPost(row),false);
+  row.surface.identity.sourceUrl="https://x.com/alice/status/1";row.surface.isConnected=false;assert.equal(resultStillOwnsPost(row),false);
  }finally{delete globalThis.ZaneReplyCopilotContent;}
 });

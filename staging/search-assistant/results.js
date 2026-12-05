@@ -30,13 +30,21 @@ export function nativeBlue(name,surface,win){
  if(blue&&other)return null;
  return blue?true:other?false:null;
 }
+// Revalidate the canonical identity at click time: a virtualized native
+// article can be recycled while a result button is still rendered.
+export function resultStillOwnsPost(row){
+ if(!row?.surface?.isConnected)return false;
+ const id=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(row.surface);
+ if(!id||String(id.statusId)!==String(row.id))return false;
+ try{const u=new URL(id.sourceUrl),m=u.pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)\/?$/);return Boolean(m&&m[1].toLowerCase()===row.handle&&m[2]===String(row.id)&&["https://x.com","https://twitter.com"].includes(u.origin)&&!u.username&&!u.password);}catch{return false;}
+}
 export function summarize(rows,filters,owner,win){
  const extractor=globalThis.ZaneReplyCopilotContent?.postExtractor,unique=new Map();
  for(const r of rows.slice(0,300)){
   if(!r.surface?.isConnected||typeof r.handle!=="string")continue;
   const identity=extractor?.postIdentity(r.surface);
   if(!identity?.statusId||!identity.sourceUrl)continue;
-  let author;try{const u=new URL(identity.sourceUrl);author=u.pathname.split("/")[1].toLowerCase();if(!["https://x.com","https://twitter.com"].includes(u.origin))continue;}catch{continue;}
+  let author;try{const u=new URL(identity.sourceUrl),m=u.pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)\/?$/);if(!m||m[2]!==String(identity.statusId)||!["https://x.com","https://twitter.com"].includes(u.origin)||u.username||u.password)continue;author=m[1].toLowerCase();}catch{continue;}
   if(author!==r.handle)continue;
   const blue=nativeBlue(r.name,r.surface,win);
   const status=classify({blue,following:r.following,followsYou:r.followsYou,self:r.handle===owner},filters);
@@ -48,5 +56,5 @@ export function summarize(rows,filters,owner,win){
  }
  const values=[...unique.values()];
  const unknown=values.filter(r=>r.status==="unknown");
- return {matches:values.filter(r=>r.status==="match"),unknown:unknown.length,excluded:values.filter(r=>r.status==="excluded").length,total:values.length,unknownReasons:{blue:unknown.filter(r=>r.reasons?.blue).length,relationship:unknown.filter(r=>r.reasons?.relationship).length,conflict:unknown.filter(r=>r.reasons?.conflict).length}};
+ return {matches:values.filter(r=>r.status==="match"),candidates:unknown.filter(r=>r.reasons?.relationship&&!r.reasons?.blue&&!r.reasons?.conflict),unknown:unknown.length,excluded:values.filter(r=>r.status==="excluded").length,total:values.length,unknownReasons:{blue:unknown.filter(r=>r.reasons?.blue).length,relationship:unknown.filter(r=>r.reasons?.relationship).length,conflict:unknown.filter(r=>r.reasons?.conflict).length}};
 }
