@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from product_fixture import ProductEvidence, CASES, run_product
 
 PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reply Helper GM probe</title></head><body><h1>Isolated GM probe</h1><p id="status">Waiting for Userscripts</p><script>
 (async()=>{
@@ -31,6 +32,7 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
 class Evidence:
     def __init__(self):
         self.nonce=secrets.token_hex(16)
+        self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
         self.pages=set()
@@ -86,6 +88,10 @@ def handler(evidence,challenge_only):
             self.end_headers()
             self.wfile.write(body)
         def do_GET(self):
+            if not challenge_only:
+                for case in CASES:
+                    if self.path==evidence.product.path("rh-product",case):
+                        return self.send_bytes(200,evidence.product.page(case),"text/html; charset=utf-8")
             if not challenge_only and self.path=="/":
                 evidence.bootstrap_seen.set()
                 return self.send_bytes(200,b"<title>Reply Helper local fixture</title><h1>Local fixture ready</h1>","text/html")
@@ -111,6 +117,15 @@ def handler(evidence,challenge_only):
         def do_POST(self):
             if challenge_only or self.headers.get("Origin")!="http://127.0.0.1:18765":
                 return self.send_bytes(403,b"not permitted")
+            for case in CASES:
+                if self.path==evidence.product.path("rh-product-report",case):
+                    try:
+                        size=int(self.headers.get("Content-Length","0"))
+                        if not 0<size<=8192:raise ValueError("invalid size")
+                        ok=evidence.product.submit(case,json.loads(self.rfile.read(size)))
+                    except (ValueError,TypeError):
+                        return self.send_bytes(400,b"invalid product report")
+                    return self.send_bytes(200 if ok else 422,b"accepted" if ok else b"rejected")
             for phase in (1,2):
                 if self.path==evidence.path("report",phase):
                     try:
@@ -134,7 +149,7 @@ def open_url(udid,url):
             subprocess.run(["xcrun","simctl","bootstatus",udid],check=True,timeout=180)
             time.sleep(5)
 
-def run_gate(udid,out,before_probe=None):
+def run_gate(udid,out,before_probe=None,after_probe=None):
     evidence=Evidence()
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
@@ -171,6 +186,7 @@ def run_gate(udid,out,before_probe=None):
             file.write("USERSCRIPTS_INJECTION=PASS\nGM_API=PASS\nPAGE_WORLD_ISOLATION=PASS\n"
                        +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
         if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
+        if after_probe is not None:after_probe(evidence.product,udid,out,open_url)
     finally:
         save()
         # These are daemon server threads on a disposable runner.

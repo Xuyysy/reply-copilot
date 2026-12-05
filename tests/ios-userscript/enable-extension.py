@@ -6,6 +6,8 @@ from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
 from safari_permission_review import review_target
 from fixture_server import run_gate
+from product_fixture import run_product
+from settings_geometry import rect
 
 OUT = pathlib.Path(os.environ["OUT"]) / "extension-settings"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -136,6 +138,24 @@ def inspect_safari_permission():
     (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\n")
     raise RuntimeError("Safari Review opened for evidence only; no website permission granted")
 
+def live_product(product,udid,out,open_url):
+    def tap_reply(case):
+        if execute("mobile: activeAppInfo",{}).get("bundleId")!="com.apple.mobilesafari":
+            raise RuntimeError("Safari not foreground")
+        root=evidence("product-"+case+"-before")
+        visible=[e for e in root.iter() if e.get("visible")=="true"]
+        if any(e.tag=="XCUIElementTypeAlert" for e in visible):
+            raise RuntimeError("Unexpected alert")
+        names={v.strip() for e in visible for k in ("name","label","value") if (v:=e.get(k))}
+        if "RH product fixture" not in names or not names.intersection({"127.0.0.1","127.0.0.1:18765"}):
+            raise RuntimeError("Local product fixture identity not verified")
+        buttons=[e for e in visible if e.tag=="XCUIElementTypeButton" and "Reply" in (e.get("name"),e.get("label")) and e.get("enabled")=="true"]
+        if len(buttons)!=1:raise RuntimeError("Expected unique native Reply button")
+        x,y,w,h=rect(buttons[0])
+        if execute("mobile: activeAppInfo",{}).get("bundleId")!="com.apple.mobilesafari":raise RuntimeError("Safari foreground changed")
+        execute("mobile: tap",{"x":x+w/2,"y":y+h/2})
+    run_product(product,udid,out,open_url,tap_reply,lambda case:evidence("product-"+case+"-after"))
+
 stage="settings"
 try:
     capabilities={
@@ -194,7 +214,7 @@ try:
     (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_SETTINGS_ENABLE=PASS\nREPLY_AUTOFILL=NOT_TESTED\nPHYSICAL_IPHONE=NOT_TESTED\n")
     stage="safari"
     # Keep the same native WDA session; no second session launch or UI reset.
-    run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),before_probe=inspect_safari_permission)
+    run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),before_probe=inspect_safari_permission,after_probe=live_product)
 except Exception as exc:
     print(stage.upper()+"_PROBE_FAILED:",exc,file=sys.stderr,flush=True)
     if SID:

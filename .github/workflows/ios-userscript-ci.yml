@@ -7,6 +7,7 @@ on:
       - 'tests/ios-userscript/**'
       - 'userscript/**'
       - 'scripts/build-userscript.mjs'
+      - 'scripts/build-local-product-fixture.mjs'
       - 'tests/test_mobile_poc.py'
       - 'content/composer-adapter.js'
       - 'content/reply-detector.js'
@@ -73,6 +74,7 @@ jobs:
           python3 tests/ios-userscript/test-fixture-server.py
           python3 tests/ios-userscript/test-settings-read.py
           python3 tests/ios-userscript/test-safari-permission-review.py
+          python3 tests/ios-userscript/test-product-fixture.py
       - name: Initialize runner-local paths
         shell: bash
         run: |
@@ -84,6 +86,10 @@ jobs:
           set -euo pipefail
           node scripts/build-userscript.mjs | tee "$OUT/product-build.log"
           node --check dist/userscript-staging/x-reply-helper-staging.user.js
+          node scripts/build-local-product-fixture.mjs
+          node --check dist/userscript-staging/local-product-fixture.user.js
+          cp dist/userscript-staging/local-product-fixture.user.js "$OUT/"
+          (cd "$OUT" && shasum -a 256 local-product-fixture.user.js > local-product-fixture.sha256)
           cp dist/userscript-staging/x-reply-helper-staging.user.js "$OUT/"
           (cd "$OUT" && shasum -a 256 x-reply-helper-staging.user.js > product-userscript.sha256)
       - name: Inspect Xcode and select an available iPhone
@@ -182,6 +188,7 @@ jobs:
           done
           test -f "$DATA/Documents/Demo_user_script.user.js"
           cp tests/ios-userscript/injection-probe.user.js "$DATA/Documents/Reply_Helper_CI_probe.user.js"
+          cp "$OUT/local-product-fixture.user.js" "$DATA/Documents/Reply_Helper_CI_local_product.user.js"
           shasum -a 256 "$DATA/Documents/Reply_Helper_CI_probe.user.js" > "$OUT/probe-installed.sha256"
           ls -la "$DATA/Documents" > "$OUT/documents.txt"
           xcrun simctl io "$SIMULATOR_UDID" screenshot "$OUT/userscripts-launch.png"
