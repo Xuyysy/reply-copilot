@@ -28,11 +28,28 @@ test('transport diagnostic sends only two fixed local synthetic requests and red
  await runInNewContext(code,{URL,location:{href:'http://127.0.0.1:18765'+path+'page'},window,document:{documentElement:{setAttribute(k,v){assert.equal(k,'data-rh-transport-result');marker=JSON.parse(v);}}},
  GM:{async xmlHttpRequest(r){calls.push(r);const kind=r.url.endsWith('/direct')?'direct':'redirect';return {status:200,responseURL:kind==='direct'?r.url:'http://127.0.0.1:18765'+path+'landing',responseText:'local transport '+(kind==='direct'?'direct':'landing')};}}});
  assert.equal(calls.length,2);for(let i=0;i<2;i++){assert.equal(calls[i].method,'POST');assert.equal(calls[i].url,'http://127.0.0.1:18766'+path+['direct','redirect'][i]);assert.equal(calls[i].headers.Authorization,'Bearer rh-fixture-'+nonce);assert.deepEqual(JSON.parse(calls[i].data),{kind:'local-transport',nonce});}
- assert.deepEqual(marker,{direct:{status:200,exactResponseUrl:true,exactBody:true},redirect:{status:200,exactResponseUrl:true,exactBody:true}});
+ assert.deepEqual(marker,{direct:{status:200,exactResponseUrl:true,exactBody:true},redirect:{status:200,exactResponseUrl:true,exactBody:true},nativeFetch:{direct:{status:0,exactResponseUrl:false,exactBody:false},redirect:{status:0,exactResponseUrl:false,exactBody:false}}});
 });
 test('transport diagnostic never runs outside exact top-level local page',async()=>{
  for(const href of ['https://x.com/rh-transport/'+nonce+'/page','http://127.0.0.1:18765/rh-transport/'+nonce+'/page?bad=1','http://127.0.0.1:18766/rh-transport/'+nonce+'/page']){
   const r=await run(href);assert.equal(r.calls,0);assert.equal(r.value,null);
  }
  const r=await run('http://127.0.0.1:18765/rh-transport/'+nonce+'/page',{top:false});assert.equal(r.calls,0);
+});
+
+test('native fetch contrast is scoped and refuses redirect, omits credentials and never falls back',async()=>{
+ const window={};window.top=window;let marker;const calls=[],gm=[];
+ const path='/rh-transport/'+nonce+'/';
+ await runInNewContext(code,{URL,AbortSignal,location:{href:'http://127.0.0.1:18765'+path+'page'},window,
+ document:{documentElement:{setAttribute(k,v){assert.equal(k,'data-rh-transport-result');marker=JSON.parse(v);}}},
+ GM:{async xmlHttpRequest(r){gm.push(r);return {status:200,responseURL:r.url,responseText:'local transport direct'};}},
+ async fetch(url,options){calls.push({url,options});if(url.endsWith('fetch-redirect'))throw Error('redirect');return {status:200,url,async text(){return 'local transport fetch-direct';}};}
+ });
+ assert.equal(gm.length,2);assert.equal(calls.length,2);
+ for(const [i,c] of calls.entries()){
+ assert.equal(c.url,'http://127.0.0.1:18766'+path+['fetch-direct','fetch-redirect'][i]);
+ assert.equal(c.options.redirect,'error');assert.equal(c.options.credentials,'omit');assert.equal(c.options.referrerPolicy,'no-referrer');
+ assert.deepEqual(JSON.parse(c.options.body),{kind:'local-transport',nonce});assert.equal(c.options.headers.Authorization,'Bearer rh-fixture-'+nonce);
+ }
+ assert.deepEqual(marker.nativeFetch,{direct:{status:200,exactResponseUrl:true,exactBody:true},redirect:{status:0,exactResponseUrl:false,exactBody:false}});
 });

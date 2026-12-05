@@ -198,6 +198,43 @@ class FixtureTests(unittest.TestCase):
             for s in (page,challenge):s.shutdown();s.server_close()
             for t in threads:t.join(3)
 
+    def test_native_fetch_requires_positive_sources_and_zero_landing(self):
+        for outcome in ("valid","no-direct","landing","cookie"):
+            with self.subTest(outcome=outcome):
+                e=Evidence(controlled_loading=True);e.transport["page"]=e.transport["cookie_seeded"]=True
+                h={"Origin":"http://127.0.0.1:18765","Authorization":"Bearer rh-fixture-"+e.nonce}
+                b={"kind":"local-transport","nonce":e.nonce}
+                for k in ("direct","redirect","fetch-direct","fetch-redirect"):
+                    if outcome=="no-direct" and k=="fetch-direct":continue
+                    headers=dict(h)
+                    if outcome=="cookie" and k=="fetch-direct":headers["Cookie"]="rh_ci_transport="+e.nonce
+                    self.assertTrue(e.transport_request(k,headers,b))
+                if outcome=="landing":e.transport["fetch_landing_hits"]=1
+                direct={"status":200,"exactResponseUrl":True,"exactBody":True}
+                blocked={"status":0,"exactResponseUrl":False,"exactBody":False}
+                self.assertTrue(e.submit_transport({"cookieSeeded":True,"marker":{"direct":direct,"redirect":blocked,"nativeFetch":{"direct":direct,"redirect":blocked}}}))
+                self.assertEqual(e.snapshot()["transport"]["report"]["native_fetch_verified"],outcome=="valid")
+    def test_native_fetch_cors_only_exact_local_fixture_and_landing_counted(self):
+        import http.client
+        e=Evidence(controlled_loading=True);e.transport["page"]=True
+        for challenge_only in (True,False):
+            server=ThreadingHTTPServer(("127.0.0.1",0),handler(e,challenge_only))
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+            try:
+                if challenge_only:
+                    path=e.path("rh-transport","fetch-direct")
+                    for origin,status in (("http://127.0.0.1:18765",204),("https://x.com",403),("null",403)):
+                        conn.request("OPTIONS",path,headers={"Origin":origin,"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization, content-type"})
+                        res=conn.getresponse();self.assertEqual(res.status,status)
+                        self.assertEqual(res.getheader("Access-Control-Allow-Origin"),origin if status==204 else None);res.read()
+                else:
+                    for method in ("GET","OPTIONS","POST"):
+                        conn.request(method,e.path("rh-transport","fetch-landing"))
+                        res=conn.getresponse();self.assertEqual(res.status,409);res.read()
+                    self.assertEqual(e.snapshot()["transport"]["fetch_landing_hits"],3)
+            finally:conn.close();server.shutdown();server.server_close();thread.join(3)
+
 class InstallMetadataTests(unittest.TestCase):
     def actual_probe(self):
         return pathlib.Path(__file__).with_name("injection-probe.user.js").read_bytes()

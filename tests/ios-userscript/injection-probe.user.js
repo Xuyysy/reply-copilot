@@ -34,7 +34,26 @@
         outcome[kind]={status:0,exactResponseUrl:false,exactBody:false};
       }
     }
-    const publish=()=>{if(!document.documentElement)return false;document.documentElement.setAttribute('data-rh-transport-result',JSON.stringify(outcome));return true;};
+    // Compare native Fetch in the same isolated userscript world. The local
+    // fixture grants CORS only to the exact loopback page, never to real X.
+    // No real tokens or page-supplied URL; no fallback to GM on failure.
+    const nativeFetch = {};
+    for (const kind of ['direct','redirect']) {
+      const target = 'http://127.0.0.1:18766' + path + 'fetch-' + kind;
+      try {
+        const response = await fetch(target, {
+          method:'POST', mode:'cors', redirect:'error', credentials:'omit',
+          referrerPolicy:'no-referrer', cache:'no-store', signal:AbortSignal.timeout(5000),
+          headers:{'Content-Type':'application/json','Authorization':'Bearer rh-fixture-' + nonce},
+          body:JSON.stringify({kind:'local-transport',nonce})
+        });
+        nativeFetch[kind]={status:response.status,exactResponseUrl:response.url===target,
+          exactBody:await response.text()==='local transport fetch-'+kind};
+      } catch (_) {
+        nativeFetch[kind]={status:0,exactResponseUrl:false,exactBody:false};
+      }
+    }
+    const publish=()=>{if(!document.documentElement)return false;document.documentElement.setAttribute('data-rh-transport-result',JSON.stringify({...outcome,nativeFetch}));return true;};
     if(!publish()){const observer=new MutationObserver(()=>{if(publish())observer.disconnect();});observer.observe(document,{childList:true,subtree:true});}
     return;
   }

@@ -36,7 +36,7 @@ TRANSPORT_PAGE=r"""<!doctype html><html><head><meta name="viewport" content="wid
  const path=location.pathname.replace(/page$/,'');
  const seeded=await fetch(path+'cookie-check',{cache:'no-store',credentials:'same-origin'});
  const cookieSeeded=seeded.ok;
- const deadline=Date.now()+26000;
+ const deadline=Date.now()+36000;
  let marker=null;
  while(Date.now()<deadline){
   const value=document.documentElement.getAttribute('data-rh-transport-result');
@@ -72,7 +72,7 @@ class Evidence:
         self.controlled_loading=controlled_loading
         self.parser_resources={}
         self.request_contexts={}
-        self.transport={"page":False,"cookie_seeded":False,"requests":{},"report":None}
+        self.transport={"page":False,"cookie_seeded":False,"requests":{},"report":None,"fetch_landing_hits":0}
         self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
@@ -106,6 +106,8 @@ class Evidence:
         with self.lock:
             if not self.controlled_loading or not self.transport["page"] or self.transport["report"] is not None:raise ValueError("unexpected transport report")
             marker=body.get("marker") if isinstance(body,dict) else None
+            native=marker.get("nativeFetch") if isinstance(marker,dict) else None
+            if isinstance(marker,dict):marker={k:v for k,v in marker.items() if k!="nativeFetch"}
             valid=isinstance(marker,dict) and set(marker)=={"direct","redirect"} and all(
                 isinstance(x,dict) and set(x)=={"status","exactResponseUrl","exactBody"} and
                 type(x["status"]) is int and 0<=x["status"]<=599 and type(x["exactResponseUrl"]) is bool and type(x["exactBody"]) is bool
@@ -121,7 +123,24 @@ class Evidence:
                     and marker["direct"]=={"status":200,"exactResponseUrl":True,"exactBody":True})
             if valid and marker["redirect"]["exactBody"]:
                 ok=ok and marker["redirect"]=={"status":200,"exactResponseUrl":True,"exactBody":True} and self.transport["requests"].get("landing",{}).get("body_valid") is True
-            self.transport["report"]={"observed":bool(ok),"marker":marker if valid else None,"cookie_control":body.get("cookieSeeded") is True if isinstance(body,dict) else False}
+            # No claim from client error alone: require positive direct POST,
+            # actual redirect source POST, and zero destination hits.
+            good={"status":200,"exactResponseUrl":True,"exactBody":True}
+            blocked={"status":0,"exactResponseUrl":False,"exactBody":False}
+            records=self.transport["requests"]
+            native_verified=bool(self.transport["cookie_seeded"] and isinstance(native,dict) and set(native)=={"direct","redirect"}
+                and native["direct"]==good and native["redirect"]==blocked and self.transport["fetch_landing_hits"]==0
+                and all(records.get(k,{}).get("body_valid") is True
+                    and records[k].get("fixture_bearer_present") is True
+                    and records[k].get("origin_kind")=="fixture-page"
+                    and not records[k].get("cookie_present") and not records[k].get("referer_present")
+                    for k in ("fetch-direct","fetch-redirect")))
+            self.transport["report"]={"observed":bool(ok),"marker":marker if valid else None,"cookie_control":body.get("cookieSeeded") is True if isinstance(body,dict) else False,
+                "native_fetch_verified":native_verified,
+                "native_fetch_report":native if isinstance(native,dict) and set(native)=={"direct","redirect"} and all(
+                    isinstance(v,dict) and set(v)=={"status","exactResponseUrl","exactBody"} and
+                    type(v["status"]) is int and 0<=v["status"]<=599 and type(v["exactResponseUrl"]) is bool and type(v["exactBody"]) is bool
+                    for v in native.values()) else None}
             return bool(ok)
     def probe_page(self,phase):
         with self.lock:self.pages.add(phase)
@@ -185,7 +204,27 @@ def handler(evidence,challenge_only):
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        def fetch_landing(self):
+            if not challenge_only and evidence.controlled_loading and self.path==evidence.path("rh-transport","fetch-landing"):
+                with evidence.lock:evidence.transport["fetch_landing_hits"]+=1
+                self.send_bytes(409,b"unexpected redirect destination")
+                return True
+            return False
+        def fixture_fetch_cors(self):
+            if (challenge_only and evidence.controlled_loading and evidence.transport["page"]
+                    and self.path in [evidence.path("rh-transport",k) for k in ("fetch-direct","fetch-redirect")]
+                    and self.headers.get("Origin")=="http://127.0.0.1:18765"):
+                return {"Access-Control-Allow-Origin":"http://127.0.0.1:18765","Vary":"Origin"}
+            return None
+        def do_OPTIONS(self):
+            if self.fetch_landing():return
+            cors=self.fixture_fetch_cors()
+            if not cors or self.headers.get("Access-Control-Request-Method")!="POST":return self.send_bytes(403,b"not permitted")
+            headers={h.strip().lower() for h in self.headers.get("Access-Control-Request-Headers","").split(",")}
+            if not headers or not headers<={"authorization","content-type"}:return self.send_bytes(403,b"not permitted")
+            return self.send_bytes(204,b"",extra={**cors,"Access-Control-Allow-Methods":"POST","Access-Control-Allow-Headers":"Authorization, Content-Type"})
         def do_GET(self):
+            if self.fetch_landing():return
             if not challenge_only and evidence.controlled_loading:
                 if self.path==evidence.path("rh-transport","page"):
                     with evidence.lock:evidence.transport["page"]=True
@@ -236,6 +275,21 @@ def handler(evidence,challenge_only):
                     return self.send_bytes(200,evidence.probe_page(phase),"text/html; charset=utf-8")
             self.send_bytes(404,b"not found")
         def do_POST(self):
+            if self.fetch_landing():return
+            if challenge_only and evidence.controlled_loading:
+                for kind in ("fetch-direct","fetch-redirect"):
+                    if self.path!=evidence.path("rh-transport",kind):continue
+                    cors=self.fixture_fetch_cors()
+                    if not cors:return self.send_bytes(403,b"not permitted")
+                    try:
+                        size=int(self.headers.get("Content-Length","0"))
+                        if not 0<size<=2048:raise ValueError("invalid size")
+                        body=json.loads(self.rfile.read(size))
+                        if not evidence.transport_request(kind,self.headers,body):return self.send_bytes(422,b"invalid local request",extra=cors)
+                        if kind=="fetch-redirect":
+                            return self.send_bytes(307,b"",extra={**cors,"Location":"http://127.0.0.1:18765"+evidence.path("rh-transport","fetch-landing")})
+                        return self.send_bytes(200,b"local transport fetch-direct",extra=cors)
+                    except (ValueError,TypeError):return self.send_bytes(400,b"invalid transport request",extra=cors)
             if evidence.controlled_loading:
                 for kind in (("direct","redirect") if challenge_only else ("landing","report")):
                     if self.path!=evidence.path("rh-transport",kind):continue
@@ -425,7 +479,7 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
         observed=True
         if controlled_loading:
             open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-transport","page"))
-            deadline=time.monotonic()+40
+            deadline=time.monotonic()+50
             while time.monotonic()<deadline and evidence.snapshot()["transport"]["report"] is None:time.sleep(.5)
             transport=evidence.snapshot()["transport"]
             observed=bool((transport["report"] or {}).get("observed"))
