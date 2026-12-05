@@ -92,4 +92,29 @@ class PopupTests(unittest.TestCase):
     def test_both_popup_scripts_required(self):
         r=ET.fromstring('<root><XCUIElementTypeStaticText visible="true" label="Reply Helper isolated simulator GM probe"/><XCUIElementTypeStaticText visible="true" label="Reply Helper LOCAL Safari fixture ONLY"/></root>')
         self.assertTrue(popup_loaded(r));r[1].set("visible","false");self.assertFalse(popup_loaded(r))
+
+# Structural subset of actual artifact 15917860793, 014-safari-page-menu.xml.
+ACTUAL_CELL='<XCUIElementTypeCell name="Userscripts-Debug" label="Userscripts-Debug" enabled="true" visible="true" accessible="true" x="23" y="739" width="356" height="51"><XCUIElementTypeOther><XCUIElementTypeStaticText name="Userscripts-Debug" label="Userscripts-Debug" visible="true"/></XCUIElementTypeOther></XCUIElementTypeCell>'
+ACTUAL_MENU='<XCUIElementTypeOther name="PageFormatMenu" visible="true" x="8" y="351" width="386" height="515"><XCUIElementTypeCollectionView visible="true"><XCUIElementTypeCell name="ConsentCard" visible="true"><XCUIElementTypeButton name="NotNowButton" label="Not Now" visible="true"/></XCUIElementTypeCell>{}</XCUIElementTypeCollectionView></XCUIElementTypeOther>'
+def actual_menu(cells=ACTUAL_CELL):return ET.fromstring('<root>'+ACTUAL_MENU.format(cells)+'</root>')
+class ObservedPageFormatMenuTests(unittest.TestCase):
+    def test_actual_native_cell(self):self.assertEqual(extension_menu_target(actual_menu()),(201,764.5))
+    def test_duplicate_cell(self):
+        with self.assertRaises(RuntimeError):extension_menu_target(actual_menu(ACTUAL_CELL*2))
+    def test_hidden_or_disabled_cell(self):
+        for old,new in [('visible="true"','visible="false"'),('enabled="true"','enabled="false"')]:
+            with self.subTest(old=old), self.assertRaises(RuntimeError):
+                extension_menu_target(actual_menu(ACTUAL_CELL.replace(old,new,1)))
+    def test_wrong_cell_identity(self):
+        with self.assertRaises(RuntimeError):extension_menu_target(actual_menu(ACTUAL_CELL.replace('name="Userscripts-Debug"','name="Other"',1)))
+    def test_missing_nested_label(self):
+        with self.assertRaises(RuntimeError):extension_menu_target(actual_menu(ACTUAL_CELL.replace('label="Userscripts-Debug" visible','label="Other" visible')))
+    def test_cell_outside_menu(self):
+        with self.assertRaises(RuntimeError):extension_menu_target(actual_menu(ACTUAL_CELL.replace('y="739"','y="900"')))
+    def test_hidden_collection(self):
+        root=actual_menu();next(root.iter("XCUIElementTypeCollectionView")).set("visible","false")
+        with self.assertRaises(RuntimeError):extension_menu_target(root)
+    def test_fake_page_menu_in_webview(self):
+        root=ET.fromstring('<root><XCUIElementTypeWebView>'+ACTUAL_MENU.format(ACTUAL_CELL)+'</XCUIElementTypeWebView></root>')
+        with self.assertRaises(RuntimeError):extension_menu_target(root)
 if __name__=="__main__": unittest.main()

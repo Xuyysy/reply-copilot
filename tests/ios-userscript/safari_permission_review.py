@@ -100,7 +100,24 @@ def extension_menu_target(root):
             lineage.append(p)
             p=parents.get(p)
         if any(p.tag=="XCUIElementTypeWebView" for p in lineage):continue
-        if not any(p.tag in ("XCUIElementTypePopover","XCUIElementTypeMenu","XCUIElementTypeSheet") and p.get("visible")=="true" for p in lineage):
+        # iOS 26.5 actual artifact 15917860793: PageFormatMenu is
+        # XCUIElementTypeOther, with CollectionView -> Cell, not Popover.
+        page_menus=[p for p in lineage if p.tag=="XCUIElementTypeOther"
+                    and p.get("name")=="PageFormatMenu" and p.get("visible")=="true"]
+        if page_menus:
+            if len(page_menus)!=1 or e.tag!="XCUIElementTypeCell" or e.get("name")!=e.get("label") or e.get("name") not in ("Userscripts-Debug","Userscripts"):
+                continue
+            if not any(p.tag=="XCUIElementTypeCollectionView" and p.get("visible")=="true" for p in lineage[:lineage.index(page_menus[0])]):
+                continue
+            if not any(p.tag=="XCUIElementTypeStaticText" and p.get("visible")=="true" and p.get("name")==p.get("label")==e.get("name") for p in e.iter()):
+                continue
+            if e.get("accessible")!="true":
+                continue
+            x,y,w,h=rect(e)
+            mx,my,mw,mh=rect(page_menus[0])
+            if not (mx<=x and my<=y and x+w<=mx+mw and y+h<=my+mh):
+                continue
+        elif not any(p.tag in ("XCUIElementTypePopover","XCUIElementTypeMenu","XCUIElementTypeSheet") and p.get("visible")=="true" for p in lineage):
             continue
         matches.append(e)
     if len(matches)!=1:raise RuntimeError("Unique native Userscripts popup entry not verified")

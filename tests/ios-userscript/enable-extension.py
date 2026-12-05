@@ -192,31 +192,53 @@ def inspect_safari_permission():
     require_safari()
     root=evidence("safari-permission-before")
     if visible_alerts(root):
-        grant_local_permission(root)
+        granted=grant_local_permission(root)
     else:
         root=close_known_tip(root)
         verify_loopback_address(root)
-        if not open_review(root):
-            print("No review banner observed; proceed to actual injection gate",flush=True)
+        granted=open_review(root)
+    if granted:
+        initialize_popup()
+    else:
+        print("No review banner observed; proceed to actual injection gate",flush=True)
 
-def diagnose_failed_gm(phase,report):
+def initialize_popup():
+    # Upstream README requires a loaded popup after adding scripts.
+    # Open directly after the grant instead of spending another failed GM
+    # navigation proving again that an uninitialized popup blocks injection.
     require_safari()
-    root=evidence("safari-gm-failed-"+str(phase))
-    if open_review(root):return True
-    tap_safari(page_menu_target(root))
-    time.sleep(2)
-    root=evidence("safari-page-menu")
-    # If actual native menu differs, preserve evidence. No update/script toggles.
-    tap_safari(extension_menu_target(root))
+    root=evidence("safari-before-popup")
+    if not popup_loaded(root):
+        tap_safari(page_menu_target(root))
+        time.sleep(2)
+        root=evidence("safari-page-menu")
+        tap_safari(extension_menu_target(root))
+    native_fallback=False
     for i in range(5):
         time.sleep(2)
         root=evidence("safari-userscripts-popup-"+str(i),screenshot=(i in (0,4)))
-        if visible_alerts(root):return grant_local_permission(root)
+        if visible_alerts(root):
+            grant_local_permission(root)
+            # Permission dismissal is not evidence of popup loading.
+            continue
         if popup_loaded(root):
             print("Userscripts popup shows both installed fixture scripts",flush=True)
             (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_POPUP_SCRIPTS=VISIBLE_VERIFIED\n")
             return True
+        # A successful coordinate command may not change UI. Only if the
+        # actual PageFormatMenu still contains the same exact verified cell
+        # do we use one alternative native click.
+        if not native_fallback and any(e.get("visible")=="true" and e.get("name")=="PageFormatMenu" for e in root.iter("XCUIElementTypeOther")):
+            extension_menu_target(root)
+            exact_safari_click("//XCUIElementTypeOther[@name='PageFormatMenu']//XCUIElementTypeCell[@name='Userscripts-Debug' and @label='Userscripts-Debug']")
+            native_fallback=True
     raise RuntimeError("Userscripts popup loading not verified; inspect native UI evidence")
+
+def diagnose_failed_gm(phase,report):
+    require_safari()
+    root=evidence("safari-gm-failed-"+str(phase))
+    open_review(root)
+    return initialize_popup()
 
 def live_product(product,udid,out,open_url):
     def tap_reply(case):
