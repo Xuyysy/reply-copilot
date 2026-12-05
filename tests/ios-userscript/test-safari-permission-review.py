@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
 BASE='<root><XCUIElementTypeTextField visible="true" name="TabBarItemTitle" label="Address" value="127.0.0.1"/>{}</root>'
@@ -90,8 +90,8 @@ class PopupTests(unittest.TestCase):
         root=ET.fromstring('<root><XCUIElementTypePopover visible="true"><XCUIElementTypeButton name="Userscripts-Debug" enabled="true" visible="true" x="20" y="40" width="120" height="44"/><XCUIElementTypeButton name="Userscripts" enabled="true" visible="true" x="20" y="90" width="120" height="44"/></XCUIElementTypePopover></root>')
         with self.assertRaises(RuntimeError):extension_menu_target(root)
     def test_both_popup_scripts_required(self):
-        r=ET.fromstring('<root><XCUIElementTypeStaticText visible="true" label="Reply Helper isolated simulator GM probe"/><XCUIElementTypeStaticText visible="true" label="Reply Helper LOCAL Safari fixture ONLY"/></root>')
-        self.assertTrue(popup_loaded(r));r[1].set("visible","false");self.assertFalse(popup_loaded(r))
+        r=popup_fixture('<XCUIElementTypeStaticText visible="true" label="Reply Helper isolated simulator GM probe"/><XCUIElementTypeStaticText visible="true" label="Reply Helper LOCAL Safari fixture ONLY"/>')
+        self.assertTrue(popup_loaded(r));list(r.iter("XCUIElementTypeStaticText"))[-1].set("visible","false");self.assertFalse(popup_loaded(r))
 
 # Structural subset of actual artifact 15917860793, 014-safari-page-menu.xml.
 ACTUAL_CELL='<XCUIElementTypeCell name="Userscripts-Debug" label="Userscripts-Debug" enabled="true" visible="true" accessible="true" x="23" y="739" width="356" height="51"><XCUIElementTypeOther><XCUIElementTypeStaticText name="Userscripts-Debug" label="Userscripts-Debug" visible="true"/></XCUIElementTypeOther></XCUIElementTypeCell>'
@@ -117,4 +117,30 @@ class ObservedPageFormatMenuTests(unittest.TestCase):
     def test_fake_page_menu_in_webview(self):
         root=ET.fromstring('<root><XCUIElementTypeWebView>'+ACTUAL_MENU.format(ACTUAL_CELL)+'</XCUIElementTypeWebView></root>')
         with self.assertRaises(RuntimeError):extension_menu_target(root)
+
+def popup_fixture(body):
+    return ET.fromstring('<root><XCUIElementTypeNavigationBar name="Userscripts-Debug" visible="true"><XCUIElementTypeButton name="Done" label="Done" enabled="true" visible="true" x="340" y="434" width="35" height="35"/></XCUIElementTypeNavigationBar><XCUIElementTypeWebView name="Userscripts-Debug" label="Userscripts-Debug" visible="true"><XCUIElementTypeOther name="Userscripts popup" label="Userscripts popup" visible="true">'+body+'</XCUIElementTypeOther></XCUIElementTypeWebView></root>')
+def popup_text(value):return '<XCUIElementTypeStaticText label="'+value+'" visible="true"/>'
+def popup_btn(value):return '<XCUIElementTypeButton name="'+value+'" label="'+value+'" enabled="true" visible="true" x="20" y="620" width="100" height="40"/>'
+class LocalInstallTests(unittest.TestCase):
+    def test_observed_empty_popup(self):
+        root=popup_fixture(popup_text("No matched userscripts")+popup_btn("Open save location"))
+        self.assertIsNotNone(popup_webview(root));self.assertFalse(popup_loaded(root));self.assertIn("No matched userscripts",popup_values(root))
+        self.assertEqual(popup_button(root,("Open save location",)),(70,640))
+        self.assertEqual(popup_done_target(root),(357.5,451.5))
+    def test_page_text_not_popup(self):
+        root=ET.fromstring('<root>'+popup_text("Reply Helper isolated simulator GM probe")+popup_text("Reply Helper LOCAL Safari fixture ONLY")+'</root>')
+        self.assertFalse(popup_loaded(root));self.assertIsNone(popup_webview(root))
+    def install_root(self,extra=""):
+        return popup_fixture(''.join(popup_text(t) for t in ("Install Userscript","Reply Helper LOCAL Safari fixture ONLY","http://127.0.0.1/*","GM.setClipboard"))+popup_btn("Install")+extra)
+    def test_install_exact_scope(self):
+        self.assertEqual(install_confirmation(self.install_root(),"Reply Helper LOCAL Safari fixture ONLY",("GM.setClipboard",)),(70,640))
+    def test_reject_additional_host(self):
+        with self.assertRaises(RuntimeError):install_confirmation(self.install_root(popup_text("https://x.com/*")),"Reply Helper LOCAL Safari fixture ONLY",("GM.setClipboard",))
+    def test_reject_additional_grant(self):
+        with self.assertRaises(RuntimeError):install_confirmation(self.install_root(popup_text("GM.xmlHttpRequest")),"Reply Helper LOCAL Safari fixture ONLY",("GM.setClipboard",))
+    def test_reject_wrong_script(self):
+        with self.assertRaises(RuntimeError):install_confirmation(self.install_root(),"Reply Helper isolated simulator GM probe",("GM.setClipboard",))
+    def test_reject_duplicate_button(self):
+        with self.assertRaises(RuntimeError):install_confirmation(self.install_root(popup_btn("Install")),"Reply Helper LOCAL Safari fixture ONLY",("GM.setClipboard",))
 if __name__=="__main__": unittest.main()

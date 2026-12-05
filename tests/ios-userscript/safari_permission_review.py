@@ -124,5 +124,49 @@ def extension_menu_target(root):
     return button_center(matches[0])
 
 def popup_loaded(root):
-    values={normalized(e.get(k)) for e in visible_nodes(root) for k in ("name","label","value")}
-    return {"Reply Helper isolated simulator GM probe","Reply Helper LOCAL Safari fixture ONLY"}.issubset(values)
+    return set(SCRIPT_NAMES).issubset(popup_values(root))
+
+
+# Native popup structure observed in 15918322686 / 019-safari-userscripts-popup-4.xml.
+SCRIPT_NAMES=("Reply Helper isolated simulator GM probe","Reply Helper LOCAL Safari fixture ONLY")
+
+def popup_webview(root):
+    visible=visible_nodes(root)
+    bars=[e for e in visible if e.tag=="XCUIElementTypeNavigationBar" and e.get("name")=="Userscripts-Debug"]
+    views=[e for e in visible if e.tag=="XCUIElementTypeWebView" and e.get("name")==e.get("label")=="Userscripts-Debug"]
+    if not bars and not views:return None
+    if len(bars)!=1 or len(views)!=1:raise RuntimeError("Ambiguous native Userscripts popup")
+    if not any(e.tag=="XCUIElementTypeOther" and e.get("visible")=="true" and e.get("name")==e.get("label")=="Userscripts popup" for e in views[0].iter()):
+        raise RuntimeError("Userscripts popup document not verified")
+    return views[0]
+
+def popup_values(root):
+    view=popup_webview(root)
+    if view is None:return set()
+    return {normalized(e.get(k)) for e in view.iter() if e.get("visible")=="true" for k in ("name","label","value")}
+
+def popup_button(root,names):
+    view=popup_webview(root)
+    if view is None:raise RuntimeError("Userscripts popup not present")
+    buttons=[e for e in view.iter() if e.tag=="XCUIElementTypeButton" and e.get("visible")=="true"
+             and normalized(e.get("name"))==normalized(e.get("label")) and normalized(e.get("name")) in names]
+    if len(buttons)!=1:raise RuntimeError("Expected unique popup button: "+str(names))
+    return button_center(buttons[0])
+
+def popup_done_target(root):
+    if popup_webview(root) is None:raise RuntimeError("Popup not present")
+    bar=next(e for e in visible_nodes(root) if e.tag=="XCUIElementTypeNavigationBar" and e.get("name")=="Userscripts-Debug")
+    buttons=[e for e in bar.iter() if e.tag=="XCUIElementTypeButton" and e.get("visible")=="true" and e.get("name")==e.get("label")=="Done"]
+    if len(buttons)!=1:raise RuntimeError("Unique popup Done not verified")
+    return button_center(buttons[0])
+
+def install_confirmation(root,name,grants):
+    if name not in SCRIPT_NAMES:raise RuntimeError("Unexpected script identity")
+    values=popup_values(root)
+    expected={"Install Userscript",name,"http://127.0.0.1/*",*grants}
+    if not expected.issubset(values):raise RuntimeError("Exact local script metadata not verified")
+    # Never install a script with additional exposed matches or API grants.
+    actual_matches={v for v in values if v.startswith(("http://","https://","*://")) or v=="<all_urls>"}
+    actual_grants={v for v in values if v.startswith(("GM.","GM_"))}
+    if actual_matches!={"http://127.0.0.1/*"} or actual_grants!=set(grants):raise RuntimeError("Unexpected local script scope")
+    return popup_button(root,("Install",))

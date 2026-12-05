@@ -1,5 +1,6 @@
 """Local-only two-navigation evidence gate. No page injection or real X/API traffic."""
 import argparse
+import hashlib
 import json
 import pathlib
 import secrets
@@ -30,8 +31,10 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
 </script></body></html>"""
 
 class Evidence:
-    def __init__(self):
+    def __init__(self,install_scripts=None):
         self.nonce=secrets.token_hex(16)
+        self.install_scripts=dict(install_scripts or {})
+        self.install_reads={}
         self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
@@ -45,7 +48,13 @@ class Evidence:
     def snapshot(self):
         with self.lock:
             return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
-                    "cors_control_phases":sorted(self.control),"reports":dict(self.reports)}
+                    "cors_control_phases":sorted(self.control),"reports":dict(self.reports),
+                    "install_reads":dict(self.install_reads)}
+    def read_install(self,key):
+        with self.lock:
+            if key not in self.install_scripts:return None
+            self.install_reads[key]=self.install_reads.get(key,0)+1
+            return self.install_scripts[key]
     def submit(self,phase,body):
         # The report must come from the controlled page and contain a challenge
         # available only from the separate origin. This is not remote attestation.
@@ -88,6 +97,12 @@ def handler(evidence,challenge_only):
             self.end_headers()
             self.wfile.write(body)
         def do_GET(self):
+            if not challenge_only:
+                for key in ("probe","product"):
+                    if self.path==evidence.path("rh-install",key+".user.js"):
+                        content=evidence.read_install(key)
+                        if content is not None:return self.send_bytes(200,content,"text/plain; charset=utf-8")
+                        return self.send_bytes(404,b"not found")
             if not challenge_only:
                 for case in CASES:
                     if self.path==evidence.product.path("rh-product",case):
@@ -155,19 +170,37 @@ def missing_marker_recoverable(phase,report):
             and set(report.get("errors",[]))=={"missing userscript marker","challenge not requested"}
             and isinstance(report.get("report"),dict) and report["report"].get("probe") is None)
 
+def load_install_scripts(out):
+    # Serve only exact CI inputs, never arbitrary paths or remote code.
+    sources={"probe":pathlib.Path(__file__).with_name("injection-probe.user.js"),
+             "product":out/"local-product-fixture.user.js"}
+    expected_names={"probe":"Reply Helper isolated simulator GM probe","product":"Reply Helper LOCAL Safari fixture ONLY"}
+    scripts={}
+    for key,path in sources.items():
+        data=path.read_bytes()
+        header=data.decode("utf-8").split("// ==/UserScript==",1)[0]
+        names=[line.split("@name",1)[1].strip() for line in header.splitlines() if line.startswith("// @name")]
+        matches=[line.split("@match",1)[1].strip() for line in header.splitlines() if line.startswith("// @match")]
+        if names!=[expected_names[key]] or matches!=["http://127.0.0.1/*"] or any("@include" in l or "@require" in l for l in header.splitlines()):
+            raise RuntimeError("Unexpected local install script metadata: "+key)
+        scripts[key]=data
+    (out/"served-install-sha256.json").write_text(json.dumps({k:hashlib.sha256(v).hexdigest() for k,v in scripts.items()},indent=2)+"\n")
+    return scripts
+
 def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
     out.mkdir(parents=True,exist_ok=True)
+    install_scripts=load_install_scripts(out) if before_probe or on_probe_failure else {}
     for attempt in range(1,4):
         attempt_out=out/f"gm-attempt-{attempt}"
         attempt_out.mkdir(exist_ok=False)
         success=run_attempt(udid,out,attempt_out,before_probe if attempt==1 else None,
                             after_probe,on_probe_failure if attempt<3 else None,
-                            bootstrap=(attempt==1))
+                            bootstrap=(attempt==1),install_scripts=install_scripts)
         if success:return
     raise RuntimeError("Exhausted local permission/popup recovery attempts")
 
-def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe_failure=None,bootstrap=True):
-    evidence=Evidence()
+def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe_failure=None,bootstrap=True,install_scripts=None):
+    evidence=Evidence(install_scripts)
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
     servers=[]
@@ -184,7 +217,7 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
             if not evidence.bootstrap_seen.wait(30):
                 raise RuntimeError("No actual loopback bootstrap HTTP request observed")
             time.sleep(3)
-            if before_probe is not None:before_probe()
+            if before_probe is not None:before_probe(evidence,udid,open_url)
         for phase in (1,2):
             open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-probe",phase))
             deadline=time.monotonic()+45
@@ -197,7 +230,7 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
             subprocess.run(["xcrun","simctl","io",udid,"screenshot",str(attempt_out/f"gm-phase-{phase}.png")],check=False,timeout=45)
             if report is None or not report["ok"]:
                 if on_probe_failure is not None and missing_marker_recoverable(phase,report):
-                    if on_probe_failure(phase,report) is True:
+                    if on_probe_failure(phase,report,evidence,udid,open_url) is True:
                         print("Actual permission/popup action; retain failure and retry with NEW nonce",flush=True)
                         return False
                 raise RuntimeError(f"Live GM phase {phase} not verified: {report!r}; check site permission/popup and page evidence")

@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, SCRIPT_NAMES
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -179,7 +179,7 @@ def close_known_tip(root):
         if onboarding_close_target(root) is None:return root
     raise RuntimeError("Known onboarding popover did not close after verified native recovery")
 
-def inspect_safari_permission():
+def inspect_safari_permission(fixture,udid,open_url):
     global SID
     safari_caps=dict(capabilities)
     safari_caps.update({"appium:bundleId":"com.apple.mobilesafari",
@@ -198,47 +198,131 @@ def inspect_safari_permission():
         verify_loopback_address(root)
         granted=open_review(root)
     if granted:
-        initialize_popup()
+        initialize_popup(fixture,udid,open_url)
     else:
         print("No review banner observed; proceed to actual injection gate",flush=True)
 
-def initialize_popup():
-    # Upstream README requires a loaded popup after adding scripts.
-    # Open directly after the grant instead of spending another failed GM
-    # navigation proving again that an uninitialized popup blocks injection.
+def open_native_popup():
     require_safari()
     root=evidence("safari-before-popup")
-    if not popup_loaded(root):
-        tap_safari(page_menu_target(root))
-        time.sleep(2)
-        root=evidence("safari-page-menu")
-        tap_safari(extension_menu_target(root))
+    if popup_webview(root) is not None:return root
+    if open_review(root):root=evidence("safari-after-review-before-popup")
+    tap_safari(page_menu_target(root))
+    time.sleep(2)
+    root=evidence("safari-page-menu")
+    tap_safari(extension_menu_target(root))
     native_fallback=False
-    for i in range(5):
-        time.sleep(2)
-        root=evidence("safari-userscripts-popup-"+str(i),screenshot=(i in (0,4)))
+    for i in range(6):
+        time.sleep(1)
+        root=evidence("safari-userscripts-popup-"+str(i),screenshot=(i in (0,5)))
         if visible_alerts(root):
             grant_local_permission(root)
-            # Permission dismissal is not evidence of popup loading.
             continue
-        if popup_loaded(root):
-            print("Userscripts popup shows both installed fixture scripts",flush=True)
-            (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_POPUP_SCRIPTS=VISIBLE_VERIFIED\n")
-            return True
-        # A successful coordinate command may not change UI. Only if the
-        # actual PageFormatMenu still contains the same exact verified cell
-        # do we use one alternative native click.
+        if popup_webview(root) is not None:return root
         if not native_fallback and any(e.get("visible")=="true" and e.get("name")=="PageFormatMenu" for e in root.iter("XCUIElementTypeOther")):
             extension_menu_target(root)
             exact_safari_click("//XCUIElementTypeOther[@name='PageFormatMenu']//XCUIElementTypeCell[@name='Userscripts-Debug' and @label='Userscripts-Debug']")
             native_fallback=True
-    raise RuntimeError("Userscripts popup loading not verified; inspect native UI evidence")
+    raise RuntimeError("Native Userscripts popup not verified")
 
-def diagnose_failed_gm(phase,report):
+def close_popup(root):
+    target=popup_done_target(root)
+    tap_safari(target)
+    time.sleep(1)
+    root=evidence("safari-popup-closed")
+    if popup_webview(root) is not None:
+        popup_done_target(root)
+        exact_safari_click("//XCUIElementTypeNavigationBar[@name='Userscripts-Debug']//XCUIElementTypeButton[@name='Done' and @label='Done']")
+        root=evidence("safari-popup-closed-native")
+    if popup_webview(root) is not None:raise RuntimeError("Userscripts popup failed to close")
+    verify_loopback_address(root)
+    return root
+
+def wait_popup_values(label,predicate,tries=6):
+    for i in range(tries):
+        time.sleep(1)
+        root=evidence(label+"-"+str(i),screenshot=(i in (0,tries-1)))
+        if visible_alerts(root):
+            grant_local_permission(root)
+            continue
+        if predicate(root):return root
+    raise RuntimeError("Expected popup state not observed: "+label)
+
+def install_local_script(root,fixture,udid,open_url,key):
+    index={"probe":0,"product":1}[key]
+    name=SCRIPT_NAMES[index]
+    grants=("GM.getValue","GM.setValue","GM.xmlHttpRequest") if key=="probe" else ("GM.setClipboard",)
+    close_popup(root)
+    reads=fixture.snapshot()["install_reads"].get(key,0)
+    url="http://127.0.0.1:18765"+fixture.path("rh-install",key+".user.js")
+    open_url(udid,url)
+    deadline=time.monotonic()+30
+    while fixture.snapshot()["install_reads"].get(key,0)<=reads:
+        if time.monotonic()>=deadline:raise RuntimeError("No exact local script URL request")
+        time.sleep(.5)
+    root=open_native_popup()
+    root=wait_popup_values("local-install-prompt-"+key,lambda r:bool(popup_values(r).intersection({"Tap to install","Tap to re-install"})))
+    # The extension must refetch the same local script before exposing its install UI.
+    if fixture.snapshot()["install_reads"].get(key,0)<reads+2:
+        raise RuntimeError("No extension refetch of exact local install input")
+    tap_safari(popup_button(root,("Tap to install","Tap to re-install")))
+    root=wait_popup_values("local-install-metadata-"+key,lambda r:"Install Userscript" in popup_values(r))
+    # The confirmation may scroll on an iPhone. Capture metadata in the first
+    # view and only scroll the verified extension WebView for the final button.
+    required={"Install Userscript",name,"http://127.0.0.1/*",*grants}
+    for i in range(3):
+        if required.issubset(popup_values(root)):
+            try:
+                target=install_confirmation(root,name,grants)
+            except RuntimeError as exc:
+                if "Expected unique popup button" not in str(exc):raise
+            else:break
+        views=elements("//XCUIElementTypeWebView[@name='Userscripts-Debug' and @label='Userscripts-Debug']")
+        if len(views)!=1:raise RuntimeError("Unique popup WebView not verified for scroll")
+        execute("mobile: swipe",{"direction":"up","elementId":views[0]})
+        root=evidence("local-install-scroll-"+key+"-"+str(i))
+    else:raise RuntimeError("Local install confirmation metadata/button not fully verified")
+    require_safari()
+    tap_safari(target)
+    root=wait_popup_values("local-install-result-"+key,lambda r:"Tap to re-install" in popup_values(r) and "Install Userscript" not in popup_values(r))
+    print("Native Userscripts install/reinstall completed:",key,flush=True)
+    return root
+
+def initialize_popup(fixture,udid,open_url):
+    root=open_native_popup()
+    root=wait_popup_values("local-popup-ready",lambda r:popup_loaded(r) or "No matched userscripts" in popup_values(r))
+    if not popup_loaded(root):
+        # Actual popup 15918322686: No matched userscripts, although the
+        # original files were seeded. First read the native script inventory.
+        tap_safari(popup_button(root,("Open save location",)))
+        root=wait_popup_values("local-popup-inventory",lambda r:"All Userscripts" in popup_values(r))
+        listed=popup_values(root)
+        print("Native inventory contains expected scripts:",[n for n in SCRIPT_NAMES if n in listed],flush=True)
+        tap_safari(popup_button(root,("Go back",)))
+        root=wait_popup_values("local-popup-refreshed",lambda r:popup_loaded(r) or "No matched userscripts" in popup_values(r))
+        if not popup_loaded(root):
+            # Upstream saveFile rebuilds the manifest for ALL files. If
+            # both already exist, reinstall one canonical file. Otherwise
+            # install whichever is absent via the same trusted local URL.
+            keys=[k for k,n in zip(("probe","product"),SCRIPT_NAMES) if n not in listed] or ["probe"]
+            for key in keys:
+                root=install_local_script(root,fixture,udid,open_url,key)
+            close_popup(root)
+            open_url(udid,"http://127.0.0.1:18765/")
+            time.sleep(2)
+            root=open_native_popup()
+            root=wait_popup_values("local-popup-matched",popup_loaded)
+    if not popup_loaded(root):raise RuntimeError("Both local script matches not verified")
+    print("Userscripts popup shows both installed fixture scripts",flush=True)
+    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_POPUP_SCRIPTS=VISIBLE_VERIFIED\n")
+    close_popup(root)
+    return True
+
+def diagnose_failed_gm(phase,report,fixture,udid,open_url):
     require_safari()
     root=evidence("safari-gm-failed-"+str(phase))
     open_review(root)
-    return initialize_popup()
+    return initialize_popup(fixture,udid,open_url)
 
 def live_product(product,udid,out,open_url):
     def tap_reply(case):

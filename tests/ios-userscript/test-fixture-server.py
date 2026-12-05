@@ -72,4 +72,21 @@ class FixtureTests(unittest.TestCase):
         self.assertNotEqual(other.nonce,self.e.nonce)
         self.assertEqual(other.snapshot()["reports"],{})
         self.assertEqual(other.snapshot()["pages"],[])
+    def test_install_routes_exact_nonce_only(self):
+        e=Evidence({"probe":b"test probe","product":b"test product"})
+        server=ThreadingHTTPServer(("127.0.0.1",0),handler(e,False))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            base=f"http://127.0.0.1:{server.server_port}"
+            for key,expected in e.install_scripts.items():
+                with urlopen(base+e.path("rh-install",key+".user.js"),timeout=3) as res:
+                    self.assertEqual(res.read(),expected)
+                    self.assertEqual(res.headers.get_content_type(),"text/plain")
+            with self.assertRaises(HTTPError) as exc:urlopen(base+"/rh-install/wrong/probe.user.js",timeout=3)
+            self.assertEqual(exc.exception.code,404)
+            with self.assertRaises(HTTPError) as exc:urlopen(base+e.path("rh-install","other.user.js"),timeout=3)
+            self.assertEqual(exc.exception.code,404)
+            self.assertEqual(e.snapshot()["install_reads"],{"probe":1,"product":1})
+        finally:
+            server.shutdown();server.server_close();thread.join(3)
 if __name__=="__main__": unittest.main()

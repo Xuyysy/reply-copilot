@@ -195,9 +195,12 @@ jobs:
             sleep 1
           done
           test -f "$DATA/Documents/Demo_user_script.user.js"
-          cp tests/ios-userscript/injection-probe.user.js "$DATA/Documents/Reply_Helper_CI_probe.user.js"
-          cp "$OUT/local-product-fixture.user.js" "$DATA/Documents/Reply_Helper_CI_local_product.user.js"
-          shasum -a 256 "$DATA/Documents/Reply_Helper_CI_probe.user.js" > "$OUT/probe-installed.sha256"
+          # Canonical names exactly as upstream installUserscript/saveFile use.
+          # Normal reinstall updates the existing file, not a duplicate script.
+          cp tests/ios-userscript/injection-probe.user.js "$DATA/Documents/Reply Helper isolated simulator GM probe.user.js"
+          cp "$OUT/local-product-fixture.user.js" "$DATA/Documents/Reply Helper LOCAL Safari fixture ONLY.user.js"
+          shasum -a 256 "$DATA/Documents/Reply Helper isolated simulator GM probe.user.js" > "$OUT/probe-installed.sha256"
+          shasum -a 256 "$DATA/Documents/Reply Helper LOCAL Safari fixture ONLY.user.js" > "$OUT/local-product-installed.sha256"
           ls -la "$DATA/Documents" > "$OUT/documents.txt"
           xcrun simctl io "$SIMULATOR_UDID" screenshot "$OUT/userscripts-launch.png"
           echo 'BUILD_INSTALL_LAUNCH=PASS' | tee "$OUT/result.txt"
