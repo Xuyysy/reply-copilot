@@ -38,6 +38,31 @@ export function resultStillOwnsPost(row){
  if(!id||String(id.statusId)!==String(row.id))return false;
  try{const u=new URL(id.sourceUrl),m=u.pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)\/?$/);return Boolean(m&&m[1].toLowerCase()===row.handle&&m[2]===String(row.id)&&["https://x.com","https://twitter.com"].includes(u.origin)&&!u.username&&!u.password);}catch{return false;}
 }
+// Never treat negative page/cache evidence as confirmation. A displayed
+// positive relationship can conservatively exclude an already-followed
+// author, unless the current native evidence contradicts it or conflicts.
+export function followedExclusion(fact,filters){
+ return ["not-following","incoming"].includes(filters?.relationship)&&
+  (fact?.following===true||(fact?.following==null&&!fact?.followingConflict&&fact?.displayFollowing===true));
+}
+const adultWarning=/^(?:sensitive content|sensitive media|adult content|nudity|sexual content|pornographic content|this media may contain sensitive material|this post may contain sensitive content|this media may contain adult content|敏感内容|敏感媒体|成人内容|色情内容|此媒体可能包含敏感内容|此帖子可能包含敏感内容|センシティブな内容|成人向けコンテンツ)[.!。]?$/i;
+const explicitPromotion=/(?:成人视频|色情视频|成人视频合集|色情资源|裸聊|成人视频资源|成人影片|同城约炮|约炮服务|adult videos?|porn videos?|xxx videos?|nude video chat)/i;
+const solicitation=/(?:加[微vＶ]|私信|进群|入群|点击(?:链接|主页)|主页(?:链接|自取)|免费(?:看|领取)|下载|完整版|出售|约我|telegram|whatsapp|onlyfans|fansly|dm me|link in bio|subscribe|full video|join my|watch now)/i;
+export function sensitivePost(article){
+ // Read only native warning UI and authored text; never open or analyze
+ // underlying sensitive media, account profiles or external links.
+ for(const n of article.querySelectorAll('[data-testid="sensitiveMediaWarning"],[data-testid="sensitiveContentWarning"],[data-testid="tweetInterstitial"],[data-testid="interstitial"],[data-testid="contentWarning"],[role="alert"]')){
+  if(n.closest('[hidden],[aria-hidden="true"],[inert]'))continue;
+  const label=(n.getAttribute("aria-label")||n.textContent||"").normalize("NFKC").trim().replace(/\s+/g," ");
+  if(adultWarning.test(label)||/this (?:media|post|tweet) (?:may contain|contains) (?:sensitive|adult|sexual) (?:material|content)|此(?:媒体|帖子|推文)可能包含敏感内容|此(?:媒体|帖子|推文)包含成人内容/i.test(label))return true;
+ }
+ for(const n of article.querySelectorAll('[data-testid="tweetText"]')){
+  if(n.closest('[hidden],[aria-hidden="true"],[inert]'))continue;
+  const text=(n.textContent||"").normalize("NFKC").slice(0,3000);
+  if(explicitPromotion.test(text)&&solicitation.test(text))return true;
+ }
+ return false;
+}
 export function summarize(rows,filters,owner,win){
  const extractor=globalThis.ZaneReplyCopilotContent?.postExtractor,unique=new Map();
  for(const r of rows.slice(0,300)){
@@ -47,7 +72,7 @@ export function summarize(rows,filters,owner,win){
   let author;try{const u=new URL(identity.sourceUrl),m=u.pathname.match(/^\/([a-zA-Z0-9_]{1,15})\/status\/(\d+)\/?$/);if(!m||m[2]!==String(identity.statusId)||!["https://x.com","https://twitter.com"].includes(u.origin)||u.username||u.password)continue;author=m[1].toLowerCase();}catch{continue;}
   if(author!==r.handle)continue;
   const blue=nativeBlue(r.name,r.surface,win);
-  const status=classify({blue,following:r.following,followsYou:r.followsYou,self:r.handle===owner},filters);
+  const status=followedExclusion(r,filters)||((r.surface.querySelectorAll)&&sensitivePost(r.surface))?"excluded":classify({blue,following:r.following,followsYou:r.followsYou,self:r.handle===owner},filters);
   const reasons=status==="unknown"?{blue:filters.blue!==false&&blue===null,relationship:filters.relationship!=="all"&&(typeof r.following!=="boolean"||(["incoming","mutual"].includes(filters.relationship)&&typeof r.followsYou!=="boolean"))}:null;
   const prev=unique.get(r.handle);
   if(!prev)unique.set(r.handle,{...r,id:identity.statusId,status,reasons});

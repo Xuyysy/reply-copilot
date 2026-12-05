@@ -46,12 +46,22 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   assert.equal(await evaluate('document.querySelector("[data-xrh-search-assistant]").dataset.xrhLayout'),"wide");
   assert.ok(attr(await node("data-xrh-preset","new-blue"),"aria-label","发现新蓝 V"),"Chinese default independent of X language");
   const h=await call("DOM.getBoxModel",{backendNodeId:(await node("data-xrh-panel","1")).backendNodeId});assert.ok(h.result.model.height<=430,"compact panel");
+  await click("data-xrh-customize","hot-original");
+  await wait(()=>node("data-xrh-action","back"),"editor top back");
+  await click("data-xrh-action","back");
+  await wait(()=>node("data-xrh-preset","new-blue"),"back to preset list");
   await click("data-xrh-preset","new-blue");
   await wait(()=>evaluate("location.href==="+JSON.stringify(search)+"&&document.readyState==='complete'"),"native query navigation");
   await wait(()=>node("data-xrh-result","alice"),"explicit blue, not-following");
   assert.equal(await node("data-xrh-result","bob"),null);assert.equal(await node("data-xrh-result","carol"),null);assert.equal(await node("data-xrh-result","dave"),null);
   assert.equal(await evaluate('document.querySelectorAll("article").length'),4);
   await wait(()=>node("data-xrh-result-counts","1:1:2:4"),"recognized author counts");
+  await wait(()=>evaluate('document.querySelector("#bob").getAttribute("data-xrh-search-hidden")==="followed"&&getComputedStyle(document.querySelector("#bob")).display==="none"'),"known followed author actually hidden");
+  assert.equal(await evaluate('document.querySelector("#dave").hasAttribute("data-xrh-search-hidden")'),false,"nonadult government account not hidden by adult filter");
+  await evaluate('(()=>{const n=document.createElement("div");n.dataset.testid="sensitiveMediaWarning";n.textContent="This media may contain sensitive material";n.id="fixture-warning";document.querySelector("#dave").append(n);return true})()');
+  await wait(()=>evaluate('document.querySelector("#dave").getAttribute("data-xrh-search-hidden")==="sensitive"&&getComputedStyle(document.querySelector("#dave")).display==="none"'),"native sensitive warning hidden");
+  await evaluate('document.querySelector("#fixture-warning").remove();true');
+  await wait(()=>evaluate('!document.querySelector("#dave").hasAttribute("data-xrh-search-hidden")'),"safe restoration on recycled content");
   await wait(()=>node("data-xrh-candidate","carol"),"unknown relationship candidate");
   assert.equal(await node("data-xrh-candidate","bob"),null);assert.equal(await node("data-xrh-candidate","dave"),null);
   // Model an already-open native author hover card, not an automated visit.
@@ -98,6 +108,7 @@ test("packaged search assistant: trusted one-click native query, confirmed blue 
   await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
   await wait(async()=>{const n=await node("data-xrh-confirmed","1");return !n||attr(n,"hidden","");},"viewer fence");
   await wait(async()=>(await evaluateExtension('chrome.storage.session.get(null).then(v=>Object.keys(v).filter(k=>k.startsWith("xrh.search.active.v1.")))')).length===0,"session cleared");
+  await wait(()=>evaluate('!document.querySelector("#bob").hasAttribute("data-xrh-search-hidden")'),"followed filter removed on viewer switch");
  },{extensionPath,fixtureUrl:home,fixtureDocuments:{[search]:page}});
 });
 test("production build excludes unapproved search modules and retains permissions",{timeout:30000},()=>{

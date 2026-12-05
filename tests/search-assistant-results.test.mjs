@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize,resultStillOwnsPost} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
+import test from "node:test";import assert from "node:assert/strict";import {nativeBlue,summarize,resultStillOwnsPost,followedExclusion,sensitivePost} from "../staging/search-assistant/results.js";import {mergeSearchRelationship} from "../staging/insights/relationships.js";
 function fixture(handle,blue,following,id="1"){
  const badge={closest:s=>s==="article"?surface:null,getAttribute:k=>k==="fill"?blue:null,style:{},querySelector:()=>null,querySelectorAll:()=>[]};
  const name={isConnected:true,querySelectorAll:()=>blue?[badge]:[]};
@@ -39,4 +39,21 @@ test("candidate list excludes badge-unknown, known followed and conflicting dupl
   row.surface.identity.sourceUrl="https://x.com/other/status/1";assert.equal(resultStillOwnsPost(row),false);
   row.surface.identity.sourceUrl="https://x.com/alice/status/1";row.surface.isConnected=false;assert.equal(resultStillOwnsPost(row),false);
  }finally{delete globalThis.ZaneReplyCopilotContent;}
+});
+
+test("only positive consistent display relationship can additionally exclude followed authors",()=>{
+ const f={relationship:"not-following"};
+ assert.equal(followedExclusion({following:null,displayFollowing:true},f),true);
+ assert.equal(followedExclusion({following:false,displayFollowing:true},f),false);
+ assert.equal(followedExclusion({following:null,displayFollowing:true,followingConflict:true},f),false);
+ assert.equal(followedExclusion({following:null,displayFollowing:false},f),false);
+ assert.equal(followedExclusion({following:true},{relationship:"all"}),false);
+});
+test("safe fallback detects native sensitive warning and explicit adult solicitation but not ordinary company or discussion",()=>{
+ const n=value=>({closest:()=>null,getAttribute:()=>null,textContent:value});
+ const article=(warning,copy)=>({querySelectorAll:s=>s.includes("tweetText")?(copy?[n(copy)]:[]):(warning?[n(warning)]:[])});
+ assert.equal(sensitivePost(article("This media may contain sensitive material",null)),true);
+ assert.equal(sensitivePost(article(null,"成人电影研究：讨论行业监管")),false);
+ assert.equal(sensitivePost(article(null,"成人视频，完整版私信")),true);
+ assert.equal(sensitivePost(article(null,"企业发布 AI 新产品，点击链接")),false);
 });

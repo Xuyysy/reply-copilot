@@ -191,7 +191,11 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const factRows=factConsumers.has(win)&&win.location.pathname==="/search"&&settings.relationships?[]:null;
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
-   if(factRows&&s.surface.matches("article"))factRows.push({surface:s.surface,name:s.name,handle:s.handle,...mergeSearchRelationship(relations.get(s.handle)??[])});
+   if(factRows&&s.surface.matches("article")){
+    const evidence=relations.get(s.handle)??[],strict=mergeSearchRelationship(evidence),followingConflict=evidence.some(x=>x.followingConflict)||(new Set(evidence.map(x=>x.following).filter(x=>typeof x==="boolean"))).size>1;
+    const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(s.surface);
+    factRows.push({surface:s.surface,name:s.name,handle:s.handle,...strict,followingConflict,displayFollowing:r.following,id:identity?.statusId??null});
+   }
    const account=settings.accounts?{...accounts.get(s.handle)}:null;
    if(account&&loaded){if(!account.followers||account.followers.approx)account.followers=exact(loaded.followers)??account.followers;if(!account.following||account.following.approx)account.following=exact(loaded.followingCount)??account.following;if(!account.joined&&Number.isSafeInteger(loaded.createdAt)){const d=new Date(loaded.createdAt);account.joined={year:d.getUTCFullYear(),month:d.getUTCMonth()+1};}}
    const relation=settings.relationships?formatRelationship(r):"",data=accountText(account),observed=posts.get(s.surface);posts.delete(s.surface);

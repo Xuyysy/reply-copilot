@@ -34,6 +34,8 @@ export function buildQuery(input){
  if(f.excludeReplies)p.push("-filter:replies");
  if(f.excludeReposts)p.push("-filter:nativeretweets");
  if(f.author)p.push("from:"+f.author);
+ // X safe-search is a first line of defense, not a complete adult classifier.
+ if(p.length)p.push("filter:safe");
  return p.join(" ");
 }
 export function searchUrl(input,origin="https://x.com"){
