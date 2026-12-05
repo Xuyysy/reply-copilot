@@ -32,6 +32,7 @@ class Evidence:
     def __init__(self):
         self.nonce=secrets.token_hex(16)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
+        self.bootstrap_seen=threading.Event()
         self.pages=set()
         self.issued=set()
         self.control=set()
@@ -86,6 +87,7 @@ def handler(evidence,challenge_only):
             self.wfile.write(body)
         def do_GET(self):
             if not challenge_only and self.path=="/":
+                evidence.bootstrap_seen.set()
                 return self.send_bytes(200,b"<title>Reply Helper local fixture</title><h1>Local fixture ready</h1>","text/html")
             for phase in (1,2):
                 if challenge_only and self.path==evidence.path("cors-control",phase):
@@ -132,7 +134,7 @@ def open_url(udid,url):
             subprocess.run(["xcrun","simctl","bootstatus",udid],check=True,timeout=180)
             time.sleep(5)
 
-def run_gate(udid,out):
+def run_gate(udid,out,before_probe=None):
     evidence=Evidence()
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
@@ -146,7 +148,11 @@ def run_gate(udid,out):
         # Bootstrap only opens the ordinary website. Permission UI, if present,
         # must be handled in a separate explicit normal-UI gate; never auto-accept.
         open_url(udid,"http://127.0.0.1:18765/")
+        if not evidence.bootstrap_seen.wait(30):
+            raise RuntimeError("No actual loopback bootstrap HTTP request observed")
         time.sleep(3)
+        if before_probe is not None:
+            before_probe()
         for phase in (1,2):
             open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-probe",phase))
             deadline=time.monotonic()+45

@@ -4,6 +4,8 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
+from safari_permission_review import review_target
+from fixture_server import run_gate
 
 OUT = pathlib.Path(os.environ["OUT"]) / "extension-settings"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -114,7 +116,27 @@ def navigate(label,names,max_swipes):
     evidence("missing-"+label)
     raise RuntimeError(f"Could not find exact Settings row: {names}")
 
+def inspect_safari_permission():
+    # This callback runs only after a real loopback HTTP GET was observed.
+    active=execute("mobile: activeAppInfo",{})
+    if active.get("bundleId")!="com.apple.mobilesafari":
+        raise RuntimeError("Safari not foreground; no permission action")
+    root=evidence("safari-permission-before")
+    target=review_target(root)
+    if target is None:
+        print("No review banner observed; proceed to actual injection gate",flush=True)
+        return
+    # Recheck native foreground immediately before the one non-authorizing tap.
+    if execute("mobile: activeAppInfo",{}).get("bundleId")!="com.apple.mobilesafari":
+        raise RuntimeError("Safari foreground changed")
+    x,y=target
+    execute("mobile: tap",{"x":x,"y":y})
+    time.sleep(2)
+    evidence("safari-permission-review")
+    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\n")
+    raise RuntimeError("Safari Review opened for evidence only; no website permission granted")
 
+stage="settings"
 try:
     capabilities={
         "platformName":"iOS",
@@ -169,9 +191,12 @@ try:
     if not find_toggle(root)[0]:
         raise RuntimeError("Physical Allow Extension toggle did not persist")
     print("USERSCRIPTS_SETTINGS_ENABLE=PASS",flush=True)
-    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_SETTINGS_ENABLE=PASS\n")
+    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_SETTINGS_ENABLE=PASS\nREPLY_AUTOFILL=NOT_TESTED\nPHYSICAL_IPHONE=NOT_TESTED\n")
+    stage="safari"
+    # Keep the same native WDA session; no second session launch or UI reset.
+    run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),before_probe=inspect_safari_permission)
 except Exception as exc:
-    print("SETTINGS_PROBE_FAILED:",exc,file=sys.stderr,flush=True)
+    print(stage.upper()+"_PROBE_FAILED:",exc,file=sys.stderr,flush=True)
     if SID:
         try: evidence("failure")
         except Exception as snap: print("failure evidence unavailable:",snap,file=sys.stderr)

@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   product-fixture:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +72,7 @@ jobs:
           python3 tests/ios-userscript/test-boot-simulator.py
           python3 tests/ios-userscript/test-fixture-server.py
           python3 tests/ios-userscript/test-settings-read.py
+          python3 tests/ios-userscript/test-safari-permission-review.py
       - name: Initialize runner-local paths
         shell: bash
         run: |
@@ -246,7 +247,7 @@ jobs:
             echo "::warning::Version-matched prebuilt WDA unavailable; use normal source-build path"
             echo "WDA_MODE=SOURCE_BUILD" | tee "$OUT/wda-mode.txt"
           fi
-      - name: Enable Userscripts using the simulator Settings UI
+      - name: Enable Userscripts and exercise Safari permission review / live GM
         shell: bash
         run: |
           set -euo pipefail
@@ -263,12 +264,6 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4723/status > "$OUT/appium-status.json"
           python3 tests/ios-userscript/enable-extension.py 2>&1 | tee "$OUT/extension-settings.log"
-      - name: Verify real Userscripts injection and GM APIs on isolated Safari fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf '%s\n' 'REPLY_AUTOFILL=NOT_TESTED' 'PHYSICAL_IPHONE=NOT_TESTED' >> "$OUT/result.txt"
-          python3 tests/ios-userscript/fixture_server.py --udid "$SIMULATOR_UDID" --out "$OUT" 2>&1 | tee "$OUT/gm-fixture.log"
       - name: Collect simulator evidence
         if: always()
         shell: bash
