@@ -7,12 +7,50 @@ on:
       - 'tests/ios-userscript/**'
       - 'userscript/**'
       - 'scripts/build-userscript.mjs'
+      - 'tests/test_mobile_poc.py'
+      - 'content/composer-adapter.js'
+      - 'content/reply-detector.js'
+      - 'content/post-extractor.js'
 permissions:
   contents: read
 concurrency:
   group: ios-userscript-simulator-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  product-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned synthetic browser harness
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          CHROMIUM=$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          test -x "$CHROMIUM"
+          echo "CHROMIUM_EXECUTABLE=$CHROMIUM" >> "$GITHUB_ENV"
+          "$CHROMIUM" --version
+      - name: Build and test mock mobile product (no network or real X)
+        run: |
+          set -euo pipefail
+          node scripts/build-userscript.mjs
+          node --check dist/userscript-staging/x-reply-helper-staging.user.js
+          python tests/test_mobile_poc.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-product-fixture-${{ github.sha }}
+          path: tests/results.json
+          if-no-files-found: warn
+          retention-days: 7
   simulator-smoke:
     runs-on: macos-26
     timeout-minutes: 55
@@ -33,6 +71,7 @@ jobs:
         run: |
           python3 tests/ios-userscript/test-boot-simulator.py
           python3 tests/ios-userscript/test-fixture-server.py
+          python3 tests/ios-userscript/test-settings-read.py
       - name: Initialize runner-local paths
         shell: bash
         run: |

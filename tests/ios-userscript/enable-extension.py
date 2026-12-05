@@ -3,6 +3,7 @@
 import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
+from settings_read import read_source, navigation_title
 
 OUT = pathlib.Path(os.environ["OUT"]) / "extension-settings"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -27,18 +28,18 @@ def request(method, path, payload=None, timeout=90):
 def call(method, path, payload=None, timeout=90):
     return request(method, "/session/"+SID+path, payload, timeout)
 
-def evidence(label, screenshot=True):
+def evidence(label, screenshot=True, root=None):
     global seq
     seq+=1
     stem=OUT/f"{seq:03d}-{label}"
-    src=call("GET","/source")
-    stem.with_suffix(".xml").write_text(src,encoding="utf-8")
+    if root is None: root=read_source(call)
+    stem.with_suffix(".xml").write_text(ET.tostring(root,encoding="unicode"),encoding="utf-8")
     if screenshot:
         try:
             stem.with_suffix(".png").write_bytes(base64.b64decode(call("GET","/screenshot")))
         except Exception as exc:
             print("screenshot unavailable:",exc,flush=True)
-    return ET.fromstring(src)
+    return root
 
 def elements(xpath):
     ans=call("POST","/elements",{"using":"xpath","value":xpath})
@@ -78,13 +79,7 @@ def navigate(label,names,max_swipes):
     print("Navigating Settings:",label,flush=True)
     retries=0
     swipes=0
-    def nav_title():
-        root=ET.fromstring(call("GET","/source"))
-        bars=[e for e in root.iter("XCUIElementTypeNavigationBar") if e.get("visible")=="true"]
-        if len(bars)!=1:
-            raise RuntimeError("Expected unique visible navigation bar")
-        return bars[0].get("name") or bars[0].get("label")
-    expected_parent=nav_title()
+    expected_parent=navigation_title(read_source(call))
     while swipes<=max_swipes:
         try:
             eid=one_row(names)
@@ -92,8 +87,9 @@ def navigate(label,names,max_swipes):
                 click(eid)
                 # Confirm we reached the intended screen, rather than trusting a click.
                 for i in range(5):
-                    if nav_title() in names:
-                        evidence(label)
+                    root=read_source(call)
+                    if navigation_title(root) in names:
+                        evidence(label,root=root)
                         return
                     time.sleep(0.5)
                 raise RuntimeError(f"Navigation destination not verified: {names}")
@@ -108,9 +104,8 @@ def navigate(label,names,max_swipes):
             root=evidence(f"{label}-stale-{retries}")
             if any(e.get("visible")=="true" for e in root.iter("XCUIElementTypeAlert")):
                 raise RuntimeError("Unexpected alert after stale reference") from exc
-            current=nav_title()
+            current=navigation_title(root)
             if current in names:
-                evidence(label)
                 return
             if current!=expected_parent:
                 raise RuntimeError(f"Unexpected screen after stale reference: {current}") from exc
@@ -129,8 +124,8 @@ try:
         "appium:bundleId":"com.apple.Preferences",
         "appium:noReset":True,
         "appium:forceAppLaunch":True,
-        "appium:language":"en",
-        "appium:locale":"en_US",
+        # Fresh CI runner is already English (verified in native XML).
+        # Do not force localization and restart SpringBoard/tccd/etc.
         "appium:autoAcceptAlerts":False,
         "appium:newCommandTimeout":240,
         "appium:simulatorStartupTimeout":300000,
@@ -148,7 +143,8 @@ try:
     started=request("POST","/session",{"capabilities":{"alwaysMatch":capabilities,"firstMatch":[{}]}},timeout=900)
     SID=started["sessionId"]
     print("XCUITest session created",flush=True)
-    evidence("settings-start")
+    if navigation_title(evidence("settings-start"))!="Settings":
+        raise RuntimeError("Expected English Settings root; refuse ambiguous navigation")
     # iOS 18+ Settings places Safari in Apps; this run targets iOS 26+.
     navigate("apps",("Apps",),16)
     navigate("safari",("Safari",),25)
@@ -165,7 +161,7 @@ try:
         execute("mobile: tap",{"x":x,"y":y})
         for i in range(6):
             time.sleep(1)
-            root=ET.fromstring(call("GET","/source"))
+            root=read_source(call)
             enabled,_=find_toggle(root)
             if enabled:
                 break
