@@ -5,7 +5,7 @@ import unittest
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS, loading_verified, PARSER_DELAY_SECONDS
+from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS, loading_verified, PARSER_DELAY_SECONDS, request_context
 
 class FixtureTests(unittest.TestCase):
     def setUp(self):
@@ -128,6 +128,14 @@ class FixtureTests(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join(3)
 
+    def test_request_context_redacts_all_values(self):
+        observed=request_context({"Origin":"safari-web-extension://synthetic-id","Cookie":"synthetic=secret","Authorization":"Bearer synthetic","Referer":"https://example.invalid/private"})
+        self.assertEqual(observed,{"origin_kind":"safari-extension","cookie_present":True,"authorization_present":True,"referer_present":True})
+        self.assertNotIn("synthetic",json.dumps(observed))
+    def test_request_context_origin_categories(self):
+        for origin,kind in [(None,"absent"),("null","opaque"),("http://127.0.0.1:18765","fixture-page"),("http://127.0.0.1:18766","fixture-challenge"),("https://example.invalid","other")]:
+            with self.subTest(origin=origin):
+                self.assertEqual(request_context({} if origin is None else {"Origin":origin}),{"origin_kind":kind,"cookie_present":False,"authorization_present":False,"referer_present":False})
 class InstallMetadataTests(unittest.TestCase):
     def actual_probe(self):
         return pathlib.Path(__file__).with_name("injection-probe.user.js").read_bytes()

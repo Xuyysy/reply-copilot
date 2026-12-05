@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, SCRIPT_NAMES, popup_script_names, loopback_address_pending
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, SCRIPT_NAMES, popup_script_names, loopback_address_pending, review_outcome
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -161,8 +161,20 @@ def open_review(root):
     target=review_target(root)
     if target is None:return False
     tap_safari(target)
-    time.sleep(2)
-    return grant_local_permission(evidence("safari-permission-review"))
+    native_fallback=False
+    for i in range(4):
+        time.sleep(2 if i==0 else 1)
+        root=evidence("safari-permission-review-"+str(i),screenshot=(i==0 or i==3))
+        outcome=review_outcome(root)
+        if outcome=="exact-alert":return grant_local_permission(root)
+        if outcome=="banner-present" and not native_fallback:
+            # Native retry only if the very same verified banner is still visible.
+            exact_safari_click("//XCUIElementTypeButton[@name='Userscripts-Debug, Additional Permissions Requested, Review']//XCUIElementTypeButton[@name='Review' and @label='Review']")
+            native_fallback=True
+    if outcome=="local-page-no-alert":
+        print("Review banner disappeared without verified grant; use normal extension popup recovery",flush=True)
+        return False
+    raise RuntimeError("Review banner persisted without verified alert")
 
 def close_known_tip(root):
     target=onboarding_close_target(root)
@@ -216,9 +228,15 @@ def open_native_popup():
     require_safari()
     root=evidence("safari-before-popup")
     if popup_webview(root) is not None:return root
-    if visible_alerts(root):root=evidence("safari-after-review-before-popup") if open_review(root) else root
+    if visible_alerts(root):
+        open_review(root)
+        root=evidence("safari-after-review-before-popup")
     root=await_loopback_address(root,"before-popup")
-    if open_review(root):root=await_loopback_address(evidence("safari-after-review-before-popup"),"after-review")
+    # Refresh after a Review action even when no grant was observed; never
+    # navigate using a stale pre-action tree.
+    if review_target(root) is not None:
+        open_review(root)
+        root=await_loopback_address(evidence("safari-after-review-before-popup"),"after-review")
     tap_safari(page_menu_target(root))
     time.sleep(2)
     root=evidence("safari-page-menu")

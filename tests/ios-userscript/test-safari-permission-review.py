@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, popup_script_names, loopback_address_pending
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, popup_script_names, loopback_address_pending, review_outcome
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
 BASE='<root><XCUIElementTypeTextField visible="true" name="TabBarItemTitle" label="Address" value="127.0.0.1"/>{}</root>'
@@ -167,4 +167,16 @@ class ActualScriptRowsTests(unittest.TestCase):
         r=ET.fromstring('<root><XCUIElementTypeButton name="ReaderButton" label="Page Menu" visible="true"/><XCUIElementTypeTextField name="TabBarItemTitle" label="Address" value="x.com" visible="true"/></root>')
         self.assertFalse(loopback_address_pending(r))
         with self.assertRaises(RuntimeError):verify_loopback_address(r)
+
+class ReviewOutcomeTests(unittest.TestCase):
+    def test_actual_disappeared_banner_is_not_grant(self):
+        self.assertEqual(review_outcome(tree(MENU)),"local-page-no-alert")
+    def test_same_banner_remains(self):
+        self.assertEqual(review_outcome(tree(BANNER+BUTTON+MENU)),"banner-present")
+    def test_unknown_alert_hard_stop(self):
+        with self.assertRaises(RuntimeError):review_outcome(tree(MENU+'<XCUIElementTypeAlert visible="true" name="Other"/>'))
+    def test_wrong_host_hard_stop(self):
+        with self.assertRaises(RuntimeError):review_outcome(ET.fromstring(BASE.format(MENU).replace("127.0.0.1","example.org")))
+    def test_no_verified_menu_hard_stop(self):
+        with self.assertRaises(RuntimeError):review_outcome(tree(""))
 if __name__=="__main__": unittest.main()

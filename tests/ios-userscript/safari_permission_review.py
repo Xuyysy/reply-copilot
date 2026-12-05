@@ -194,3 +194,16 @@ def install_confirmation(root,name,grants):
     actual_grants={v for v in values if v.startswith(("GM.","GM_"))}
     if actual_matches!={"http://127.0.0.1/*"} or actual_grants!=set(grants):raise RuntimeError("Unexpected local script scope")
     return popup_button(root,("Install",))
+
+
+def review_outcome(root):
+    """Classify without treating a disappeared banner as permission."""
+    alerts=[e for e in root.iter("XCUIElementTypeAlert") if e.get("visible")=="true"]
+    if alerts:
+        one_day_permission_target(root) # wrong/ambiguous scope remains a hard stop
+        return "exact-alert"
+    if review_target(root) is not None:return "banner-present"
+    # Actual artifact 15922914215, 011/012: banner disappeared without an alert.
+    # Only return the ordinary local page if its native address/menu verify.
+    page_menu_target(root)
+    return "local-page-no-alert"

@@ -33,6 +33,20 @@ PAGE = r"""<!doctype html><html><head><meta name="viewport" content="width=devic
 
 PARSER_DELAY_SECONDS=2.0
 
+def request_context(headers):
+    # Passive classification only. Never retain raw Origin/Referer, Cookie,
+    # Authorization, or any header values that may identify a real user.
+    origin=headers.get("Origin")
+    if origin is None:kind="absent"
+    elif origin=="null":kind="opaque"
+    elif origin=="http://127.0.0.1:18765":kind="fixture-page"
+    elif origin=="http://127.0.0.1:18766":kind="fixture-challenge"
+    elif origin.startswith(("safari-web-extension://","safari-extension://")):kind="safari-extension"
+    else:kind="other"
+    return {"origin_kind":kind,"cookie_present":bool(headers.get("Cookie")),
+            "authorization_present":bool(headers.get("Authorization")),
+            "referer_present":bool(headers.get("Referer"))}
+
 class Evidence:
     def __init__(self,install_scripts=None,controlled_loading=False):
         self.nonce=secrets.token_hex(16)
@@ -40,6 +54,7 @@ class Evidence:
         self.install_reads={}
         self.controlled_loading=controlled_loading
         self.parser_resources={}
+        self.request_contexts={}
         self.product=ProductEvidence(self.nonce)
         self.challenges={i:secrets.token_hex(16) for i in (1,2)}
         self.bootstrap_seen=threading.Event()
@@ -55,7 +70,7 @@ class Evidence:
             return {"nonce":self.nonce,"pages":sorted(self.pages),"issued":sorted(self.issued),
                     "cors_control_phases":sorted(self.control),"reports":dict(self.reports),
                     "install_reads":dict(self.install_reads),"controlled_loading":self.controlled_loading,
-                    "parser_resources":dict(self.parser_resources)}
+                    "parser_resources":dict(self.parser_resources),"request_contexts":dict(self.request_contexts)}
     def probe_page(self,phase):
         with self.lock:self.pages.add(phase)
         if not self.controlled_loading:return PAGE.encode()
@@ -139,12 +154,14 @@ def handler(evidence,challenge_only):
                         if phase not in evidence.pages:
                             return self.send_bytes(409,b"page not requested")
                         evidence.control.add(phase)
+                        evidence.request_contexts["cors-"+str(phase)]=request_context(self.headers)
                     return self.send_bytes(200,b"cors control")
                 if challenge_only and self.path==evidence.path("challenge",phase):
                     with evidence.lock:
                         if phase not in evidence.pages:
                             return self.send_bytes(409,b"page not requested")
                         evidence.issued.add(phase)
+                        evidence.request_contexts["gm-"+str(phase)]=request_context(self.headers)
                     return self.send_bytes(200,evidence.challenges[phase].encode())
                 if not challenge_only and self.path==evidence.path("rh-parser-resource",phase):
                     if not evidence.begin_parser_resource(phase):return self.send_bytes(404,b"not found")
