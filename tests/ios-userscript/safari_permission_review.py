@@ -1,4 +1,4 @@
-"""Safari native UI observations, never grant website permissions."""
+"""Strict native UI classifiers for the authorized disposable simulator."""
 from settings_geometry import rect
 
 HOSTS={"127.0.0.1","127.0.0.1:18765","http://127.0.0.1:18765/","http://127.0.0.1:18765"}
@@ -83,3 +83,29 @@ def one_day_permission_target(root):
     targets=[e for e in buttons if e.get("name")==e.get("label")=="Allow for One Day"]
     if len(targets)!=1:raise RuntimeError("Unique temporary local permission option not verified")
     return button_center(targets[0])
+
+
+def extension_menu_target(root):
+    visible=visible_nodes(root)
+    parents={child:parent for parent in root.iter() for child in parent}
+    matches=[]
+    for e in visible:
+        if e.tag not in ("XCUIElementTypeButton","XCUIElementTypeCell","XCUIElementTypeMenuItem"):
+            continue
+        if not {"Userscripts-Debug","Userscripts"}.intersection({e.get("name"),e.get("label")}):
+            continue
+        lineage=[]
+        p=parents.get(e)
+        while p is not None:
+            lineage.append(p)
+            p=parents.get(p)
+        if any(p.tag=="XCUIElementTypeWebView" for p in lineage):continue
+        if not any(p.tag in ("XCUIElementTypePopover","XCUIElementTypeMenu","XCUIElementTypeSheet") and p.get("visible")=="true" for p in lineage):
+            continue
+        matches.append(e)
+    if len(matches)!=1:raise RuntimeError("Unique native Userscripts popup entry not verified")
+    return button_center(matches[0])
+
+def popup_loaded(root):
+    values={normalized(e.get(k)) for e in visible_nodes(root) for k in ("name","label","value")}
+    return {"Reply Helper isolated simulator GM probe","Reply Helper LOCAL Safari fixture ONLY"}.issubset(values)

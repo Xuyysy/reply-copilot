@@ -149,25 +149,42 @@ def open_url(udid,url):
             subprocess.run(["xcrun","simctl","bootstatus",udid],check=True,timeout=180)
             time.sleep(5)
 
+def missing_marker_recoverable(phase,report):
+    # No retry for actual storage, isolation, challenge mismatch or phase 2.
+    return (phase==1 and isinstance(report,dict) and report.get("ok") is False
+            and set(report.get("errors",[]))=={"missing userscript marker","challenge not requested"}
+            and isinstance(report.get("report"),dict) and report["report"].get("probe") is None)
+
 def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
+    out.mkdir(parents=True,exist_ok=True)
+    for attempt in range(1,4):
+        attempt_out=out/f"gm-attempt-{attempt}"
+        attempt_out.mkdir(exist_ok=False)
+        success=run_attempt(udid,out,attempt_out,before_probe if attempt==1 else None,
+                            after_probe,on_probe_failure if attempt<3 else None,
+                            bootstrap=(attempt==1))
+        if success:return
+    raise RuntimeError("Exhausted local permission/popup recovery attempts")
+
+def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe_failure=None,bootstrap=True):
     evidence=Evidence()
     fixture=ThreadingHTTPServer(("127.0.0.1",18765),handler(evidence,False))
     challenge=None
-    out.mkdir(parents=True,exist_ok=True)
+    servers=[]
     def save():
-        (out/"gm-evidence.json").write_text(json.dumps(evidence.snapshot(),indent=2)+"\n")
+        (attempt_out/"gm-evidence.json").write_text(json.dumps(evidence.snapshot(),indent=2)+"\n")
     try:
         challenge=ThreadingHTTPServer(("127.0.0.1",18766),handler(evidence,True))
         for server in (fixture,challenge):
-            threading.Thread(target=server.serve_forever,daemon=True).start()
-        # Bootstrap only opens the ordinary website. Permission UI, if present,
-        # must be handled in a separate explicit normal-UI gate; never auto-accept.
-        open_url(udid,"http://127.0.0.1:18765/")
-        if not evidence.bootstrap_seen.wait(30):
-            raise RuntimeError("No actual loopback bootstrap HTTP request observed")
-        time.sleep(3)
-        if before_probe is not None:
-            before_probe()
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            servers.append((server,thread))
+        if bootstrap:
+            open_url(udid,"http://127.0.0.1:18765/")
+            if not evidence.bootstrap_seen.wait(30):
+                raise RuntimeError("No actual loopback bootstrap HTTP request observed")
+            time.sleep(3)
+            if before_probe is not None:before_probe()
         for phase in (1,2):
             open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-probe",phase))
             deadline=time.monotonic()+45
@@ -177,9 +194,12 @@ def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
                 if report is not None: break
                 time.sleep(1)
             save()
-            subprocess.run(["xcrun","simctl","io",udid,"screenshot",str(out/f"gm-phase-{phase}.png")],check=False,timeout=45)
+            subprocess.run(["xcrun","simctl","io",udid,"screenshot",str(attempt_out/f"gm-phase-{phase}.png")],check=False,timeout=45)
             if report is None or not report["ok"]:
-                if on_probe_failure is not None:on_probe_failure(phase,report)
+                if on_probe_failure is not None and missing_marker_recoverable(phase,report):
+                    if on_probe_failure(phase,report) is True:
+                        print("Actual permission/popup action; retain failure and retry with NEW nonce",flush=True)
+                        return False
                 raise RuntimeError(f"Live GM phase {phase} not verified: {report!r}; check site permission/popup and page evidence")
         reports=evidence.snapshot()["reports"]
         timing=all(reports[i]["report"]["probe"]["readyState"]=="loading" for i in (1,2))
@@ -188,11 +208,14 @@ def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
                        +"DOCUMENT_START_LOADING="+("PASS" if timing else "NOT_VERIFIED")+"\n")
         if not timing: raise RuntimeError("Injection works but document-start loading timing not verified")
         if after_probe is not None:after_probe(evidence.product,udid,out,open_url)
+        return True
     finally:
         save()
-        # These are daemon server threads on a disposable runner.
+        for server,thread in servers:
+            server.shutdown()
+            thread.join(3)
         fixture.server_close()
-        if challenge: challenge.server_close()
+        if challenge:challenge.server_close()
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

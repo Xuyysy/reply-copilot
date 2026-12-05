@@ -4,7 +4,7 @@ import unittest
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from fixture_server import Evidence, handler
+from fixture_server import Evidence, handler, missing_marker_recoverable
 
 class FixtureTests(unittest.TestCase):
     def setUp(self):
@@ -57,4 +57,19 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(exc.exception.code,404)
         finally:
             server.shutdown();server.server_close();thread.join(3)
+    def test_recover_only_missing_marker(self):
+        report={"ok":False,"errors":["missing userscript marker","challenge not requested"],"report":{"probe":None,"isolation":True,"corsDenied":True}}
+        self.assertTrue(missing_marker_recoverable(1,report))
+        self.assertFalse(missing_marker_recoverable(2,report))
+        self.assertFalse(missing_marker_recoverable(1,None))
+        report["errors"].append("GM visible in page world or isolation missing")
+        self.assertFalse(missing_marker_recoverable(1,report))
+    def test_wrong_challenge_not_recoverable(self):
+        self.assertFalse(self.e.submit(1,dict(self.valid(1),probe=dict(self.valid(1)["probe"],challenge="wrong"))))
+        self.assertFalse(missing_marker_recoverable(1,self.e.snapshot()["reports"][1]))
+    def test_new_attempt_fresh_nonce_and_state(self):
+        other=Evidence()
+        self.assertNotEqual(other.nonce,self.e.nonce)
+        self.assertEqual(other.snapshot()["reports"],{})
+        self.assertEqual(other.snapshot()["pages"],[])
 if __name__=="__main__": unittest.main()

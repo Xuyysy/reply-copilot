@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, extension_menu_target, popup_loaded
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -127,19 +127,59 @@ def tap_safari(target):
     x,y=target
     execute("mobile: tap",{"x":x,"y":y})
 
+def visible_alerts(root):
+    return [e for e in root.iter("XCUIElementTypeAlert") if e.get("visible")=="true"]
+
+def exact_safari_click(xpath):
+    require_safari()
+    matches=elements(xpath)
+    if len(matches)!=1:raise RuntimeError("Unique verified native button not found")
+    click(matches[0])
+
+def grant_local_permission(root):
+    # Standing user approval 2026-12-05: all needed disposable iOS simulator
+    # test permissions. Exact observed local scope is sufficient.
+    tap_safari(one_day_permission_target(root))
+    for i in range(4):
+        time.sleep(1)
+        observed=evidence("safari-local-permission-check-"+str(i),screenshot=(i==0))
+        if not visible_alerts(observed):
+            verify_loopback_address(observed)
+            (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("LOCAL_ONE_DAY_PERMISSION_ACTION=DISMISSED_VERIFIED\n")
+            print("Authorized local site permission action complete; injection still requires proof",flush=True)
+            return True
+        one_day_permission_target(observed)
+    exact_safari_click("//XCUIElementTypeAlert//XCUIElementTypeButton[@name='Allow for One Day' and @label='Allow for One Day']")
+    observed=evidence("safari-local-permission-after-native-click")
+    if visible_alerts(observed):raise RuntimeError("Local permission alert did not dismiss")
+    verify_loopback_address(observed)
+    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("LOCAL_ONE_DAY_PERMISSION_ACTION=DISMISSED_VERIFIED\n")
+    return True
+
 def open_review(root):
+    if visible_alerts(root):return grant_local_permission(root)
     target=review_target(root)
     if target is None:return False
     tap_safari(target)
     time.sleep(2)
-    reviewed=evidence("safari-permission-review")
-    one_day_permission_target(reviewed) # classification only; no tap
-    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\nLOCAL_ONE_DAY_OPTION=VERIFIED_NOT_GRANTED\n")
-    raise RuntimeError("Safari Review opened for evidence only; no website permission granted")
+    return grant_local_permission(evidence("safari-permission-review"))
+
+def close_known_tip(root):
+    target=onboarding_close_target(root)
+    if target is None:return root
+    tap_safari(target)
+    time.sleep(2)
+    root=evidence("safari-after-onboarding")
+    if onboarding_close_target(root) is None:return root
+    # Actual artifact 15911870424: identical popover after coordinate tap.
+    exact_safari_click("//XCUIElementTypePopover//XCUIElementTypeButton[@name='xmark.circle.fill' and @label='Close']")
+    for i in range(3):
+        time.sleep(1)
+        root=evidence("safari-onboarding-native-close-"+str(i),screenshot=(i==0))
+        if onboarding_close_target(root) is None:return root
+    raise RuntimeError("Known onboarding popover did not close after verified native recovery")
 
 def inspect_safari_permission():
-    # The fixture has already received its real bootstrap GET. Bind a new
-    # native session to Safari rather than the potentially terminated Settings.
     global SID
     safari_caps=dict(capabilities)
     safari_caps.update({"appium:bundleId":"com.apple.mobilesafari",
@@ -151,28 +191,32 @@ def inspect_safari_permission():
     print("Safari-specific native session created",flush=True)
     require_safari()
     root=evidence("safari-permission-before")
-    # Actual first-run popover from artifact 15908916950; no generic dismissal.
-    tip=onboarding_close_target(root)
-    if tip is not None:
-        tap_safari(tip)
-        time.sleep(2)
-        root=evidence("safari-after-onboarding")
-        if onboarding_close_target(root) is not None:
-            raise RuntimeError("Known onboarding popover did not close")
-    verify_loopback_address(root)
-    open_review(root)
-    print("No review banner observed; proceed to actual injection gate",flush=True)
+    if visible_alerts(root):
+        grant_local_permission(root)
+    else:
+        root=close_known_tip(root)
+        verify_loopback_address(root)
+        if not open_review(root):
+            print("No review banner observed; proceed to actual injection gate",flush=True)
 
 def diagnose_failed_gm(phase,report):
-    # Failure diagnostics only: never overwrite or retry phase evidence.
     require_safari()
     root=evidence("safari-gm-failed-"+str(phase))
-    open_review(root)
-    target=page_menu_target(root)
-    tap_safari(target)
+    if open_review(root):return True
+    tap_safari(page_menu_target(root))
     time.sleep(2)
-    evidence("safari-page-menu")
-    print("Captured Page Menu after failed GM; no permission granted",flush=True)
+    root=evidence("safari-page-menu")
+    # If actual native menu differs, preserve evidence. No update/script toggles.
+    tap_safari(extension_menu_target(root))
+    for i in range(5):
+        time.sleep(2)
+        root=evidence("safari-userscripts-popup-"+str(i),screenshot=(i in (0,4)))
+        if visible_alerts(root):return grant_local_permission(root)
+        if popup_loaded(root):
+            print("Userscripts popup shows both installed fixture scripts",flush=True)
+            (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("USERSCRIPTS_POPUP_SCRIPTS=VISIBLE_VERIFIED\n")
+            return True
+    raise RuntimeError("Userscripts popup loading not verified; inspect native UI evidence")
 
 def live_product(product,udid,out,open_url):
     def tap_reply(case):

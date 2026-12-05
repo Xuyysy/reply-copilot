@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
 BASE='<root><XCUIElementTypeTextField visible="true" name="TabBarItemTitle" label="Address" value="127.0.0.1"/>{}</root>'
@@ -78,4 +78,18 @@ class ScopedPermissionTests(unittest.TestCase):
     def test_wrong_description_rejected(self):
         root=permission_xml();next(root.iter("XCUIElementTypeStaticText")).set("label","All Websites")
         with self.assertRaises(RuntimeError):one_day_permission_target(root)
+
+class PopupTests(unittest.TestCase):
+    def test_exact_native_menu(self):
+        root=ET.fromstring('<root><XCUIElementTypePopover visible="true"><XCUIElementTypeButton name="Userscripts-Debug" enabled="true" visible="true" x="20" y="40" width="120" height="44"/></XCUIElementTypePopover></root>')
+        self.assertEqual(extension_menu_target(root),(80,62))
+    def test_page_content_not_menu(self):
+        root=ET.fromstring('<root><XCUIElementTypeWebView visible="true"><XCUIElementTypeButton name="Userscripts-Debug" enabled="true" visible="true" x="20" y="40" width="120" height="44"/></XCUIElementTypeWebView></root>')
+        with self.assertRaises(RuntimeError):extension_menu_target(root)
+    def test_duplicate_native_menu(self):
+        root=ET.fromstring('<root><XCUIElementTypePopover visible="true"><XCUIElementTypeButton name="Userscripts-Debug" enabled="true" visible="true" x="20" y="40" width="120" height="44"/><XCUIElementTypeButton name="Userscripts" enabled="true" visible="true" x="20" y="90" width="120" height="44"/></XCUIElementTypePopover></root>')
+        with self.assertRaises(RuntimeError):extension_menu_target(root)
+    def test_both_popup_scripts_required(self):
+        r=ET.fromstring('<root><XCUIElementTypeStaticText visible="true" label="Reply Helper isolated simulator GM probe"/><XCUIElementTypeStaticText visible="true" label="Reply Helper LOCAL Safari fixture ONLY"/></root>')
+        self.assertTrue(popup_loaded(r));r[1].set("visible","false");self.assertFalse(popup_loaded(r))
 if __name__=="__main__": unittest.main()
