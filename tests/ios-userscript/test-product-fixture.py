@@ -1,5 +1,8 @@
 import unittest
-from product_fixture import ProductEvidence,CASES,EXPECTED,DRAFT
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+from product_fixture import ProductEvidence,CASES,EXPECTED,DRAFT,run_product
 class ProductTests(unittest.TestCase):
     def setUp(self):self.e=ProductEvidence("a"*32)
     def valid(self,case):
@@ -27,4 +30,24 @@ class ProductTests(unittest.TestCase):
         self.e.page("textarea");r=self.valid("textarea");r["submitEnabled"]=False;self.assertFalse(self.e.submit("textarea",r))
     def test_attachment_does_not_enable_submit(self):
         self.e.page("attachment");r=self.valid("attachment");r["submitEnabled"]=True;self.assertFalse(self.e.submit("attachment",r))
+    def test_layout_failure_rejected(self):
+        self.e.page("textarea");r=self.valid("textarea");r["inline"]=False;self.assertFalse(self.e.submit("textarea",r))
+    def drive(self,failed,send=False):
+        visits=[]
+        def open_url(udid,url):self.e.page(url.rsplit("/",1)[-1])
+        def tap(case):
+            visits.append(case);r=self.valid(case)
+            if case==failed:r["inline"]=False
+            if send and case==failed:r["submits"]=1
+            self.e.submit(case,r)
+        with tempfile.TemporaryDirectory() as tmp,patch("product_fixture.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                run_product(self.e,"mock",Path(tmp),open_url,tap,lambda case:None)
+            self.assertTrue((Path(tmp)/"product-live-evidence.json").exists())
+            self.assertFalse((Path(tmp)/"result.txt").exists())
+        return visits
+    def test_collect_all_non_send_failures(self):
+        self.assertEqual(self.drive("textarea"),list(CASES))
+    def test_stop_immediately_on_submit(self):
+        self.assertEqual(self.drive("textarea",send=True),["textarea"])
 if __name__=="__main__":unittest.main()

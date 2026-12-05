@@ -52,7 +52,7 @@ with sync_playwright() as p:
         pg.evaluate("window.fixtureHref='https://x.com/compose/post?in_reply_to=999'");empty(pg)
     def remount(pg):filled(pg);pg.locator('[data-rc-ios-poc]').evaluate('(e)=>e.remove()');wait(pg,'filled');assert pg.locator('[data-rc-ios-poc]').count()==1
     def manual_copy(pg):
-        rejected(pg);fallback=pg.locator('[data-action="manual-copy"]');assert fallback.is_visible();assert fallback.get_attribute('readonly') is not None;assert 'TEST DRAFT' in fallback.input_value();assert raw(pg)==''
+        rejected(pg);fallback=pg.locator('[data-action="manual-copy"]');assert fallback.is_visible();assert fallback.get_attribute('readonly') is not None;assert fallback.evaluate('(e)=>parseFloat(getComputedStyle(e).fontSize)>=16');assert 'TEST DRAFT' in fallback.input_value();assert raw(pg)==''
         pg.locator('[data-style="light_humor"]').click();wait(pg,'copy-only');assert 'mock joke' in fallback.input_value()
     def send_unready(pg):
         rejected(pg);assert 'TEST DRAFT' in raw(pg);assert pg.locator('[data-action="manual-copy"]').is_visible()
