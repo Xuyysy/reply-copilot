@@ -1,6 +1,7 @@
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from boot_simulator import ensure_booted, selected_state, collect
 
@@ -16,8 +17,36 @@ class BootTests(unittest.TestCase):
                 calls=[]
                 def run(args,**kwargs):
                     calls.append((args,kwargs))
+                    return SimpleNamespace(stdout="Finished")
                 ensure_booted("target",fixture(state),run)
-                self.assertEqual(calls,[(["xcrun","simctl","bootstatus","target","-b"],{"check":True,"timeout":480})])
+                expected=["xcrun","simctl","bootstatus","target"]+(["-b"] if state=="Shutdown" else [])
+                self.assertEqual(len(calls),1)
+                self.assertEqual(calls[0][0],expected)
+                self.assertTrue(calls[0][1]["check"])
+                self.assertEqual(calls[0][1]["timeout"],480)
+    def test_exact_booted_race_recovers_without_boot_flag(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            if args[-1]=="-b":
+                raise subprocess.CalledProcessError(149,args,output="(domain=com.apple.CoreSimulator.SimError, code=405):\nUnable to boot device in current state: Booted")
+            return SimpleNamespace(stdout="Finished")
+        ensure_booted("target",fixture("Shutdown"),run)
+        self.assertEqual(calls,[["xcrun","simctl","bootstatus","target","-b"],
+                                ["xcrun","simctl","bootstatus","target"]])
+    def test_other_149_errors_do_not_recover(self):
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            raise subprocess.CalledProcessError(149,args,output="different error")
+        with self.assertRaises(subprocess.CalledProcessError): ensure_booted("target",fixture("Shutdown"),run)
+        self.assertEqual(len(calls),1)
+    def test_recovery_failure_propagates(self):
+        def run(args,**kwargs):
+            if args[-1]=="-b":
+                raise subprocess.CalledProcessError(149,args,output="(domain=com.apple.CoreSimulator.SimError, code=405):\nUnable to boot device in current state: Booted")
+            raise subprocess.CalledProcessError(1,args)
+        with self.assertRaises(subprocess.CalledProcessError): ensure_booted("target",fixture("Shutdown"),run)
     def test_not_available(self):
         with self.assertRaises(RuntimeError): selected_state(fixture("Booted",False),"target")
     def test_missing(self):

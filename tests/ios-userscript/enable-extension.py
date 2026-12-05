@@ -124,6 +124,7 @@ try:
     capabilities={
         "platformName":"iOS",
         "appium:automationName":"XCUITest",
+        "appium:isHeadless":True,
         "appium:udid":os.environ["SIMULATOR_UDID"],
         "appium:bundleId":"com.apple.Preferences",
         "appium:noReset":True,

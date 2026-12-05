@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/ios-userscript-ci.yml'
       - 'tests/ios-userscript/**'
+      - 'userscript/**'
+      - 'scripts/build-userscript.mjs'
 permissions:
   contents: read
 concurrency:
@@ -36,6 +38,14 @@ jobs:
         run: |
           printf 'OUT=%s\nUPSTREAM=%s\n' "$RUNNER_TEMP/ios-smoke" "$RUNNER_TEMP/userscripts-upstream" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/ios-smoke"
+      - name: Build the pinned mock-only product userscript
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-userscript.mjs | tee "$OUT/product-build.log"
+          node --check dist/userscript-staging/x-reply-helper-staging.user.js
+          cp dist/userscript-staging/x-reply-helper-staging.user.js "$OUT/"
+          (cd "$OUT" && shasum -a 256 x-reply-helper-staging.user.js > product-userscript.sha256)
       - name: Inspect Xcode and select an available iPhone
         shell: bash
         run: |
@@ -48,8 +58,8 @@ jobs:
           UDID=$(node tests/ios-userscript/select-device.mjs "$OUT/devices.json")
           printf 'SIMULATOR_UDID=%s\n' "$UDID" >> "$GITHUB_ENV"
           printf '%s\n' "$UDID" > "$OUT/device.txt"
-          # Match upstream Appium CI: launch the Simulator UI before waiting for boot.
-          open -Fn "$(xcode-select --print-path)/Applications/Simulator.app"
+          # One boot owner. No Simulator.app launch; XCUITest runs headless.
+          xcrun simctl help bootstatus > "$OUT/bootstatus-help.txt" 2>&1
           python3 tests/ios-userscript/boot_simulator.py "$UDID" "$OUT/devices.json" | tee "$OUT/boot-status.log"
       - name: Fingerprint simulator build inputs
         id: fingerprint

@@ -18,9 +18,31 @@ def selected_state(data, udid):
 def ensure_booted(udid, inventory, run=subprocess.run):
     # The inventory is the same one used to select and fingerprint this device.
     # It validates identity, not the current state after opening Simulator.app.
-    print("Selected device inventory state:",selected_state(inventory,udid),flush=True)
+    state=selected_state(inventory,udid)
+    print("Selected device inventory state:",state,flush=True)
     started=time.monotonic()
-    run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=480)
+    cmd=["xcrun","simctl","bootstatus",udid]
+    if state=="Shutdown":
+        # This is the only operation allowed to start the selected device.
+        # No separate Simulator.app launch competes with it.
+        try:
+            result=run(cmd+["-b"],check=True,timeout=480,stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,text=True)
+            print(result.stdout or "",flush=True)
+        except subprocess.CalledProcessError as exc:
+            output=exc.stdout or ""
+            print(output,flush=True)
+            if (exc.returncode!=149 or "com.apple.CoreSimulator.SimError, code=405" not in output
+                    or "Unable to boot device in current state: Booted" not in output):
+                raise
+            # A runner may independently finish booting between inventory and
+            # bootstatus -b. Wait on the SAME device without any boot request.
+            print("BOOTSTATUS_RECOVERY=ALREADY_BOOTED",flush=True)
+            run(cmd,check=True,timeout=480)
+        else:
+            print("Boot request succeeded",flush=True)
+    else:
+        run(cmd,check=True,timeout=480)
     print(f"BOOTSTATUS_EXIT_ZERO={udid}; elapsed_seconds={time.monotonic()-started:.1f}",flush=True)
     # An exact-UDID install/launch and initialized Documents check are the
     # independent functional readiness gate downstream. Never infer those from

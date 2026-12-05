@@ -129,7 +129,7 @@ def open_url(udid,url):
             return
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
             if attempt==2: raise
-            subprocess.run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=180)
+            subprocess.run(["xcrun","simctl","bootstatus",udid],check=True,timeout=180)
             time.sleep(5)
 
 def run_gate(udid,out):
