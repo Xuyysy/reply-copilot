@@ -4,7 +4,7 @@ import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
@@ -132,8 +132,9 @@ def open_review(root):
     if target is None:return False
     tap_safari(target)
     time.sleep(2)
-    evidence("safari-permission-review")
-    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\n")
+    reviewed=evidence("safari-permission-review")
+    one_day_permission_target(reviewed) # classification only; no tap
+    (pathlib.Path(os.environ["OUT"])/"result.txt").open("a").write("SAFARI_PERMISSION_REVIEW=CLICKED_EVIDENCE_CAPTURED_NOT_GRANTED\nLOCAL_ONE_DAY_OPTION=VERIFIED_NOT_GRANTED\n")
     raise RuntimeError("Safari Review opened for evidence only; no website permission granted")
 
 def inspect_safari_permission():

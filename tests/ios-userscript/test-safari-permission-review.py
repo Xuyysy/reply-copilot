@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target
+from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
 BASE='<root><XCUIElementTypeTextField visible="true" name="TabBarItemTitle" label="Address" value="127.0.0.1"/>{}</root>'
@@ -48,4 +48,34 @@ class OnboardingTests(unittest.TestCase):
     def test_page_menu(self):self.assertEqual(page_menu_target(tree(MENU)),(114,816))
     def test_duplicate_menu(self):
         with self.assertRaises(RuntimeError):page_menu_target(tree(MENU+MENU))
+
+# Sanitized structure from artifact 15910715915 / 011-safari-permission-review.xml.
+def permission_xml():
+    return ET.fromstring(f'''<root><XCUIElementTypeAlert visible="true" name="{LOCAL_PERMISSION_TITLE}" label="{LOCAL_PERMISSION_TITLE}">
+    <XCUIElementTypeStaticText visible="true" label="{LOCAL_PERMISSION_DESCRIPTION}"/>
+    <XCUIElementTypeButton visible="true" enabled="true" name="Allow for One Day" label="Allow for One Day" x="57" y="468" width="288" height="48"/>
+    <XCUIElementTypeButton visible="true" enabled="true" name="Always Allow…" label="Always Allow…"/>
+    <XCUIElementTypeButton visible="true" enabled="true" name="Don’t Allow" label="Don’t Allow"/>
+    </XCUIElementTypeAlert></root>''')
+class ScopedPermissionTests(unittest.TestCase):
+    def test_exact_local_one_day_option(self):
+        self.assertEqual(one_day_permission_target(permission_xml()),(201,492))
+    def test_wrong_host_rejected(self):
+        root=permission_xml();a=next(root.iter("XCUIElementTypeAlert"));a.set("name",LOCAL_PERMISSION_TITLE.replace("127.0.0.1","x.com"));a.set("label",a.get("name"))
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
+    def test_wrong_extension_rejected(self):
+        root=permission_xml();a=next(root.iter("XCUIElementTypeAlert"));a.set("name",LOCAL_PERMISSION_TITLE.replace("Userscripts-Debug","Other"));a.set("label",a.get("name"))
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
+    def test_duplicate_alert_rejected(self):
+        root=permission_xml();root.append(permission_xml()[0])
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
+    def test_altered_choices_rejected(self):
+        root=permission_xml();b=next(root.iter("XCUIElementTypeButton"));b.set("label","Allow All Websites")
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
+    def test_disabled_one_day_rejected(self):
+        root=permission_xml();next(root.iter("XCUIElementTypeButton")).set("enabled","false")
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
+    def test_wrong_description_rejected(self):
+        root=permission_xml();next(root.iter("XCUIElementTypeStaticText")).set("label","All Websites")
+        with self.assertRaises(RuntimeError):one_day_permission_target(root)
 if __name__=="__main__": unittest.main()

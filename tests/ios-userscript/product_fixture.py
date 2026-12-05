@@ -6,7 +6,7 @@ import time
 CASES=("textarea","contenteditable","draft","attachment")
 DRAFT="my existing draft"
 EXPECTED="[TEST DRAFT — DO NOT SEND] Natural reply for local testing."
-PAGE=r"""<!doctype html><html><head><base href="https://x.com/home"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RH product fixture</title><style>body{font:16px system-ui;margin:12px}article,form{margin:12px 0}button{min-height:44px;padding:8px 16px}textarea,[contenteditable]{box-sizing:border-box;width:100%;min-height:66px;border:1px solid #999}section{border-top:1px solid #999;padding:8px}</style></head><body><main><h1>RH product fixture</h1><p id="result" role="status">Waiting for native Reply</p><article data-testid="tweet"><a href="https://x.com/alex/status/123"><time>now</time></a><div data-testid="tweetText">Building in public.</div><button type="button" data-testid="reply">Reply</button></article></main><script>
+PAGE=r"""<!doctype html><html><head><base href="https://x.com/home"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RH product fixture</title><style>body{font:16px system-ui;margin:12px}article,form{margin:12px 0}button{min-height:44px;padding:8px 16px}textarea,[contenteditable]{box-sizing:border-box;width:100%;min-height:66px;border:1px solid #999}section{border-top:1px solid #999;padding:8px}</style></head><body><main><h1>RH product fixture</h1><p id="result" role="status">Waiting for native Reply</p><article data-testid="tweet"><a href="https://x.com/alex/status/123"><time>now</time></a><div data-testid="tweetText">Building in public.</div><button type="button" data-testid="reply">Reply</button></article></main><script>
 const here=new URL(window.location.href);
 const kind=here.pathname.split('/').at(-1);
 const main=document.querySelector('main'), reply=main.querySelector('button');
@@ -29,7 +29,7 @@ reply.addEventListener('click',ev=>{
  if(kind==='draft')editor.value='my existing draft';
  editor.addEventListener('input',()=>inputs++);
  wrapper.append(editor);form.append(wrapper);
- if(kind==='attachment'){const node=document.createElement('div');node.dataset.testid='attachments';node.textContent='Local attachment placeholder';form.append(node);}
+ if(kind==='attachment'){const node=document.createElement('div');node.dataset.testid='attachments';const preview=document.createElement('span');preview.textContent='Local attachment placeholder';node.append(preview);form.append(node);}
  const submit=document.createElement('button');submit.type='submit';submit.textContent='Post';form.append(submit);
  dialog.append(form);main.append(dialog);
  editor.focus();

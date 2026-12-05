@@ -61,3 +61,25 @@ def review_target(root):
     if not banner or not any("Userscripts-Debug" in v for v in values) or len(buttons)!=1:
         raise RuntimeError("Ambiguous Userscripts permission banner")
     return button_center(buttons[0])
+
+LOCAL_PERMISSION_TITLE="“Userscripts-Debug” would like to access 127.0.0.1."
+LOCAL_PERMISSION_DESCRIPTION="This extension will be able to read and alter webpages and see your browsing history on this website. This could include sensitive information, including passwords, phone numbers, and credit cards."
+
+def one_day_permission_target(root):
+    """Read-only classification of the exact observed site-only prompt.
+    This function NEVER invokes a UI action. A matching prompt is not a grant.
+    """
+    alerts=[e for e in root.iter("XCUIElementTypeAlert") if e.get("visible")=="true"]
+    if len(alerts)!=1:raise RuntimeError("Expected unique visible site permission alert")
+    alert=alerts[0]
+    if alert.get("name")!=LOCAL_PERMISSION_TITLE or alert.get("label")!=LOCAL_PERMISSION_TITLE:
+        raise RuntimeError("Unexpected extension or permission scope")
+    nodes=[e for e in alert.iter() if e.get("visible")=="true"]
+    if not any(e.tag=="XCUIElementTypeStaticText" and e.get("label")==LOCAL_PERMISSION_DESCRIPTION for e in nodes):
+        raise RuntimeError("Unexpected permission description")
+    buttons=[e for e in nodes if e.tag=="XCUIElementTypeButton"]
+    if len(buttons)!=3 or {e.get("label") for e in buttons}!={"Allow for One Day","Always Allow…","Don’t Allow"}:
+        raise RuntimeError("Unexpected permission choices")
+    targets=[e for e in buttons if e.get("name")==e.get("label")=="Allow for One Day"]
+    if len(targets)!=1:raise RuntimeError("Unique temporary local permission option not verified")
+    return button_center(targets[0])

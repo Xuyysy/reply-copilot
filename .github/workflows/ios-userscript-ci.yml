@@ -45,11 +45,19 @@ jobs:
           node scripts/build-userscript.mjs
           node --check dist/userscript-staging/x-reply-helper-staging.user.js
           python tests/test_mobile_poc.py
+      - name: Preflight exact local product fixture in synthetic Chromium
+        run: |
+          set -euo pipefail
+          node scripts/build-local-product-fixture.mjs
+          node --check dist/userscript-staging/local-product-fixture.user.js
+          python tests/ios-userscript/test-product-browser.py --bundle dist/userscript-staging/local-product-fixture.user.js --out tests/local-product-browser-results.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ios-product-fixture-${{ github.sha }}
-          path: tests/results.json
+          path: |
+            tests/results.json
+            tests/local-product-browser-results.json
           if-no-files-found: warn
           retention-days: 7
   simulator-smoke:
