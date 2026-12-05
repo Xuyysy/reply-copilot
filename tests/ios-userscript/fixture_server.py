@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import secrets
 import subprocess
 import threading
@@ -170,21 +171,49 @@ def missing_marker_recoverable(phase,report):
             and set(report.get("errors",[]))=={"missing userscript marker","challenge not requested"}
             and isinstance(report.get("report"),dict) and report["report"].get("probe") is None)
 
+# Exact, case-sensitive metadata keys. In particular, @namespace is NOT @name.
+INSTALL_SPECS={
+    "probe":{"name":["Reply Helper isolated simulator GM probe"],
+             "namespace":["reply-helper-ci"],"version":["0.1.0"],
+             "match":["http://127.0.0.1/*"],"run-at":["document-start"],
+             "inject-into":["content"],"grant":["GM.getValue","GM.setValue","GM.xmlHttpRequest"]},
+    "product":{"name":["Reply Helper LOCAL Safari fixture ONLY"],
+               "namespace":["reply-helper-ci-local-product"],"version":["0.0.1"],
+               "match":["http://127.0.0.1/*"],"run-at":["document-idle"],
+               "inject-into":["content"],"grant":["GM.setClipboard"],"noframes":[""]}
+}
+
+def validate_install_metadata(key,data):
+    text=data.decode("utf-8")
+    if text.count("// ==UserScript==")!=1 or text.count("// ==/UserScript==")!=1:
+        raise RuntimeError("Expected one local metadata block: "+key)
+    header,body=text.split("// ==/UserScript==",1)
+    lines=header.splitlines()
+    if not lines or lines[0]!="// ==UserScript==" or not body.strip():
+        raise RuntimeError("Invalid local metadata block: "+key)
+    fields={}
+    for line in lines[1:]:
+        m=re.fullmatch(r"//[ \t]+@([\w-]+)(?:[ \t]+(.*?))?[ \t]*",line)
+        if not m:raise RuntimeError("Unexpected local metadata line: "+key)
+        fields.setdefault(m.group(1),[]).append((m.group(2) or "").strip())
+    expected=INSTALL_SPECS[key]
+    if fields!=expected:
+        differing=sorted(k for k in set(fields)|set(expected) if fields.get(k)!=expected.get(k))
+        raise RuntimeError("Unexpected local install script metadata: "+key+" keys="+",".join(differing))
+    return fields
+
 def load_install_scripts(out):
     # Serve only exact CI inputs, never arbitrary paths or remote code.
     sources={"probe":pathlib.Path(__file__).with_name("injection-probe.user.js"),
              "product":out/"local-product-fixture.user.js"}
-    expected_names={"probe":"Reply Helper isolated simulator GM probe","product":"Reply Helper LOCAL Safari fixture ONLY"}
     scripts={}
     for key,path in sources.items():
         data=path.read_bytes()
-        header=data.decode("utf-8").split("// ==/UserScript==",1)[0]
-        names=[line.split("@name",1)[1].strip() for line in header.splitlines() if line.startswith("// @name")]
-        matches=[line.split("@match",1)[1].strip() for line in header.splitlines() if line.startswith("// @match")]
-        if names!=[expected_names[key]] or matches!=["http://127.0.0.1/*"] or any("@include" in l or "@require" in l for l in header.splitlines()):
-            raise RuntimeError("Unexpected local install script metadata: "+key)
+        validate_install_metadata(key,data)
         scripts[key]=data
-    (out/"served-install-sha256.json").write_text(json.dumps({k:hashlib.sha256(v).hexdigest() for k,v in scripts.items()},indent=2)+"\n")
+    digests={k:hashlib.sha256(v).hexdigest() for k,v in scripts.items()}
+    (out/"served-install-sha256.json").write_text(json.dumps(digests,indent=2)+"\n")
+    print("LOCAL_INSTALL_INPUTS=PASS "+json.dumps(digests,sort_keys=True),flush=True)
     return scripts
 
 def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
@@ -252,7 +281,12 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--udid",required=True)
+    parser.add_argument("--udid")
     parser.add_argument("--out",required=True,type=pathlib.Path)
+    parser.add_argument("--validate-install-inputs",action="store_true")
     args=parser.parse_args()
-    run_gate(args.udid,args.out)
+    if args.validate_install_inputs:
+        load_install_scripts(args.out)
+    else:
+        if not args.udid:parser.error("--udid required for live simulator gate")
+        run_gate(args.udid,args.out)

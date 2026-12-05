@@ -1,10 +1,11 @@
 import json
+import pathlib
 import threading
 import unittest
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from fixture_server import Evidence, handler, missing_marker_recoverable
+from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS
 
 class FixtureTests(unittest.TestCase):
     def setUp(self):
@@ -89,4 +90,32 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(e.snapshot()["install_reads"],{"probe":1,"product":1})
         finally:
             server.shutdown();server.server_close();thread.join(3)
+
+class InstallMetadataTests(unittest.TestCase):
+    def actual_probe(self):
+        return pathlib.Path(__file__).with_name("injection-probe.user.js").read_bytes()
+    def test_actual_probe_namespace_is_not_name(self):
+        fields=validate_install_metadata("probe",self.actual_probe())
+        self.assertEqual(fields["name"],["Reply Helper isolated simulator GM probe"])
+        self.assertEqual(fields["namespace"],["reply-helper-ci"])
+    def test_product_compact_header(self):
+        data=("// ==UserScript==\n"+"\n".join("// @"+k+(" "+v if v else "") for k,values in INSTALL_SPECS["product"].items() for v in values)+"\n// ==/UserScript==\nvoid 0;\n").encode()
+        self.assertEqual(validate_install_metadata("product",data),INSTALL_SPECS["product"])
+    def test_reject_duplicate_name(self):
+        data=self.actual_probe().replace(b"// ==/UserScript==",b"// @name Other\n// ==/UserScript==")
+        with self.assertRaises(RuntimeError):validate_install_metadata("probe",data)
+    def test_reject_wider_match(self):
+        data=self.actual_probe().replace(b"http://127.0.0.1/*",b"*://*/*")
+        with self.assertRaises(RuntimeError):validate_install_metadata("probe",data)
+    def test_reject_include_or_require(self):
+        for line in (b"// @include *",b"// @require https://example.invalid/a.js"):
+            data=self.actual_probe().replace(b"// ==/UserScript==",line+b"\n// ==/UserScript==")
+            with self.assertRaises(RuntimeError):validate_install_metadata("probe",data)
+    def test_reject_extra_grant(self):
+        data=self.actual_probe().replace(b"// ==/UserScript==",b"// @grant GM.setClipboard\n// ==/UserScript==")
+        with self.assertRaises(RuntimeError):validate_install_metadata("probe",data)
+    def test_reject_wrong_run_at(self):
+        with self.assertRaises(RuntimeError):validate_install_metadata("probe",self.actual_probe().replace(b"document-start",b"document-idle"))
+    def test_reject_second_metadata_block(self):
+        with self.assertRaises(RuntimeError):validate_install_metadata("probe",self.actual_probe()*2)
 if __name__=="__main__": unittest.main()

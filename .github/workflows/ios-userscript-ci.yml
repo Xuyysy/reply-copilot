@@ -50,6 +50,8 @@ jobs:
           set -euo pipefail
           node scripts/build-local-product-fixture.mjs
           node --check dist/userscript-staging/local-product-fixture.user.js
+          python tests/ios-userscript/fixture_server.py --validate-install-inputs --out dist/userscript-staging
+          cp dist/userscript-staging/served-install-sha256.json tests/local-install-input-sha256.json
           python tests/ios-userscript/test-product-browser.py --bundle dist/userscript-staging/local-product-fixture.user.js --out tests/local-product-browser-results.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -58,6 +60,7 @@ jobs:
           path: |
             tests/results.json
             tests/local-product-browser-results.json
+            tests/local-install-input-sha256.json
           if-no-files-found: warn
           retention-days: 7
   simulator-smoke:
@@ -100,6 +103,8 @@ jobs:
           (cd "$OUT" && shasum -a 256 local-product-fixture.user.js > local-product-fixture.sha256)
           cp dist/userscript-staging/x-reply-helper-staging.user.js "$OUT/"
           (cd "$OUT" && shasum -a 256 x-reply-helper-staging.user.js > product-userscript.sha256)
+          # Exact generated input check before any simulator work, repeated at live serve.
+          python3 tests/ios-userscript/fixture_server.py --validate-install-inputs --out "$OUT"
       - name: Inspect Xcode and select an available iPhone
         shell: bash
         run: |
