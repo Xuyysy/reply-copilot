@@ -104,7 +104,11 @@ export class OfflineDeliveryContract {
       case "missing":this.#status="missing";return null;
       case "released":this.#status="released";return null;
       case "delivered":
-        if(response.raw===undefined){this.#status="delivered-without-result";return null;}
+        // Server already confirmed settlement. Never ACK or expose an old
+        // editor's candidate just to unblock the current editor.
+        if(response.raw===undefined||!sameContext(this.#context,context)){
+          this.#candidate=null;this.#status="delivered-without-result";return null;
+        }
         return this.#stageCandidate(response,context);
       case "ready":return this.#stageCandidate(response,context);
       default:this.#status="recovery-required";throw fail("INVALID_RECOVERY_RESPONSE");

@@ -6,7 +6,7 @@ import {OfflineDeliveryContract} from "./offline-delivery-contract.mjs";
 const fail=code=>Object.assign(new Error(code),{code});
 const terminal=new Set(["confirmed","released","delivered-without-result"]);
 export class OfflineMvpClient {
-  #auth;#send;#busy=false;#editor=null;#epoch=0;#delivery=null;#deliveryOwner=null;
+  #auth;#send;#busy=false;#editor=null;#epoch=0;#delivery=null;#deliveryOwner=null;#usedIds=new Set();
   constructor({deviceId,clock=Date.now,sendFixture}){
     if(typeof sendFixture!=="function")throw fail("FIXTURE_REQUIRED");
     this.#auth=new OfflineDeviceAuthorization({deviceId,clock});
@@ -18,7 +18,12 @@ export class OfflineMvpClient {
     return {ownerId:a.ownerId,editorSessionId:this.#editor.session,postId:this.#editor.postId};
   }
   view(){
-    const auth=this.#auth.view(),ctx=this.#context();
+    // Expiry is checked on reads too: do not leave old candidates visible.
+    let auth=this.#auth.view();
+    if(auth.status==="connected"){
+      try{this.#auth.authorize(auth.ownerId);}catch{auth=this.#auth.view();}
+    }
+    const ctx=this.#context();
     // Only expose an acknowledged result in the exact current editor and owner.
     const visible=ctx&&this.#delivery?.visibleResult(ctx);
     return Object.freeze({auth,busy:this.#busy,
@@ -96,15 +101,32 @@ export class OfflineMvpClient {
     return this.#exclusive(async()=>{
       const ctx=this.#requireContext();
       if(this.#delivery&&!terminal.has(this.#delivery.status))throw fail("RECOVERY_REQUIRED");
-      this.#delivery=new OfflineDeliveryContract(input,ctx);this.#deliveryOwner=ctx.ownerId;
+      const next=new OfflineDeliveryContract(input,ctx);
+      const key=JSON.stringify([ctx.ownerId,next.requestId.toLowerCase()]);
+      if(this.#usedIds.has(key))throw fail("REQUEST_ID_REUSED");
+      this.#usedIds.add(key);
+      this.#delivery=next;this.#deliveryOwner=ctx.ownerId;
       await this.#finish(this.#delivery.begin(ctx),ctx,(r,c)=>this.#delivery.acceptGeneration(r,c));
     });
   }
   recover(){
     return this.#exclusive(async()=>{
-      const ctx=this.#requireContext();
-      if(!this.#delivery||this.#deliveryOwner!==ctx.ownerId)throw fail("RECOVERY_REQUIRED");
-      await this.#finish(this.#delivery.recover(ctx),ctx,(r,c)=>this.#delivery.acceptRecovery(r,c));
+      // Settlement lookup is owner-bound, not editor-bound. Do not ACK a
+      // result for an abandoned editor, even if the post is reopened.
+      const auth=this.#auth.view();
+      if(auth.status!=="connected"||!this.#delivery||this.#deliveryOwner!==auth.ownerId)throw fail("RECOVERY_REQUIRED");
+      const owner={ownerId:auth.ownerId};
+      const command=this.#delivery.recover(owner);
+      let response;
+      try{
+        response=await this.#send(Object.freeze({...command,bearer:this.#auth.authorize(owner.ownerId)}));
+        this.#auth.authorize(owner.ownerId);
+      }catch{
+        this.#delivery.uncertain(owner);throw fail("TRANSPORT_UNCERTAIN");
+      }
+      const ctx=this.#context()||owner;
+      const ack=this.#delivery.acceptRecovery(response,ctx);
+      if(ack)await this.#deliveryRequest(ack,ctx,(r,c)=>this.#delivery.acceptAcknowledgement(r,c));
     });
   }
   retryMissing(){

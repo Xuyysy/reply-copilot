@@ -89,3 +89,35 @@ test("explicit same-ID retry after missing status keeps immutable original paylo
  const calls=f.calls.filter(x=>x.path==="/v1/ai/generate");assert.equal(calls.length,2);
  assert.deepEqual(calls[0],calls[1]);assert.equal(calls[1].body.post.text,"Synthetic post");
 });
+
+test("reading after expiration hides previously confirmed candidates",async()=>{
+ const f=setup(),c=f.client;await f.bind();await c.generate(input());
+ assert.ok(c.view().result);f.tick(86400000);
+ assert.equal(c.view().auth.status,"revocation-required");assert.equal(c.view().result,null);
+});
+test("abandoned editor can resolve already-delivered settlement without ACK or candidate",async()=>{
+ const f=setup(),c=f.client;await f.bind();let resolve,started;
+ const wait=new Promise(r=>{started=r;});
+ f.override((cmd,respond)=>cmd.path.endsWith("/delivered")?new Promise(r=>{resolve=()=>r(respond(cmd));started();}):respond(cmd));
+ const pending=c.generate(input());await wait;c.setEditor(null);resolve();
+ await assert.rejects(pending,{code:"STALE_EDITOR"});
+ f.override((cmd,respond)=>cmd.method==="GET"&&cmd.path==="/v1/ai/requests/"+id?{state:"delivered",...result}:respond(cmd));
+ const view=await c.recover();assert.equal(view.deliveryStatus,"delivered-without-result");assert.equal(view.result,null);
+ assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
+ c.setEditor("123");assert.equal(c.view().result,null);
+});
+test("abandoned editor cannot ACK ready result and remains in recovery",async()=>{
+ const f=setup(),c=f.client;await f.bind();
+ f.override((cmd,respond)=>{if(cmd.path==="/v1/ai/generate")throw Error("lost");return respond(cmd);});
+ await assert.rejects(c.generate(input()),{code:"TRANSPORT_UNCERTAIN"});
+ c.setEditor("456");f.override(null);
+ await assert.rejects(c.recover(),{code:"STALE_EDITOR"});
+ assert.equal(c.view().deliveryStatus,"recovery-required");assert.equal(c.view().result,null);
+ assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+});
+test("confirmed request id cannot be reused for new generation even with case change",async()=>{
+ const f=setup(),c=f.client;await f.bind();await c.generate(input());
+ await assert.rejects(c.generate(input()),{code:"REQUEST_ID_REUSED"});
+ await assert.rejects(c.generate({...input(),requestId:id.toUpperCase()}),{code:"REQUEST_ID_REUSED"});
+ assert.equal(f.calls.filter(x=>x.path==="/v1/ai/generate").length,1);
+});
