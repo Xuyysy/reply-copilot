@@ -1,0 +1,110 @@
+// Single-writer local fixture session. Storage must be injected by the trusted
+// isolated harness; this module never uses page storage or writes to DOM.
+// Do not ship or use with live accounts. Cross-tab locking is not implemented.
+import {OfflineMvpClient} from "./offline-mvp-client.mjs";
+import {createLocalIosTransport} from "./local-ios-transport.mjs";
+const fail=code=>Object.assign(new Error(code),{code});
+const KEY="rh-ios-fixture-v1";
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const terminal=new Set(["confirmed","released","delivered-without-result"]);
+export class LocalMvpSession {
+ #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;
+ constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",storage,fetchImpl}){
+  if(!UUID.test(deviceId||"")||typeof storage?.get!=="function"||typeof storage?.set!=="function")throw fail("INVALID_FIXTURE_STORAGE");
+  this.#device=deviceId;this.#storage=storage;
+  this.#send=createLocalIosTransport({fetchImpl});
+  this.#client=new OfflineMvpClient({deviceId,clock,verificationOrigin,recoverableExchange:true,sendFixture:this.#send});
+ }
+ view(){
+  const v=this.#client.view();
+  return Object.freeze({...v,busy:this.#busy||v.busy,blocked:this.#blocked,
+   recoveryRequired:!!this.#journal,result:this.#blocked||this.#busy||this.#journal?null:v.result});
+ }
+ #exclusive(fn,initial=false){
+  if(this.#busy)throw fail("BUSY");
+  if(this.#blocked||(!initial&&!this.#loaded))throw fail("STORAGE_RECOVERY_REQUIRED");
+  this.#busy=true;
+  return (async()=>{try{await fn();}finally{this.#busy=false;}})().then(()=>this.view());
+ }
+ async #write(){
+  try{await this.#storage.set(KEY,JSON.stringify({version:1,deviceId:this.#device,auth:this.#record,journal:this.#journal}));}
+  catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
+ }
+ async initialize(){
+  return this.#exclusive(async()=>{
+   if(this.#loaded)throw fail("ALREADY_INITIALIZED");
+   try{
+    const raw=await this.#storage.get(KEY);
+    if(raw!==null&&raw!==undefined){
+     if(typeof raw!=="string"||raw.length>8192)throw fail("INVALID_CHECKPOINT");
+     const r=JSON.parse(raw);
+     if(r?.version!==1||r.deviceId!==this.#device)throw fail("INVALID_CHECKPOINT");
+     if(r.journal!==null&&(!r.journal||!UUID.test(r.journal.requestId||"")||typeof r.journal.ownerId!=="string"||!r.journal.ownerId))throw fail("INVALID_CHECKPOINT");
+     this.#record=r.auth;this.#journal=r.journal;
+     if(r.auth)await this.#client.restoreAuth(r.auth);
+     if(this.#journal&&(!r.auth||r.auth.kind!=="session"||r.auth.ownerId!==this.#journal.ownerId))throw fail("INVALID_CHECKPOINT");
+    }
+    this.#loaded=true;
+   }catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
+  },true);
+ }
+ setEditor(id){this.#client.setEditor(id);return this.view();}
+ beginBinding(){
+  return this.#exclusive(async()=>{
+   if(this.#journal)throw fail("RECOVERY_REQUIRED");
+   await this.#client.beginBinding();this.#record=this.#client.authCheckpoint();await this.#write();
+  });
+ }
+ #exchange(retry){
+  return this.#exclusive(async()=>{
+   // The issued pending credential is already durably stored before exchange.
+   if(this.#record?.kind!=="pending")throw fail("STORAGE_RECOVERY_REQUIRED");
+   try{if(retry)await this.#client.retryExchange();else await this.#client.pollBinding();}
+   finally{
+    const checkpoint=this.#client.authCheckpoint();
+    // Until explicit identity confirmation, keep the pending credential for
+    // safe same-secret exchange recovery after process loss.
+    if(checkpoint){this.#record=checkpoint;await this.#write();}
+   }
+  });
+ }
+ pollBinding(){return this.#exchange(false);}
+ retryExchange(){return this.#exchange(true);}
+ confirmIdentity(ownerId){
+  return this.#exclusive(async()=>{
+   this.#client.confirmIdentity(ownerId);this.#record=this.#client.authCheckpoint();await this.#write();
+  });
+ }
+ generate(input){
+  return this.#exclusive(async()=>{
+   const auth=this.#client.view().auth;
+   if(auth.status!=="connected"||this.#record?.kind!=="session"||this.#record.ownerId!==auth.ownerId)throw fail("AUTH_REQUIRED");
+   if(this.#journal)throw fail("RECOVERY_REQUIRED");
+   if(!UUID.test(input?.requestId||""))throw fail("INVALID_REQUEST_ID");
+   this.#journal={ownerId:auth.ownerId,requestId:input.requestId};await this.#write();
+   await this.#client.generate(input);
+   if(terminal.has(this.#client.view().deliveryStatus)){this.#journal=null;await this.#write();}
+  });
+ }
+ // After reload there is intentionally no old editor or old candidate.
+ // Only look up server settlement. Never ACK or replay a discarded draft.
+ recoverSettlement(){
+  return this.#exclusive(async()=>{
+   const auth=this.#client.view().auth;
+   if(!this.#journal||auth.status!=="connected"||this.#record?.kind!=="session"||auth.ownerId!==this.#journal.ownerId)throw fail("RECOVERY_REQUIRED");
+   const requestId=this.#journal.requestId;
+   const r=await this.#send({method:"GET",path:"/v1/ai/requests/"+requestId,bearer:this.#record.token});
+   if(r.requestId!==requestId)throw fail("TRANSPORT_UNCERTAIN");
+   if(r.state==="delivered"||r.state==="released"){this.#journal=null;await this.#write();}
+   else throw fail("RECOVERY_REQUIRED");
+  });
+ }
+ logout(){
+  return this.#exclusive(async()=>{
+   if(this.#journal)throw fail("RECOVERY_REQUIRED");
+   // A lost revocation response must not leave a restorable session.
+   this.#record=null;await this.#write();
+   await this.#client.logout();
+  });
+ }
+}

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture, worker } from "./helpers/payment-v2.mjs";
+import {LocalMvpSession} from "../../userscript/phase1/local-mvp-session.mjs";
+import {createLocalIosTransport} from "../../userscript/phase1/local-ios-transport.mjs";
 
 function setup(){
  const f=fixture();Object.assign(f.env,{ENVIRONMENT:"development",API_ORIGIN:"http://127.0.0.1:8787",IOS_MVP_ENABLED:"1",AI_MODE:"mock"});
@@ -69,4 +71,93 @@ test("iOS local mock AI uses existing quota and delivery idempotency",async()=>{
   assert.equal((await f.json(await f.call(ack,{headers,body:{requestId}}))).alreadyConfirmed,true);
   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,before-1);
  }finally{f.sql.close();}
+});
+
+function mobileFixture(f){
+ let now=Date.now(),lose=null,failWrites=false;
+ const calls=[],records=new Map(),deviceId=randomUUID();
+ const storage={async get(k){return records.get(k);},async set(k,v){if(failWrites)throw Error("fixture storage failed");records.set(k,v);}};
+ // Synthetic browser boundary ONLY: inject fixture-page Origin because
+ // Node Request does not synthesize browser Origin. The client itself cannot.
+ const fetchImpl=async(url,init)=>{
+  assert.equal(new URL(url).origin,"http://127.0.0.1:8787");
+  assert.equal(init.redirect,"error");assert.equal(init.credentials,"omit");assert.equal(init.referrerPolicy,"no-referrer");
+  assert.equal(init.headers.has("Origin"),false);assert.equal(init.headers.has("Cookie"),false);
+  const h=new Headers(init.headers);h.set("Origin","https://x.com");
+  const res=await worker.fetch(new Request(url,{method:init.method,headers:h,...(init.body===undefined?{}:{body:init.body})}),f.env);
+  calls.push({path:new URL(url).pathname,status:res.status});
+  if(lose===new URL(url).pathname){lose=null;throw Error("synthetic lost response after worker completion");}
+  Object.defineProperty(res,"url",{value:url});
+  return res;
+ };
+ const create=()=>new LocalMvpSession({deviceId,clock:()=>now,verificationOrigin:f.env.WEB_ORIGIN,storage,fetchImpl});
+ const bind=async c=>{await c.initialize();const pending=await c.beginBinding();await f.approve(pending.auth.deviceCode);now+=3000;const review=await c.pollBinding();await c.confirmIdentity(review.auth.ownerId);c.setEditor("123");};
+ const input=()=>({requestId:randomUUID(),sourceText:"Synthetic mobile fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"});
+ return {create,bind,input,calls,records,tick:ms=>now+=ms,lose:path=>{lose=path;},failWrites:()=>{failWrites=true;}};
+}
+test("local mobile client reopens after uncertain exchange with same server session",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await c.initialize();
+  const pending=await c.beginBinding();await f.approve(pending.auth.deviceCode);m.tick(3000);
+  m.lose("/v1/ios/exchange");
+  await assert.rejects(c.pollBinding(),{code:"TRANSPORT_UNCERTAIN"});
+  assert.equal(c.view().auth.status,"exchange-outcome-unknown");
+  const next=m.create();await next.initialize();m.tick(3000);
+  const review=await next.retryExchange();assert.equal(review.auth.status,"identity-review");
+  assert.equal(review.auth.ownerId,"test-user");
+  const confirmed=await next.confirmIdentity(review.auth.ownerId);
+  assert.equal(confirmed.auth.status,"connected");assert.ok(!JSON.stringify(confirmed).includes("token"));
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM sessions WHERE kind='extension'").get().n,1);
+  const reopened=m.create();const restored=await reopened.initialize();
+  assert.equal(restored.auth.status,"identity-review");await reopened.confirmIdentity("test-user");
+  assert.equal(reopened.view().auth.status,"connected");
+ }finally{f.sql.close();}
+});
+test("local mobile client returns three candidates only after worker ACK, then restores and logs out",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);
+  const before=f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance;
+  const view=await c.generate(m.input());
+  assert.equal(Object.keys(view.result.result.replies).length,3);assert.equal(view.recoveryRequired,false);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,before-1);
+  const next=m.create();assert.equal((await next.initialize()).auth.status,"identity-review");
+  await next.confirmIdentity("test-user");assert.equal(next.view().result,null);
+  await next.logout();assert.equal(next.view().auth.status,"idle");
+  const last=m.create();assert.equal((await last.initialize()).auth.status,"idle");
+ }finally{f.sql.close();}
+});
+test("durable journal blocks new generation after lost ACK until read-only settlement recovery",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);const input=m.input();
+  m.lose("/v1/ios/ai/requests/"+input.requestId+"/delivered");
+  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  assert.equal(c.view().result,null);assert.equal(c.view().recoveryRequired,true);
+  const next=m.create();await next.initialize();await next.confirmIdentity("test-user");next.setEditor("123");
+  await assert.rejects(next.generate(m.input()),{code:"RECOVERY_REQUIRED"});
+  const settled=await next.recoverSettlement();assert.equal(settled.recoveryRequired,false);assert.equal(settled.result,null);
+  assert.equal(m.calls.filter(x=>x.path==="/v1/ios/ai/generate").length,1);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+ }finally{f.sql.close();}
+});
+test("durable journal write failure prevents dispatching generation",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);m.failWrites();
+  await assert.rejects(c.generate(m.input()),{code:"STORAGE_RECOVERY_REQUIRED"});
+  assert.equal(c.view().blocked,true);assert.equal(c.view().result,null);
+  assert.equal(m.calls.filter(x=>x.path==="/v1/ios/ai/generate").length,0);
+ }finally{f.sql.close();}
+});
+test("local mobile transport rejects destinations and route or method mismatch before fetch",async()=>{
+ let calls=0;const fetchImpl=async()=>{calls++;throw Error("not expected");};
+ assert.throws(()=>createLocalIosTransport({origin:"https://x.com",fetchImpl}),{code:"INVALID_FIXTURE_ORIGIN"});
+ const send=createLocalIosTransport({fetchImpl});
+ for(const command of [
+  {method:"GET",path:"https://evil.invalid",bearer:"a".repeat(64)},
+  {method:"GET",path:"/v1/me?x=1",bearer:"a".repeat(64)},
+  {method:"POST",path:"/v1/me",bearer:"a".repeat(64),body:{}},
+  {method:"GET",path:"/v1/me"},
+  {method:"POST",path:"/v1/extension/device-code",bearer:"a".repeat(64),body:{deviceId:randomUUID()}}
+ ])await assert.rejects(send(command),{code:"INVALID_DESCRIPTOR"});
+ assert.equal(calls,0);
 });

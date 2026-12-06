@@ -5,13 +5,14 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE=/^[A-F0-9]{8}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 const fail=code=>Object.assign(new Error(code),{code});
-const fixtureSite="https://fixture.invalid";
+const fixtureSites=new Set(["https://fixture.invalid","https://staging.example.test","http://127.0.0.1:5173"]);
 const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max)throw fail("INVALID_EXPIRY");return ms;};
 export class OfflineDeviceAuthorization {
-  #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;
-  constructor({deviceId,clock=Date.now}){
+  #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;#site;#recoverable;#expectedOwner=null;
+  constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",recoverableExchange=false}){
     if(!UUID.test(deviceId||"")||typeof clock!=="function")throw fail("INVALID_DEVICE");
-    this.#device=deviceId;this.#clock=clock;
+    if(!fixtureSites.has(verificationOrigin))throw fail("INVALID_FIXTURE_ORIGIN");
+    this.#device=deviceId;this.#clock=clock;this.#site=verificationOrigin;this.#recoverable=recoverableExchange===true;
   }
   view(){
     return Object.freeze({status:this.#status,
@@ -38,7 +39,7 @@ export class OfflineDeviceAuthorization {
       const expiresAt=expiry(response.expiresAt,now,600000);
       const interval=response.intervalSeconds;
       if(!Number.isInteger(interval)||interval<3||interval>60)throw fail("INVALID_POLL_INTERVAL");
-      const url=fixtureSite+"/account?device_code="+response.deviceCode;
+      const url=this.#site+"/account?device_code="+response.deviceCode;
       if(response.verificationUrl!==url)throw fail("INVALID_VERIFICATION_URL");
       this.#pending={code:response.deviceCode,token:response.deviceToken,expiresAt,interval:interval*1000,url};
       this.#next=now+this.#pending.interval;this.#status="pending";return this.view();
@@ -67,15 +68,50 @@ export class OfflineDeviceAuthorization {
       this.#session={token:response.accessToken,expiresAt};
       this.#pending=null;this.#status="verifying-identity";
       return this.#command("identity","GET","/v1/me",null,this.#session.token);
-    }catch(error){this.#pending=null;this.#status="exchange-outcome-unknown";throw error;}
+    }catch(error){if(!this.#recoverable)this.#pending=null;this.#next=now+(this.#pending?.interval||3000);this.#status="exchange-outcome-unknown";throw error;}
+  }
+  retryExchange(){
+    if(!this.#recoverable||this.#status!=="exchange-outcome-unknown"||!this.#pending)throw fail("RECOVERY_REQUIRED");
+    const now=this.#clock();
+    if(now>=this.#pending.expiresAt){this.#pending=null;this.#status="expired";throw fail("DEVICE_CODE_EXPIRED");}
+    if(now<this.#next)throw fail("POLL_TOO_EARLY");
+    this.#status="exchanging";
+    return this.#command("exchange","POST","/v1/extension/exchange",{deviceToken:this.#pending.token});
+  }
+  // Trusted fixture storage only. Neither checkpoint nor token is a UI value.
+  checkpoint(){
+    if(!this.#recoverable)throw fail("FIXTURE_REQUIRED");
+    if(this.#pending&&["pending","exchanging","exchange-outcome-unknown"].includes(this.#status))
+      return Object.freeze({version:1,kind:"pending",deviceId:this.#device,...this.#pending,next:this.#next});
+    if(this.#session&&this.#status==="connected"&&this.#identity)
+      return Object.freeze({version:1,kind:"session",deviceId:this.#device,ownerId:this.#identity,...this.#session});
+    return null;
+  }
+  restore(record){
+    if(!this.#recoverable||this.#status!=="idle"||record?.version!==1||record.deviceId!==this.#device)throw fail("INVALID_CHECKPOINT");
+    const now=this.#clock();
+    if(record.kind==="pending"){
+      if(!CODE.test(record.code||"")||!TOKEN.test(record.token||"")||
+        record.url!==this.#site+"/account?device_code="+record.code||
+        !Number.isFinite(record.expiresAt)||record.expiresAt<=now||record.expiresAt-now>600000||
+        !Number.isInteger(record.interval)||record.interval<3000||record.interval>60000||
+        !Number.isFinite(record.next)||record.next>now+60000)throw fail("INVALID_CHECKPOINT");
+      this.#pending={code:record.code,token:record.token,expiresAt:record.expiresAt,interval:record.interval,url:record.url};
+      this.#next=Math.max(now,record.next);this.#status="exchange-outcome-unknown";return null;
+    }
+    if(record.kind!=="session"||!TOKEN.test(record.token||"")||typeof record.ownerId!=="string"||!record.ownerId||
+      !Number.isFinite(record.expiresAt)||record.expiresAt<=now||record.expiresAt-now>90*86400000)throw fail("INVALID_CHECKPOINT");
+    this.#session={token:record.token,expiresAt:record.expiresAt};this.#expectedOwner=record.ownerId;
+    this.#status="verifying-identity";
+    return this.#command("identity","GET","/v1/me",null,this.#session.token);
   }
   acceptIdentity(op,response){
     this.#require(op,"identity");this.#op=null;
     const owner=response?.user?.userId;
-    if(!this.#session||this.#clock()>=this.#session.expiresAt||typeof owner!=="string"||!owner||response.user.status!=="active"||response.user.emailVerified!==true){
+    if(!this.#session||this.#clock()>=this.#session.expiresAt||typeof owner!=="string"||!owner||response.user.status!=="active"||response.user.emailVerified!==true||(this.#expectedOwner!==null&&owner!==this.#expectedOwner)){
       this.#status="revocation-required";throw fail("IDENTITY_NOT_VERIFIED");
     }
-    this.#identity=owner;this.#status="identity-review";return this.view();
+    this.#expectedOwner=null;this.#identity=owner;this.#status="identity-review";return this.view();
   }
   confirmIdentity(ownerId){
     if(this.#status!=="identity-review"||ownerId!==this.#identity)throw fail("IDENTITY_MISMATCH");
@@ -94,7 +130,7 @@ export class OfflineDeviceAuthorization {
     if(this.#op?.op!==op)throw fail("STALE_OPERATION");
     const kind=this.#op.kind;this.#op=null;
     if(kind==="code"){this.#status="idle";return;}
-    if(kind==="exchange"){this.#pending=null;this.#status="exchange-outcome-unknown";return;}
+    if(kind==="exchange"){if(!this.#recoverable)this.#pending=null;this.#next=this.#clock()+(this.#pending?.interval||3000);this.#status="exchange-outcome-unknown";return;}
     if(kind==="identity"||kind==="revoke"){this.#status="revocation-required";return;}
     throw fail("INVALID_TRANSITION");
   }

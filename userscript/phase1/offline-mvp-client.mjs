@@ -7,9 +7,9 @@ const fail=code=>Object.assign(new Error(code),{code});
 const terminal=new Set(["confirmed","released","delivered-without-result"]);
 export class OfflineMvpClient {
   #auth;#send;#busy=false;#editor=null;#epoch=0;#delivery=null;#deliveryOwner=null;#usedIds=new Set();
-  constructor({deviceId,clock=Date.now,sendFixture}){
+  constructor({deviceId,clock=Date.now,sendFixture,verificationOrigin,recoverableExchange=false}){
     if(typeof sendFixture!=="function")throw fail("FIXTURE_REQUIRED");
-    this.#auth=new OfflineDeviceAuthorization({deviceId,clock});
+    this.#auth=new OfflineDeviceAuthorization({deviceId,clock,verificationOrigin,recoverableExchange});
     this.#send=sendFixture;
   }
   #context(){
@@ -52,6 +52,23 @@ export class OfflineMvpClient {
   pollBinding(){
     return this.#exclusive(async()=>{
       const identity=await this.#authRequest(this.#auth.poll(),(op,r)=>this.#auth.acceptExchange(op,r));
+      if(identity)await this.#authRequest(identity,(op,r)=>this.#auth.acceptIdentity(op,r));
+    });
+  }
+  retryExchange(){
+    return this.#exclusive(async()=>{
+      const identity=await this.#authRequest(this.#auth.retryExchange(),(op,r)=>this.#auth.acceptExchange(op,r));
+      if(identity)await this.#authRequest(identity,(op,r)=>this.#auth.acceptIdentity(op,r));
+    });
+  }
+  // Only the trusted fixture coordinator can read these private records.
+  authCheckpoint(){
+    if(this.#busy)throw fail("BUSY");
+    return this.#auth.checkpoint();
+  }
+  restoreAuth(record){
+    return this.#exclusive(async()=>{
+      const identity=this.#auth.restore(record);
       if(identity)await this.#authRequest(identity,(op,r)=>this.#auth.acceptIdentity(op,r));
     });
   }
