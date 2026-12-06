@@ -8,6 +8,7 @@ from safari_permission_review import review_target, onboarding_close_target, ver
 from fixture_server import run_gate
 from product_fixture import run_product
 from settings_geometry import rect
+from native_mvp_ui import keyboard_done_target
 
 OUT = pathlib.Path(os.environ["OUT"]) / "extension-settings"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -393,18 +394,45 @@ def live_native_mvp(udid,out):
                 if predicate(data):return data
             time.sleep(.5)
         raise RuntimeError("Native MVP server evidence not reached")
+    verified_address=False
     def tap_action(label,prefix=False):
-        for attempt in range(6):
-            root=await_loopback_address(evidence("mvp-"+str(seq)+"-action",screenshot=False),"mvp")
+        nonlocal verified_address
+        for attempt in range(8):
+            require_safari()
+            root=evidence("mvp-"+str(seq)+"-action",screenshot=False)
+            # Actual artifact 15980364137/044: editor focus opens the
+            # keyboard and hides Safari's address. Dismiss only the exact
+            # native Done, then independently verify the address again.
+            visible=[e for e in root.iter() if e.get("visible")=="true"]
+            if visible_alerts(root):raise RuntimeError("Unexpected MVP alert")
+            if verified_address and not any(e.tag=="XCUIElementTypeTextField" and e.get("name")=="TabBarItemTitle" for e in visible) and not any(e.tag=="XCUIElementTypeKeyboard" for e in visible):
+                # Safari may still be restoring chrome after Done. Read-only
+                # bounded wait; never click a product control without address.
+                time.sleep(1)
+                continue
+            target=keyboard_done_target(root,verified_address)
+            if target is not None:
+                wait_state(lambda d:d["pageHits"]==1 and d.get("report") and d["report"]["hostCount"]==1)
+                tap_safari(target)
+                print("Native MVP keyboard dismissed; rechecking address",flush=True)
+                time.sleep(1)
+                continue
+            verify_loopback_address(root)
+            verified_address=True
             require_safari()
             visible=[e for e in root.iter() if e.get("visible")=="true"]
             if visible_alerts(root):raise RuntimeError("Unexpected MVP alert")
-            if not any("RH local MVP fixture" in (e.get("name"),e.get("label"),e.get("value")) for e in visible):
-                raise RuntimeError("Native MVP fixture identity not verified")
+            documents=[e for e in visible if e.tag=="XCUIElementTypeOther" and e.get("name")==e.get("label")=="RH local MVP fixture"]
+            if len(documents)!=1:raise RuntimeError("Native MVP fixture identity not verified")
+            scope=documents[0]
+            if label!="Reply":
+                groups=[e for e in scope.iter("XCUIElementTypeOther") if e.get("visible")=="true" and e.get("name")==e.get("label")=="X Reply Helper 测试工具栏"]
+                if len(groups)!=1:raise RuntimeError("Exact native MVP toolbar not verified")
+                scope=groups[0]
             def matches(e):
                 vals=[e.get(k) or "" for k in ("name","label")]
                 return any(v.startswith(label) if prefix else v==label for v in vals)
-            buttons=[e for e in visible if e.tag=="XCUIElementTypeButton" and e.get("enabled")=="true" and matches(e)]
+            buttons=[e for e in scope.iter("XCUIElementTypeButton") if e.get("visible")=="true" and e.get("enabled")=="true" and matches(e)]
             if len(buttons)>1:raise RuntimeError("Ambiguous MVP action")
             if len(buttons)==1:
                 x,y,w,h=rect(buttons[0])

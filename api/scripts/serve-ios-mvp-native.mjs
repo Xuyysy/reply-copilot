@@ -3,7 +3,9 @@
 // or reads GM storage. Native Userscripts must inject the separate artifact.
 import {fixture,worker} from "../tests/helpers/payment-v2.mjs";
 import {createServer} from "node:http";
-import {randomBytes,randomUUID,createHash,createHmac} from "node:crypto";
+import {randomUUID} from "node:crypto";
+import {localWebApproval} from "../tests/helpers/ios-local-approval.mjs";
+import {parseAIOutput} from "../../utils/output-parser.js";
 import {writeFileSync,renameSync,existsSync,unlinkSync} from "node:fs";
 import {resolve} from "node:path";
 const out=resolve(process.argv[2]||"");
@@ -15,10 +17,7 @@ f.DB.batch=async statements=>{f.sql.exec("BEGIN");try{
  return {results:[],meta:{changes:Number(f.sql.prepare(s.query).run(...s.args).changes)}};});
  f.sql.exec("COMMIT");return result;
 }catch(e){f.sql.exec("ROLLBACK");throw e;}};
-const token=randomBytes(32).toString("hex"),now=Date.now();
-f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES(?,?,'test-user','web',?,?)")
- .run(randomUUID(),createHash("sha256").update(token).digest("hex"),now,now+600000);
-const approval={Origin:f.env.WEB_ORIGIN,Cookie:"rc_session="+token,"X-Reply-Copilot-Action":"1","X-CSRF-Token":createHmac("sha256",f.env.AUTH_HASH_SECRET).update("csrf:"+token).digest("hex")};
+const approval=localWebApproval(f);
 const nonce=randomUUID().replaceAll("-",""),pagePath="/rh-mvp/"+nonce+"/reply",reportPath="/rh-mvp-report/"+nonce;
 let issuedCode=null,approved=false,expected=null,report=null,errors=0,pageHits=0,approvalStarted=false;
 const calls=[];
@@ -56,7 +55,7 @@ const api=createServer(async(req,res)=>{
   const data=Buffer.from(await response.arrayBuffer());
   if(response.status===200&&req.method==="POST"){
    if(req.url==="/v1/ios/device-code")issuedCode=JSON.parse(data).deviceCode;
-   if(req.url==="/v1/ios/ai/generate")expected="[TEST DRAFT — DO NOT SEND] "+JSON.parse(JSON.parse(data).raw).replies.light_humor;
+   if(req.url==="/v1/ios/ai/generate")expected="[TEST DRAFT — DO NOT SEND] "+parseAIOutput(JSON.parse(data).raw).replies.light_humor;
   }
   calls.push({path:req.url,method:req.method,status:response.status,origin:headers.get("Origin"),cookie:headers.has("Cookie")});save();
   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(data);
@@ -68,9 +67,8 @@ const flag=resolve(out,"mvp-approve-local");
 const interval=setInterval(async()=>{
  if(approvalStarted||!issuedCode||!existsSync(flag))return;
  approvalStarted=true;unlinkSync(flag);
- try{const r=await f.call("/v1/extension/approve",{body:{deviceCode:issuedCode},headers:approval});
-  if(r.status!==200)throw Error("approval status");approved=true;
- }catch{errors++;}save();
+ try{await approval.identity();await approval.approve(issuedCode);approved=true;
+ }catch(error){console.error("Local approval failed:",error.message);errors++;}save();
 },250);
 function stop(){clearInterval(interval);page.closeAllConnections();api.closeAllConnections();page.close();api.close();f.sql.close();process.exit(0);}
 process.on("SIGTERM",stop);process.on("SIGINT",stop);

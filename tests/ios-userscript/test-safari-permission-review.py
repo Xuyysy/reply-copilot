@@ -1,5 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
+from native_mvp_ui import keyboard_done_target
 from safari_permission_review import review_target, onboarding_close_target, verify_loopback_address, page_menu_target, one_day_permission_target, LOCAL_PERMISSION_TITLE, LOCAL_PERMISSION_DESCRIPTION, extension_menu_target, popup_loaded, popup_webview, popup_values, popup_button, popup_done_target, install_confirmation, popup_script_names, loopback_address_pending, review_outcome
 
 # Mock accessibility tree based on observed screenshot, not a claimed real AX dump.
@@ -179,4 +180,34 @@ class ReviewOutcomeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):review_outcome(ET.fromstring(BASE.format(MENU).replace("127.0.0.1","example.org")))
     def test_no_verified_menu_hard_stop(self):
         with self.assertRaises(RuntimeError):review_outcome(tree(""))
+
+# Structural subset of real artifact 15980364137/044-mvp-43-action.xml.
+NATIVE_KEYBOARD='''<root><XCUIElementTypeApplication visible="true" bundleId="com.apple.mobilesafari">
+<XCUIElementTypeWebView visible="true"><XCUIElementTypeOther visible="true" name="RH local MVP fixture" label="RH local MVP fixture">
+<XCUIElementTypeTextView visible="true" name="Post your reply" label="Post your reply"/>
+<XCUIElementTypeButton visible="true" enabled="true" name="绑定账号" label="绑定账号"/>
+</XCUIElementTypeOther></XCUIElementTypeWebView>
+<XCUIElementTypeToolbar visible="true" name="Toolbar" label="Toolbar" x="0" y="508" width="402" height="48">
+<XCUIElementTypeButton visible="true" enabled="false" name="Previous" label="Previous"/>
+<XCUIElementTypeButton visible="true" enabled="false" name="Next" label="Next"/>
+<XCUIElementTypeButton visible="true" enabled="true" name="Done" label="Done" x="341" y="513" width="40" height="38"/>
+</XCUIElementTypeToolbar><XCUIElementTypeKeyboard visible="true" x="0" y="583" width="402" height="233"/>
+</XCUIElementTypeApplication></root>'''
+class NativeMvpKeyboardTests(unittest.TestCase):
+    def test_observed_keyboard(self):
+        self.assertEqual(keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD),True),(361,532))
+    def test_requires_prior_address(self):
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD),False)
+    def test_wrong_document(self):
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD.replace("RH local MVP fixture","Other")),True)
+    def test_wrong_keyboard_button(self):
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD.replace('name="Done" label="Done"','name="Post" label="Post"')),True)
+    def test_visible_address_requires_exact_host(self):
+        self.assertIsNone(keyboard_done_target(tree(""),False))
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(BASE.format("").replace("127.0.0.1","example.org")),True)
+    def test_alert_fails_closed(self):
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD.replace("</root>",'<XCUIElementTypeAlert visible="true"/></root>')),True)
+    def test_duplicate_native_done_rejected(self):
+        with self.assertRaises(RuntimeError):keyboard_done_target(ET.fromstring(NATIVE_KEYBOARD.replace("</XCUIElementTypeToolbar>",'<XCUIElementTypeButton visible="true" enabled="true" name="Done" label="Done"/></XCUIElementTypeToolbar>')),True)
+
 if __name__=="__main__": unittest.main()
