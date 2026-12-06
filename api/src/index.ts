@@ -18,6 +18,8 @@ import {adminReauth,siteContent,updateContent,contentHistory,restoreContent} fro
 import type { Env } from "./types";
 import { ApiFailure } from "./types";
 import { failure, options, response } from "./http";
+import { isIosPath } from "./ios-policy";
+import { routeIos } from "./ios-router";
 import { csrf, logout, requireCsrf, sessionFor, takeRate } from "./auth";
 import { entitlements, licenseDevices, me, usage,activity,extensionBootstrap } from "./account";
 import {register,verifyRegistration,passwordLogin,requestPasswordReset,resetPassword} from "./password-auth";
@@ -55,6 +57,7 @@ export default {
       const host=new URL(request.url).hostname;
       if(env.ENVIRONMENT==="development" && host!=="127.0.0.1" && host!=="localhost") throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","开发环境只能在本机运行。");
       if(env.ENVIRONMENT!=="development" && (!['staging','production'].includes(env.ENVIRONMENT)||[env.WEB_ORIGIN,env.API_ORIGIN].some(value=>!value?.startsWith('https://')||value.includes('.invalid'))||!/^chrome-extension:\/\/[a-p]{32}$/.test(env.EXTENSION_ORIGIN||''))) throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","服务环境尚未完成隔离配置。");
+      if(isIosPath(request))return await routeIos(request,env);
       if (request.method === "OPTIONS") return options(request, env);
       if(request.method==="GET"&&path==="/v1/site")return await siteContent(request,env);
       if(request.method==="GET"&&path==="/v1/subscriptions/plans")return await publicSubscriptionPlans(request,env);

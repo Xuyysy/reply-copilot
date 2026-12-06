@@ -403,6 +403,11 @@ def loading_verified(snapshot):
     return all(resources.get(i,{}).get("completed") is True and
                resources[i].get("elapsed_ms",0)>=PARSER_DELAY_SECONDS*1000 for i in (1,2))
 
+def mvp_local_gate(fast,controlled):
+    # User approved 2026-12-06: timing is an observation, not a requirement
+    # for a document-idle inline product. Never relabel timing.
+    return bool(fast["product_ok"] and controlled["transport_observed"] and controlled["native_fetch_verified"])
+
 def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
     out.mkdir(parents=True,exist_ok=True)
     install_scripts=load_install_scripts(out) if before_probe or on_probe_failure else {}
@@ -413,16 +418,19 @@ def run_gate(udid,out,before_probe=None,after_probe=None,on_probe_failure=None):
                             after_probe,on_probe_failure if attempt<3 else None,
                             bootstrap=(attempt==1),install_scripts=install_scripts)
         if success:
-            # Keep the original fast-page gate. A successful controlled
-            # loading experiment can never override a failed fast page.
+            # Retain both timing experiments and their exact outcomes.
+            # Require actual editor safety and verified native transport.
             control_out=out/"gm-controlled-loading"
             control_out.mkdir(exist_ok=False)
             controlled=run_attempt(udid,out,control_out,bootstrap=False,
                                    install_scripts=install_scripts,controlled_loading=True)
             with (out/"result.txt").open("a") as file:
                 file.write("DOCUMENT_START_CONTROLLED_LOADING="+("PASS" if controlled["timing"] else "NOT_VERIFIED")+"\n")
-            if not success["product_ok"] or not controlled["transport_observed"] or not success["timing"] or not controlled["timing"]:
-                raise RuntimeError("Independent gates: product="+str(success["product_ok"])+", transport observed="+str(controlled["transport_observed"])+", fast timing="+str(success["timing"])+", controlled timing="+str(controlled["timing"]))
+            ok=mvp_local_gate(success,controlled)
+            with (out/"result.txt").open("a") as file:
+                file.write("MVP_LOCAL_EDITOR_TRANSPORT="+("PASS" if ok else "NOT_VERIFIED")+"\n")
+            if not ok:
+                raise RuntimeError("MVP local gates: product="+str(success["product_ok"])+", GM transport observed="+str(controlled["transport_observed"])+", native fetch="+str(controlled["native_fetch_verified"]))
             return
     raise RuntimeError("Exhausted local permission/popup recovery attempts")
 
@@ -477,17 +485,19 @@ def run_attempt(udid,out,attempt_out,before_probe=None,after_probe=None,on_probe
                 product_ok=False
                 print("Independent product failure retained:",exc,flush=True)
         observed=True
+        native_verified=False
         if controlled_loading:
             open_url(udid,"http://127.0.0.1:18765"+evidence.path("rh-transport","page"))
             deadline=time.monotonic()+50
             while time.monotonic()<deadline and evidence.snapshot()["transport"]["report"] is None:time.sleep(.5)
             transport=evidence.snapshot()["transport"]
             observed=bool((transport["report"] or {}).get("observed"))
+            native_verified=bool((transport["report"] or {}).get("native_fetch_verified"))
             print("LOCAL_GM_TRANSPORT_OBSERVATION",json.dumps(transport,sort_keys=True),flush=True)
             (out/"local-gm-transport-evidence.json").write_text(json.dumps(transport,indent=2)+"\n")
             with (out/"result.txt").open("a") as file:
                 file.write("LOCAL_GM_TRANSPORT_OBSERVATION="+("OBSERVED" if observed else "NOT_VERIFIED")+"\n")
-        return {"timing":timing,"product_ok":product_ok,"transport_observed":observed}
+        return {"timing":timing,"product_ok":product_ok,"transport_observed":observed,"native_fetch_verified":native_verified}
     finally:
         save()
         for server,thread in servers:

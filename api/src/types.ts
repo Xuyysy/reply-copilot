@@ -4,6 +4,7 @@ export interface Env {
   WEB_ORIGIN: string;
   API_ORIGIN: string;
   EXTENSION_ORIGIN?: string;
+  IOS_MVP_ENABLED?: string;
   SITE_DAILY_CAP?: string;
   AUTH_HASH_SECRET?: string;
   DEEPSEEK_API_KEY?: string;

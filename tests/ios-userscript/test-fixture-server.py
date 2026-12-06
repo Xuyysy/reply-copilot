@@ -5,7 +5,7 @@ import unittest
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS, loading_verified, PARSER_DELAY_SECONDS, request_context
+from fixture_server import Evidence, handler, missing_marker_recoverable, validate_install_metadata, INSTALL_SPECS, loading_verified, PARSER_DELAY_SECONDS, request_context, mvp_local_gate
 
 class FixtureTests(unittest.TestCase):
     def setUp(self):
@@ -106,6 +106,13 @@ class FixtureTests(unittest.TestCase):
         self.assertTrue(loading_verified(self.e.snapshot()))
         self.e.parser_resources[2]["elapsed_ms"]=1
         self.assertFalse(loading_verified(self.e.snapshot()))
+    def test_mvp_gate_requires_product_and_verified_safe_transport_not_timing(self):
+        fast={"product_ok":True,"timing":False}
+        controlled={"transport_observed":True,"native_fetch_verified":True,"timing":False}
+        self.assertTrue(mvp_local_gate(fast,controlled))
+        self.assertFalse(mvp_local_gate(dict(fast,product_ok=False),controlled))
+        self.assertFalse(mvp_local_gate(fast,dict(controlled,native_fetch_verified=False)))
+        self.assertFalse(mvp_local_gate(fast,dict(controlled,transport_observed=False)))
     def test_fast_page_does_not_have_delay(self):
         self.assertNotIn(b"rh-parser-resource",self.e.probe_page(1))
         self.assertFalse(self.e.begin_parser_resource(1))
