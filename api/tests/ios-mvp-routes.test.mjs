@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
 import {createServer} from "node:http";
 import {withMomentumBrowser} from "../../tests/helpers/momentum-browser.js";
 import {buildLocalMvpFixture} from "../scripts/build-ios-mvp-fixture.mjs";
@@ -185,6 +185,14 @@ const close=server=>new Promise(resolve=>{if(!server.listening)return resolve();
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 test("local browser inline MVP: actual loopback Worker routes, explicit candidate, no auto-send",{timeout:90000},async()=>{
  const f=setup();f.env.WEB_ORIGIN="http://127.0.0.1:5173";
+ // Seed a fresh isolated web session for the browser-length scenario, rather
+ // than depending on the shared payment fixture's 60-second session.
+ const approvalToken=randomBytes(32).toString("hex");
+ const approvalHash=createHash("sha256").update(approvalToken).digest("hex");
+ const approvalHeaders={Origin:f.env.WEB_ORIGIN,Cookie:"rc_session="+approvalToken,
+  "X-Reply-Copilot-Action":"1","X-CSRF-Token":createHmac("sha256",f.env.AUTH_HASH_SECRET).update("csrf:"+approvalToken).digest("hex")};
+ f.sql.prepare("INSERT INTO sessions(id,token_hash,user_id,kind,created_at,expires_at) VALUES(?,?,'test-user','web',?,?)")
+  .run(randomUUID(),approvalHash,Date.now(),Date.now()+600000);
  const bundle=buildLocalMvpFixture(),nonce=randomUUID().replaceAll("-",""),pagePath="/rh-mvp/"+nonce+"/reply";
  const requests=[];let errors=0;
  const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><base href="https://x.com/home"><link rel="icon" href="data:,">'+
@@ -238,7 +246,18 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
    assert.equal(requests.filter(x=>x.method==="POST").length,0);
    await click(control("bind"));
    const code=await until('(()=>{const t='+control("binding-info")+'?.textContent||"";return t.match(/[A-F0-9]{8}/)?.[0]||null})()');
-   const approved=await f.call("/v1/extension/approve",{body:{deviceCode:code},headers:{Origin:f.env.WEB_ORIGIN}});assert.equal(approved.status,200);
+   // Exercise the actual auth boundary before approval. Do not log token,
+   // code, or cookie. The negative cases must not approve the code.
+   const identity=await f.call("/v1/me",{method:"GET",headers:approvalHeaders});
+   assert.equal(identity.status,200,"Authenticated local identity: "+(identity.body?.error?.code||identity.body?.code||"unknown"));
+   assert.equal(identity.body.user.userId,"test-user");
+   const approve=async headers=>f.call("/v1/extension/approve",{body:{deviceCode:code},headers});
+   const anonymous=await approve({...approvalHeaders,Cookie:""});
+   assert.equal(anonymous.status,401);
+   const badCsrf=await approve({...approvalHeaders,"X-CSRF-Token":"invalid"});
+   assert.equal(badCsrf.status,403);
+   const approved=await approve(approvalHeaders);
+   assert.equal(approved.status,200,"Authenticated local approval: "+(approved.body?.error?.code||approved.body?.code||"unknown"));
    await wait(3200);await click(control("poll"));await click(control("confirm"));
    await click(control("generate"));
    await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="candidates"');
@@ -258,4 +277,26 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
   });
   assert.equal(errors,0);
  }finally{await close(apiServer);await close(pageServer);f.sql.close();}
+});
+
+test("explicit abandon creates server tombstone for missing request, never silently clears it",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);
+  const input=m.input();
+  // Persist a request journal, but fail the first dispatch BEFORE it reaches
+  // the server: use a separate transport fixture for the current instance.
+  const saved=[...m.records.entries()].find(([k])=>k==="rh-ios-fixture-v1");
+  assert.ok(saved);
+  const r=JSON.parse(saved[1]);r.journal={ownerId:"test-user",requestId:input.requestId};
+  m.records.set(saved[0],JSON.stringify(r));
+  const next=m.create();await next.initialize();await next.confirmIdentity("test-user");next.setEditor("123");
+  await assert.rejects(next.recoverSettlement(),{code:"RECOVERY_REQUIRED"});
+  assert.equal(next.view().recoveryRequired,true);
+  const released=await next.recoverSettlement({abandon:true});
+  assert.equal(released.recoveryRequired,false);assert.equal(released.result,null);
+  assert.equal(f.sql.prepare("SELECT status FROM ai_requests WHERE user_id=? AND request_id=?").get("test-user",input.requestId).status,"upstream_failed");
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,1);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,200);
+ }finally{f.sql.close();}
 });

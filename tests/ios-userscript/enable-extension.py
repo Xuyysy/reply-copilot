@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise only normal Settings UI on a disposable simulator. Fail closed on ambiguity."""
-import base64, json, os, pathlib, sys, time, urllib.error, urllib.request
+import base64, json, os, pathlib, subprocess, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from settings_geometry import find_toggle
 from settings_read import read_source, navigation_title
@@ -374,6 +374,90 @@ def live_product(product,udid,out,open_url):
         execute("mobile: tap",{"x":x+w/2,"y":y+h/2})
     run_product(product,udid,out,open_url,tap_reply,lambda case:evidence("product-"+case+"-after"))
 
+def live_native_mvp(udid,out):
+    # Existing Safari session, after independent old product + transport gate.
+    # New server is memory-only and serves no page-world copy of the script.
+    work=out/"native-mvp"
+    work.mkdir(exist_ok=False)
+    log=(work/"server.log").open("w")
+    proc=subprocess.Popen(["node","api/scripts/serve-ios-mvp-native.mjs",str(work)],stdout=log,stderr=subprocess.STDOUT)
+    state_path=work/"mvp-native-evidence.json"
+    def wait_state(predicate,timeout=30):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            if proc.poll() is not None:raise RuntimeError("Isolated MVP server exited")
+            if state_path.is_file():
+                data=json.loads(state_path.read_text())
+                if data["errors"]:raise RuntimeError("Isolated MVP server reported error")
+                if data.get("report",{} ) and data["report"]["submits"]!=0:raise RuntimeError("Unexpected native submit")
+                if predicate(data):return data
+            time.sleep(.5)
+        raise RuntimeError("Native MVP server evidence not reached")
+    def tap_action(label,prefix=False):
+        for attempt in range(6):
+            root=await_loopback_address(evidence("mvp-"+str(seq)+"-action",screenshot=False),"mvp")
+            require_safari()
+            visible=[e for e in root.iter() if e.get("visible")=="true"]
+            if visible_alerts(root):raise RuntimeError("Unexpected MVP alert")
+            if not any("RH local MVP fixture" in (e.get("name"),e.get("label"),e.get("value")) for e in visible):
+                raise RuntimeError("Native MVP fixture identity not verified")
+            def matches(e):
+                vals=[e.get(k) or "" for k in ("name","label")]
+                return any(v.startswith(label) if prefix else v==label for v in vals)
+            buttons=[e for e in visible if e.tag=="XCUIElementTypeButton" and e.get("enabled")=="true" and matches(e)]
+            if len(buttons)>1:raise RuntimeError("Ambiguous MVP action")
+            if len(buttons)==1:
+                x,y,w,h=rect(buttons[0])
+                if min(x,y)<0 or w<=0 or h<=0:raise RuntimeError("Invalid MVP action geometry")
+                tap_safari((x+w/2,y+h/2))
+                return
+            # Only scroll the already verified synthetic page.
+            if attempt in (2,4):execute("mobile: swipe",{"direction":"up"})
+            time.sleep(1)
+        raise RuntimeError("Native MVP action not visible: "+label)
+    try:
+        start=wait_state(lambda d:bool(d.get("pageUrl")))
+        url=start["pageUrl"]
+        if not url.startswith("http://127.0.0.1:18765/rh-mvp/") or not url.endswith("/reply"):
+            raise RuntimeError("Unexpected native MVP URL")
+        from fixture_server import open_url
+        open_url(udid,url)
+        wait_state(lambda d:d["pageHits"]==1)
+        tap_action("Reply")
+        wait_state(lambda d:d.get("report") and d["report"]["state"]=="mvp-idle" and d["report"]["empty"])
+        tap_action("绑定账号")
+        wait_state(lambda d:d["issued"])
+        # Synthetic website approval only after native bind request reached
+        # the existing Worker handler. The web credential stays server-side.
+        (work/"mvp-approve-local").touch(exist_ok=False)
+        wait_state(lambda d:d["approved"])
+        time.sleep(3.5)
+        tap_action("检查授权")
+        tap_action("确认账号")
+        tap_action("生成 AI 回复")
+        ready=wait_state(lambda d:d.get("report") and d["report"]["state"]=="candidates",timeout=45)
+        if not ready["report"]["empty"] or ready["report"]["inputs"]!=0 or ready["balance"]!=199:
+            raise RuntimeError("MVP candidates did not preserve empty editor / ACK settlement")
+        tap_action("轻幽默 · [TEST DRAFT — DO NOT SEND] ",prefix=True)
+        done=wait_state(lambda d:d.get("report") and d["report"]["state"]=="filled")
+        r=done["report"]
+        if not (r["correctDraft"] and r["inputs"]==1 and r["hostCount"]==1 and r["inline"] and r["submits"]==0 and done["balance"]==199):
+            raise RuntimeError("Native MVP draft/geometry/settlement not verified")
+        calls=done["calls"]
+        posts=[c for c in calls if c["method"]=="POST"]
+        if len([c for c in posts if c["path"]=="/v1/ios/ai/generate" and c["status"]==200])!=1 or len([c for c in posts if c["path"].endswith("/delivered") and c["status"]==200])!=1:
+            raise RuntimeError("Expected one generation and ACK")
+        if not all(c["origin"]=="http://127.0.0.1:18765" and not c["cookie"] and c["status"]<400 for c in calls):
+            raise RuntimeError("Unexpected native MVP transport")
+        evidence("native-mvp-filled")
+        print("LIVE_NATIVE_MVP_PASS: actual Safari GM adapter + local Worker + candidate choice + one ACK, zero submits",flush=True)
+        (out/"result.txt").open("a").write("MVP_NATIVE_INTEGRATION=PASS\n")
+    finally:
+        proc.terminate()
+        try:proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+        log.close()
+
 stage="settings"
 try:
     capabilities={
@@ -437,6 +521,8 @@ try:
     run_gate(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]),
              before_probe=inspect_safari_permission,after_probe=live_product,
              on_probe_failure=diagnose_failed_gm)
+    stage="native-mvp"
+    live_native_mvp(os.environ["SIMULATOR_UDID"],pathlib.Path(os.environ["OUT"]))
 except Exception as exc:
     print(stage.upper()+"_PROBE_FAILED:",exc,file=sys.stderr,flush=True)
     if SID:

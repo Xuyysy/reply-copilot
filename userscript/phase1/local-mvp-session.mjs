@@ -92,13 +92,23 @@ export class LocalMvpSession {
  }
  // After reload there is intentionally no old editor or old candidate.
  // Only look up server settlement. Never ACK or replay a discarded draft.
- recoverSettlement(){
+ recoverSettlement({abandon=false}={}){
   return this.#exclusive(async()=>{
    const auth=this.#client.view().auth;
    if(!this.#journal||auth.status!=="connected"||this.#record?.kind!=="session"||auth.ownerId!==this.#journal.ownerId)throw fail("RECOVERY_REQUIRED");
    const requestId=this.#journal.requestId;
-   const r=await this.#send({method:"GET",path:"/v1/ai/requests/"+requestId,bearer:this.#record.token});
+   const path="/v1/ai/requests/"+requestId;
+   const owner=auth.ownerId,token=this.#record.token;
+   let r=await this.#send({method:"GET",path,bearer:token});
    if(r.requestId!==requestId)throw fail("TRANSPORT_UNCERTAIN");
+   // Explicit abandon may create a server-side tombstone for a missing
+   // request or release an eligible expired reservation. Never silently
+   // clear an uncertain journal and never ACK a discarded ready result.
+   if(abandon===true&&["missing","expired","running"].includes(r.state)){
+    r=await this.#send({method:"POST",path:path+"/abandon",body:{},bearer:token});
+   }
+   if(r.requestId!==requestId||this.#client.view().auth.ownerId!==owner||
+      this.#client.view().auth.status!=="connected")throw fail("TRANSPORT_UNCERTAIN");
    if(r.state==="delivered"||r.state==="released"){
     this.#client.discardSettled(auth.ownerId,r);this.#journal=null;await this.#write();
    }

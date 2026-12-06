@@ -35,7 +35,7 @@ function mount(s){if(s.host?.isConnected)return;const e=s.editor;let anchor=e.pa
   s.binding.setAttribute('data-action','binding-info');bar.append(s.binding);
   s.mControls=Object.fromEntries([
    ['bind','绑定账号'],['poll','检查授权'],['exchange','恢复授权'],['confirm','确认账号'],
-   ['generate','生成 AI 回复'],['recover','恢复上一条结算'],['logout','退出登录']
+   ['generate','生成 AI 回复'],['recover','恢复上一条结算'],['abandon','结束旧请求（不重试）'],['logout','退出登录']
   ].map(([action,label])=>[action,button(label,action)]));
  }
  sh.append(css,bar);anchor.after(host);s.host=host;render(s);}
@@ -56,6 +56,7 @@ function renderMvp(s){
   confirm:a.status==='identity-review',
   generate:a.status==='connected'&&!v.recoveryRequired,
   recover:a.status==='connected'&&v.recoveryRequired,
+  abandon:a.status==='connected'&&v.recoveryRequired&&s.recoveryChecked===true,
   logout:['connected','identity-review','revocation-required'].includes(a.status)&&!v.recoveryRequired
  };
  for(const [key,b] of Object.entries(s.mControls)){
@@ -107,7 +108,8 @@ async function mvpAction(s,action,key){
   else if(action==='poll')await localMvp.pollBinding();
   else if(action==='exchange')await localMvp.retryExchange();
   else if(action==='confirm')await localMvp.confirmIdentity(a.ownerId);
-  else if(action==='recover')await localMvp.recoverSettlement();
+  else if(action==='recover'){s.recoveryChecked=true;await localMvp.recoverSettlement();}
+  else if(action==='abandon')await localMvp.recoverSettlement({abandon:true});
   else if(action==='logout')await localMvp.logout();
   else if(action==='generate'){
    await localMvp.generate({requestId:crypto.randomUUID(),sourceText:s.post.sourceText,sourceUrl:s.post.sourceUrl,replyStyle:'natural-friendly'});
@@ -116,6 +118,7 @@ async function mvpAction(s,action,key){
   if(action==='confirm'&&!s.touched&&current(s))localMvp.setEditor(s.post.statusId);
   s.busy=false;
   const v=localMvp.view();
+  if(!v.recoveryRequired)s.recoveryChecked=false;
   if(action==='generate'&&v.result?.replyEligible&&!s.touched&&current(s)){
    s.selected=v.result.result.defaultStyle;state(s,'candidates','本地测试：请选择回复 · 不会自动填入或发送');
   }else if(action==='generate'&&v.result&&!v.result.replyEligible){

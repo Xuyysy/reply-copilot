@@ -8,6 +8,9 @@ on:
       - 'userscript/**'
       - 'scripts/build-userscript.mjs'
       - 'scripts/build-local-product-fixture.mjs'
+      - 'api/scripts/build-ios-mvp-fixture.mjs'
+      - 'api/scripts/serve-ios-mvp-native.mjs'
+      - 'api/src/ios-*.ts'
       - 'tests/test_mobile_poc.py'
       - 'content/composer-adapter.js'
       - 'content/reply-detector.js'
@@ -91,7 +94,9 @@ jobs:
         run: |
           printf 'OUT=%s\nUPSTREAM=%s\n' "$RUNNER_TEMP/ios-smoke" "$RUNNER_TEMP/userscripts-upstream" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/ios-smoke"
-      - name: Build the pinned mock-only product userscript
+      - name: Install locked API dependencies for isolated local MVP
+        run: npm --prefix api ci
+      - name: Build the pinned mock and separate local MVP userscripts
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +104,10 @@ jobs:
           node --check dist/userscript-staging/x-reply-helper-staging.user.js
           node scripts/build-local-product-fixture.mjs
           node --check dist/userscript-staging/local-product-fixture.user.js
+          node api/scripts/build-ios-mvp-fixture.mjs
+          node --check dist/userscript-staging/local-mvp-fixture.user.js
+          cp dist/userscript-staging/local-mvp-fixture.user.js "$OUT/"
+          (cd "$OUT" && shasum -a 256 local-mvp-fixture.user.js > local-mvp-fixture.sha256)
           cp dist/userscript-staging/local-product-fixture.user.js "$OUT/"
           (cd "$OUT" && shasum -a 256 local-product-fixture.user.js > local-product-fixture.sha256)
           cp dist/userscript-staging/x-reply-helper-staging.user.js "$OUT/"
@@ -204,6 +213,9 @@ jobs:
           # Normal reinstall updates the existing file, not a duplicate script.
           cp tests/ios-userscript/injection-probe.user.js "$DATA/Documents/Reply Helper isolated simulator GM probe.user.js"
           cp "$OUT/local-product-fixture.user.js" "$DATA/Documents/Reply Helper LOCAL Safari fixture ONLY.user.js"
+          cp "$OUT/local-mvp-fixture.user.js" "$DATA/Documents/Reply Helper LOCAL MVP fixture ONLY.user.js"
+          shasum -a 256 "$DATA/Documents/Reply Helper LOCAL MVP fixture ONLY.user.js" > "$OUT/local-mvp-installed.sha256"
+          cmp "$OUT/local-mvp-fixture.user.js" "$DATA/Documents/Reply Helper LOCAL MVP fixture ONLY.user.js"
           shasum -a 256 "$DATA/Documents/Reply Helper isolated simulator GM probe.user.js" > "$OUT/probe-installed.sha256"
           shasum -a 256 "$DATA/Documents/Reply Helper LOCAL Safari fixture ONLY.user.js" > "$OUT/local-product-installed.sha256"
           ls -la "$DATA/Documents" > "$OUT/documents.txt"
