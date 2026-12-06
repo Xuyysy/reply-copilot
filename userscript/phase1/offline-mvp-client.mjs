@@ -146,6 +146,16 @@ export class OfflineMvpClient {
       if(ack)await this.#deliveryRequest(ack,ctx,(r,c)=>this.#delivery.acceptAcknowledgement(r,c));
     });
   }
+  // Trusted settlement lookup only. This never acknowledges or replays a
+  // draft, including when the old editor was closed. Preserve used IDs.
+  discardSettled(ownerId,response){
+    if(this.#busy)throw fail("BUSY");
+    this.#auth.authorize(ownerId);
+    if(!["delivered","released"].includes(response?.state))throw fail("RECOVERY_REQUIRED");
+    if(!this.#delivery)return;
+    if(this.#deliveryOwner!==ownerId||this.#delivery.requestId!==response.requestId)throw fail("RECOVERY_REQUIRED");
+    this.#delivery=null;this.#deliveryOwner=null;
+  }
   retryMissing(){
     return this.#exclusive(async()=>{
       const ctx=this.#requireContext();

@@ -6,7 +6,9 @@ const CODE=/^[A-F0-9]{8}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 const fail=code=>Object.assign(new Error(code),{code});
 const fixtureSites=new Set(["https://fixture.invalid","https://staging.example.test","http://127.0.0.1:5173"]);
-const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max)throw fail("INVALID_EXPIRY");return ms;};
+// Allow small positive server clock skew, but never extend the local maximum
+// lifetime or accept an expired response. The server remains authoritative.
+const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max+5000)throw fail("INVALID_EXPIRY");return Math.min(ms,now+max);};
 export class OfflineDeviceAuthorization {
   #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;#site;#recoverable;#expectedOwner=null;
   constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",recoverableExchange=false}){
@@ -16,7 +18,7 @@ export class OfflineDeviceAuthorization {
   }
   view(){
     return Object.freeze({status:this.#status,
-      ...(this.#status==="pending"&&this.#pending?{deviceCode:this.#pending.code,verificationUrl:this.#pending.url,expiresAt:this.#pending.expiresAt,nextPollAt:this.#next}:{}),
+      ...((this.#status==="pending"||(this.#recoverable&&this.#status==="exchange-outcome-unknown"))&&this.#pending?{deviceCode:this.#pending.code,verificationUrl:this.#pending.url,expiresAt:this.#pending.expiresAt,nextPollAt:this.#next}:{}),
       ...(["identity-review","connected"].includes(this.#status)&&this.#identity?{ownerId:this.#identity}:{}),
     });
   }

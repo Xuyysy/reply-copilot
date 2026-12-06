@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import {createServer} from "node:http";
+import {withMomentumBrowser} from "../../tests/helpers/momentum-browser.js";
+import {buildLocalMvpFixture} from "../scripts/build-ios-mvp-fixture.mjs";
 import { fixture, worker } from "./helpers/payment-v2.mjs";
 import {LocalMvpSession} from "../../userscript/phase1/local-mvp-session.mjs";
 import {createLocalIosTransport} from "../../userscript/phase1/local-ios-transport.mjs";
@@ -160,4 +163,99 @@ test("local mobile transport rejects destinations and route or method mismatch b
   {method:"POST",path:"/v1/extension/device-code",bearer:"a".repeat(64),body:{deviceId:randomUUID()}}
  ])await assert.rejects(send(command),{code:"INVALID_DESCRIPTOR"});
  assert.equal(calls,0);
+});
+
+test("same-session lost ACK settlement unblocks a new request without re-ACK",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);
+  const input=m.input();m.lose("/v1/ios/ai/requests/"+input.requestId+"/delivered");
+  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  assert.equal((await c.recoverSettlement()).recoveryRequired,false);
+  assert.equal(c.view().result,null);
+  assert.equal(Object.keys((await c.generate(m.input())).result.result.replies).length,3);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,2);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,198);
+ }finally{f.sql.close();}
+});
+
+const listen=(server,port)=>new Promise((resolve,reject)=>{
+ server.once("error",reject);server.listen(port,"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});
+});
+const close=server=>new Promise(resolve=>{if(!server.listening)return resolve();server.close(resolve);server.closeAllConnections?.();});
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+test("local browser inline MVP: actual loopback Worker routes, explicit candidate, no auto-send",{timeout:90000},async()=>{
+ const f=setup();f.env.WEB_ORIGIN="http://127.0.0.1:5173";
+ const bundle=buildLocalMvpFixture(),nonce=randomUUID().replaceAll("-",""),pagePath="/rh-mvp/"+nonce+"/reply";
+ const requests=[];let errors=0;
+ const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><base href="https://x.com/home"><link rel="icon" href="data:,">'+
+ '<style>body{font:16px system-ui;margin:12px}article,form{margin:8px 0}textarea{box-sizing:border-box;width:100%;font:16px system-ui;min-height:80px}button{min-height:44px}main,form,section{min-width:0;max-width:100%}</style>'+
+ '<main><article data-testid="tweet"><a href="https://x.com/alex/status/123"><time>now</time></a><div data-testid="tweetText">Building in public.</div><button type="button" data-testid="reply">Reply</button></article></main>'+
+ '<script>window.sent=0;window.inputs=0;window.fixtureErrors=0;window.addEventListener("error",()=>window.fixtureErrors++);window.addEventListener("unhandledrejection",()=>window.fixtureErrors++);'+
+ // Explicit synthetic GM stand-in. This browser test does not establish
+ // extension storage isolation; that remains a separate native gate.
+ 'const values=new Map();window.GM={async getValue(k,d){return values.has(k)?values.get(k):d},async setValue(k,v){values.set(k,v)},async setClipboard(){}};'+
+ 'document.querySelector("[data-testid=reply]").addEventListener("click",e=>{if(!e.isTrusted||document.querySelector("form"))return;const dialog=document.createElement("section");dialog.setAttribute("role","dialog");'+
+ 'const preview=document.querySelector("article").cloneNode(true);preview.querySelector("button").remove();dialog.append(preview);const form=document.createElement("form");form.addEventListener("submit",e=>{e.preventDefault();window.sent++});'+
+ 'const wrapper=document.createElement("div"),editor=document.createElement("textarea");editor.id="edit";editor.dataset.testid="tweetTextarea_0";editor.setAttribute("aria-label","Post your reply");wrapper.append(editor);form.append(wrapper);'+
+ 'const send=document.createElement("button");send.type="submit";send.textContent="Post";send.disabled=true;editor.addEventListener("input",()=>{window.inputs++;send.disabled=!editor.value});form.append(send);dialog.append(form);document.querySelector("main").append(dialog);editor.focus();});</script>'+
+ '<script>\n'+bundle.replaceAll("</script","<\\/script")+'\n</script>';
+ const pageServer=createServer((req,res)=>{
+  if(req.method==="GET"&&req.url===pagePath){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});res.end(html);}
+  else{res.writeHead(404);res.end();}
+ });
+ const apiServer=createServer(async(req,res)=>{
+  try{
+   const chunks=[];for await(const part of req)chunks.push(part);
+   const url=f.env.API_ORIGIN+req.url;
+   const headers=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)headers.set(k,Array.isArray(v)?v.join(","):v);
+   const response=await worker.fetch(new Request(url,{method:req.method,headers,...(["GET","OPTIONS","HEAD"].includes(req.method)?{}:{body:Buffer.concat(chunks)})}),f.env);
+   requests.push({path:req.url,method:req.method,status:response.status,origin:headers.get("Origin"),cookie:headers.has("Cookie")});
+   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+  }catch{errors++;res.writeHead(500);res.end();}
+ });
+ try{
+  await listen(pageServer,18765);await listen(apiServer,8787);
+  await withMomentumBrowser("<script>window.momentumReady=true</script>",async({evaluate,call})=>{
+   await call("Emulation.setDeviceMetricsOverride",{width:402,height:874,deviceScaleFactor:1,mobile:false});
+   await call("Page.navigate",{url:"http://127.0.0.1:18765"+pagePath});await call("Page.bringToFront");
+   const until=async expression=>{
+    for(let i=0;i<150;i++){try{const result=await evaluate(expression);if(result)return result;}catch{}await wait(100);}
+    throw Error("Local inline UI state not reached");
+   };
+   await until('document.readyState==="complete"&&!!document.querySelector("[data-testid=reply]")');
+   // The local async bundle opens GM storage before registering Reply.
+   await wait(400);
+   const click=async expression=>{
+    const point=await until('(()=>{const b='+expression+';if(!b||b.hidden||b.disabled)return null;b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+    await call("Input.dispatchMouseEvent",{type:"mousePressed",...point,button:"left",clickCount:1});
+    await call("Input.dispatchMouseEvent",{type:"mouseReleased",...point,button:"left",clickCount:1});
+   };
+   const shadow='document.querySelector("[data-rc-ios-poc]")?.shadowRoot';
+   const control=k=>shadow+'?.querySelector("[data-action='+k+']")';
+   await click('document.querySelector("[data-testid=reply]")');
+   await until('!!'+control("bind")+'&&!'+control("bind")+'.disabled');
+   assert.equal(await evaluate('document.querySelector("#edit").value'),"");
+   assert.equal(requests.filter(x=>x.method==="POST").length,0);
+   await click(control("bind"));
+   const code=await until('(()=>{const t='+control("binding-info")+'?.textContent||"";return t.match(/[A-F0-9]{8}/)?.[0]||null})()');
+   const approved=await f.call("/v1/extension/approve",{body:{deviceCode:code},headers:{Origin:f.env.WEB_ORIGIN}});assert.equal(approved.status,200);
+   await wait(3200);await click(control("poll"));await click(control("confirm"));
+   await click(control("generate"));
+   await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="candidates"');
+   assert.equal(await evaluate('document.querySelector("#edit").value'),"");
+   assert.equal(await evaluate('window.inputs'),0);
+   assert.equal(await evaluate('('+shadow+').querySelectorAll("button[data-style]:not([hidden])").length'),3);
+   assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-rc-ios-poc]")).position'),"static");
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path.endsWith("/delivered")).length,1);
+   await click(shadow+'?.querySelector("[data-style=light_humor]")');
+   await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="filled"');
+   assert.match(await evaluate('document.querySelector("#edit").value'),/^\[TEST DRAFT — DO NOT SEND\] /);
+   assert.equal(await evaluate('window.inputs'),1);assert.equal(await evaluate('window.sent'),0);
+   assert.equal(await evaluate('window.fixtureErrors'),0);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+   assert.ok(requests.filter(x=>x.path.startsWith("/v1/ios/")).every(x=>x.origin==="http://127.0.0.1:18765"&&!x.cookie&&x.status<400));
+   await click(control("close"));assert.equal(await evaluate('!!document.querySelector("[data-rc-ios-poc]")'),false);
+  });
+  assert.equal(errors,0);
+ }finally{await close(apiServer);await close(pageServer);f.sql.close();}
 });

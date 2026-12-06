@@ -8,7 +8,7 @@ const KEY="rh-ios-fixture-v1";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const terminal=new Set(["confirmed","released","delivered-without-result"]);
 export class LocalMvpSession {
- #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;
+ #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;#editorEpoch=0;
  constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",storage,fetchImpl}){
   if(!UUID.test(deviceId||"")||typeof storage?.get!=="function"||typeof storage?.set!=="function")throw fail("INVALID_FIXTURE_STORAGE");
   this.#device=deviceId;this.#storage=storage;
@@ -48,7 +48,7 @@ export class LocalMvpSession {
    }catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
   },true);
  }
- setEditor(id){this.#client.setEditor(id);return this.view();}
+ setEditor(id){this.#editorEpoch++;this.#client.setEditor(id);return this.view();}
  beginBinding(){
   return this.#exclusive(async()=>{
    if(this.#journal)throw fail("RECOVERY_REQUIRED");
@@ -81,7 +81,11 @@ export class LocalMvpSession {
    if(auth.status!=="connected"||this.#record?.kind!=="session"||this.#record.ownerId!==auth.ownerId)throw fail("AUTH_REQUIRED");
    if(this.#journal)throw fail("RECOVERY_REQUIRED");
    if(!UUID.test(input?.requestId||""))throw fail("INVALID_REQUEST_ID");
+   const epoch=this.#editorEpoch;
    this.#journal={ownerId:auth.ownerId,requestId:input.requestId};await this.#write();
+   // A closed/reopened editor during asynchronous storage must not trigger
+   // generation in the newly opened editor, even if its post ID is identical.
+   if(this.#editorEpoch!==epoch){this.#journal=null;await this.#write();throw fail("STALE_EDITOR");}
    await this.#client.generate(input);
    if(terminal.has(this.#client.view().deliveryStatus)){this.#journal=null;await this.#write();}
   });
@@ -95,7 +99,9 @@ export class LocalMvpSession {
    const requestId=this.#journal.requestId;
    const r=await this.#send({method:"GET",path:"/v1/ai/requests/"+requestId,bearer:this.#record.token});
    if(r.requestId!==requestId)throw fail("TRANSPORT_UNCERTAIN");
-   if(r.state==="delivered"||r.state==="released"){this.#journal=null;await this.#write();}
+   if(r.state==="delivered"||r.state==="released"){
+    this.#client.discardSettled(auth.ownerId,r);this.#journal=null;await this.#write();
+   }
    else throw fail("RECOVERY_REQUIRED");
   });
  }

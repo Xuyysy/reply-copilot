@@ -71,3 +71,15 @@ test("identity response after cancellation cannot connect account",()=>{
 test("expired session cannot be confirmed",()=>{
   const {c,review,tick}=fixture();review();tick(86400000);assert.throws(()=>c.confirmIdentity("fixture-user"),{code:"SESSION_EXPIRED"});assert.equal(c.view().status,"revocation-required");
 });
+
+test("small positive server skew clamps expiry without accepting expired or oversized response",()=>{
+ for(const delta of [1,4999]){
+  const {c,code}=fixture(),p=c.begin(),response=code(),server=Date.parse(response.expiresAt);
+  const view=c.acceptCode(p.op,{...response,expiresAt:new Date(server+delta).toISOString()});
+  assert.equal(view.expiresAt,server);
+ }
+ for(const delta of [5001,-600000,-600001]){
+  const {c,code}=fixture(),p=c.begin(),response=code();
+  assert.throws(()=>c.acceptCode(p.op,{...response,expiresAt:new Date(Date.parse(response.expiresAt)+delta).toISOString()}),{code:"INVALID_EXPIRY"});
+ }
+});
