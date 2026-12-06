@@ -357,3 +357,37 @@ test("expired pending authorization survives reopening without blocking explicit
   assert.equal(f.sql.prepare("SELECT count(*) n FROM sessions WHERE kind='extension'").get().n,0);
  }finally{f.sql.close();}
 });
+
+test("ready lost-response journal preserves reservation until expiry and then safely releases",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);
+  const input=m.input(),id=input.requestId;
+  const balance=()=>f.sql.prepare("SELECT free_balance,free_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get();
+  // Worker completes generation but the response is lost before client ACK.
+  m.lose("/v1/ios/ai/generate");
+  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  assert.equal(c.view().result,null);
+  assert.equal(c.view().recoveryRequired,true);
+  assert.equal(balance().free_balance,200);
+  assert.equal(balance().free_generation_reserved,1);
+  const next=m.create();await next.initialize();await next.confirmIdentity("test-user");next.setEditor("123");
+  await assert.rejects(next.recoverSettlement({abandon:true}),{code:"RECOVERY_REQUIRED"});
+  assert.equal(next.view().result,null);
+  assert.equal(balance().free_generation_reserved,1);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,0);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+  // Simulate deadline passing on the isolated SQLite fixture only.
+  f.sql.prepare("UPDATE ai_requests SET response_expires_at=? WHERE user_id='test-user' AND request_id=?").run(Date.now()-1000,id);
+  const settled=await next.recoverSettlement({abandon:true});
+  assert.equal(settled.recoveryRequired,false);assert.equal(settled.result,null);
+  assert.equal(balance().free_balance,200);
+  assert.equal(balance().free_generation_reserved,0);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,1);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+  const generated=await next.generate(m.input());
+  assert.equal(generated.result.replyEligible,true);
+  assert.equal(balance().free_balance,199);
+  assert.equal(balance().free_generation_reserved,0);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
+ }finally{f.sql.close();}
+});
