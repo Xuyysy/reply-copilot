@@ -1,6 +1,6 @@
 // Single-writer local fixture session. Storage must be injected by the trusted
 // isolated harness; this module never uses page storage or writes to DOM.
-// Do not ship or use with live accounts. Cross-tab locking is not implemented.
+// Do not ship or use with live accounts. The GM adapter requires same-origin Web Locks.
 import {OfflineMvpClient} from "./offline-mvp-client.mjs";
 import {createLocalIosTransport} from "./local-ios-transport.mjs";
 const fail=code=>Object.assign(new Error(code),{code});
@@ -8,7 +8,7 @@ const KEY="rh-ios-fixture-v1";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const terminal=new Set(["confirmed","released","delivered-without-result"]);
 export class LocalMvpSession {
- #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;#editorEpoch=0;
+ #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;#editorEpoch=0;#snapshot=null;
  constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",storage,fetchImpl}){
   if(!UUID.test(deviceId||"")||typeof storage?.get!=="function"||typeof storage?.set!=="function")throw fail("INVALID_FIXTURE_STORAGE");
   this.#device=deviceId;this.#storage=storage;
@@ -24,17 +24,36 @@ export class LocalMvpSession {
   if(this.#busy)throw fail("BUSY");
   if(this.#blocked||(!initial&&!this.#loaded))throw fail("STORAGE_RECOVERY_REQUIRED");
   this.#busy=true;
-  return (async()=>{try{await fn();}finally{this.#busy=false;}})().then(()=>this.view());
+  return (async()=>{
+   try{
+    const work=async()=>{
+     if(!initial){
+      let raw;
+      try{raw=(await this.#storage.get(KEY))??null;}
+      catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
+      if(raw!==this.#snapshot){this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
+     }
+     await fn();
+    };
+    if(this.#storage.runExclusive)await this.#storage.runExclusive(work);
+    else await work(); // explicit single-writer synthetic Node fixtures only
+   }finally{this.#busy=false;}
+  })().then(()=>this.view());
  }
  async #write(){
-  try{await this.#storage.set(KEY,JSON.stringify({version:1,deviceId:this.#device,auth:this.#record,journal:this.#journal}));}
+  try{
+   const raw=JSON.stringify({version:1,deviceId:this.#device,auth:this.#record,journal:this.#journal});
+   await this.#storage.set(KEY,raw);
+   this.#snapshot=raw;
+  }
   catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
  }
  async initialize(){
   return this.#exclusive(async()=>{
    if(this.#loaded)throw fail("ALREADY_INITIALIZED");
    try{
-    const raw=await this.#storage.get(KEY);
+    const raw=(await this.#storage.get(KEY))??null;
+    this.#snapshot=raw;
     if(raw!==null&&raw!==undefined){
      if(typeof raw!=="string"||raw.length>8192)throw fail("INVALID_CHECKPOINT");
      const r=JSON.parse(raw);
@@ -113,6 +132,15 @@ export class LocalMvpSession {
     this.#client.discardSettled(auth.ownerId,r);this.#journal=null;await this.#write();
    }
    else throw fail("RECOVERY_REQUIRED");
+  });
+ }
+ // Hold the same storage lease while choosing/copying a candidate. A
+ // stale tab cannot use a result after another tab changes the checkpoint.
+ useCandidate(choose){
+  return this.#exclusive(async()=>{
+   const v=this.#client.view();
+   if(this.#journal||!v.result?.replyEligible||typeof choose!=="function")throw fail("RECOVERY_REQUIRED");
+   await choose(v.result.result);
   });
  }
  logout(){

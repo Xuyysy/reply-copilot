@@ -7,6 +7,7 @@ import {withMomentumBrowser} from "../../tests/helpers/momentum-browser.js";
 import {buildLocalMvpFixture} from "../scripts/build-ios-mvp-fixture.mjs";
 import { fixture, worker } from "./helpers/payment-v2.mjs";
 import {LocalMvpSession} from "../../userscript/phase1/local-mvp-session.mjs";
+import {createLocalGmSession} from "../../userscript/phase1/local-gm-session.mjs";
 import {createLocalIosTransport} from "../../userscript/phase1/local-ios-transport.mjs";
 
 function setup(){
@@ -97,7 +98,7 @@ function mobileFixture(f){
  const create=()=>new LocalMvpSession({deviceId,clock:()=>now,verificationOrigin:f.env.WEB_ORIGIN,storage,fetchImpl});
  const bind=async c=>{await c.initialize();const pending=await c.beginBinding();await f.approve(pending.auth.deviceCode);now+=3000;const review=await c.pollBinding();await c.confirmIdentity(review.auth.ownerId);c.setEditor("123");};
  const input=()=>({requestId:randomUUID(),sourceText:"Synthetic mobile fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"});
- return {create,bind,input,calls,records,tick:ms=>now+=ms,lose:path=>{lose=path;},failWrites:()=>{failWrites=true;}};
+ return {create,bind,input,calls,records,fetchImpl,clock:()=>now,tick:ms=>now+=ms,lose:path=>{lose=path;},failWrites:()=>{failWrites=true;}};
 }
 test("local mobile client reopens after uncertain exchange with same server session",async()=>{
  const f=setup();try{
@@ -293,4 +294,47 @@ test("local web approval helper checks actual Worker identity and CSRF without w
   const b=await f.issue();await approval.approve(b.deviceCode);
   assert.equal((await f.exchange(b.deviceToken)).status,"approved");
  }finally{f.sql.close();}
+});
+
+test("GM adapter serializes same-origin operations and rejects outdated tab checkpoint",async()=>{
+ const f=setup();f.env.WEB_ORIGIN="http://127.0.0.1:5173";
+ try{
+  const m=mobileFixture(f),approval=localWebApproval(f);
+  const records=new Map();let holder=false,seq=0;
+  const gm={async getValue(k,d){return records.has(k)?records.get(k):d;},async setValue(k,v){records.set(k,v);}};
+  const locks={async request(name,options,fn){
+   assert.equal(name,"rh-ios-local-mvp-storage-v1");
+   assert.deepEqual(options,{mode:"exclusive",ifAvailable:true});
+   if(holder)return fn(null);
+   holder=true;try{return await fn({name});}finally{holder=false;}
+  }};
+  const make=()=>createLocalGmSession({gm,locks,fetchImpl:m.fetchImpl,clock:m.clock,randomUUID:()=>{seq++;return randomUUID();}});
+  const first=await make();await first.initialize();
+  const second=await make();await second.initialize();
+  assert.equal(seq,1);
+  const pending=await first.beginBinding();
+  await assert.rejects(second.beginBinding(),{code:"STORAGE_RECOVERY_REQUIRED"});
+  assert.equal(second.view().blocked,true);
+  assert.equal(m.calls.filter(c=>c.path==="/v1/ios/device-code").length,1);
+  await approval.approve(pending.auth.deviceCode);m.tick(3000);
+  const review=await first.pollBinding();await first.confirmIdentity(review.auth.ownerId);first.setEditor("123");
+  const third=await make();await third.initialize();await third.confirmIdentity("test-user");third.setEditor("123");
+  // Confirming identical identity preserves identical checkpoint.
+  const input=m.input();
+  const both=await Promise.allSettled([first.generate(input),third.generate(m.input())]);
+  assert.equal(both.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(both.filter(x=>x.status==="rejected"&&x.reason.code==="BUSY").length,1);
+  assert.equal(m.calls.filter(c=>c.path==="/v1/ios/ai/generate").length,1);
+  assert.equal(m.calls.filter(c=>c.path.endsWith("/delivered")).length,1);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+  let chosen=0;await first.useCandidate(()=>{chosen++;});assert.equal(chosen,1);
+  await third.logout();
+  await assert.rejects(first.useCandidate(()=>{chosen++;}),{code:"STORAGE_RECOVERY_REQUIRED"});
+  assert.equal(chosen,1);assert.equal(first.view().result,null);
+ }finally{f.sql.close();}
+});
+test("GM adapter refuses missing Web Locks rather than unsafe fallback",async()=>{
+ let reads=0;const gm={async getValue(){reads++;},async setValue(){throw Error("unexpected write");}};
+ await assert.rejects(createLocalGmSession({gm,fetchImpl:async()=>{throw Error("unexpected fetch");},randomUUID}),{code:"STORAGE_RECOVERY_REQUIRED"});
+ assert.equal(reads,0);
 });

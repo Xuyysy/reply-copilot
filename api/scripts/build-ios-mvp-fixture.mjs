@@ -20,7 +20,7 @@ export function buildLocalMvpFixture(){
   'if(window.top!==window||actual.origin!=="http://127.0.0.1:18765"||!/^\\/rh-mvp\\/[0-9a-f]{32}\\/reply$/.test(actual.pathname)||actual.search||actual.hash)return;\n'+
   'const globalThis=Object.create(null);\nconst location=Object.freeze({href:"https://x.com/home",hostname:"x.com"});\n'+bundled);
  body=replace(body,'const localMvp=null;',
-  'const localMvp=await RhLocalMvp.createLocalGmSession({gm:GM,fetchImpl:fetch.bind(window),randomUUID:()=>crypto.randomUUID()});');
+  'const localMvp=await RhLocalMvp.createLocalGmSession({gm:GM,fetchImpl:fetch.bind(window),randomUUID:()=>crypto.randomUUID(),locks:navigator.locks});');
  return meta+body;
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){

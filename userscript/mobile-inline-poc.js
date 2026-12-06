@@ -76,7 +76,7 @@ function renderMvp(s){
 }
 function mvpLabel(s){
  const v=localMvp.view(),a=v.auth;
- if(v.blocked)return '本地测试：存储异常，停止操作';
+ if(v.blocked)return '本地测试：会话已变化或存储异常，请重新打开页面';
  if(v.recoveryRequired)return '本地测试：请先恢复上一条结算';
  if(a.status==='identity-review')return '本地测试：请确认账号身份';
  if(a.status==='pending')return '本地测试：完成网页授权后检查';
@@ -93,11 +93,17 @@ function startMvp(s){
 }
 async function mvpAction(s,action,key){
  if(action==='style'||action==='copy'){
-  render(s);
-  if(!s.result)return;
-  if(action==='style'){apply(s,key,true);return;}
-  // Copy is handled by the common read-only clipboard path.
-  return copyCandidate(s);
+  if(s.busy||!s.result)return;
+  try{
+   await localMvp.useCandidate(async result=>{
+    if(active!==s)return;
+    s.result={defaultStyle:result.defaultStyle,replies:Object.fromEntries(styles.map(([k])=>[k,'[TEST DRAFT — DO NOT SEND] '+result.replies[k]]))};
+    if(action==='style'){apply(s,key,true);return;}
+    await copyCandidate(s);
+   });
+   if(active===s)render(s);
+  }catch(error){if(active===s)state(s,'error',error?.code==='BUSY'?'本地测试：另一标签页正在处理，请稍后再试':mvpLabel(s));}
+  return;
  }
  if(!s.mReady||s.busy||!s.mControls?.[action]||s.mControls[action].hidden||s.mControls[action].disabled)return;
  if(action==='generate'&&(s.touched||!current(s)))return;
@@ -126,7 +132,7 @@ async function mvpAction(s,action,key){
   }else state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));
  }catch(error){
   if(active!==s)return;s.busy=false;
-  state(s,'error',error?.code==='POLL_TOO_EARLY'?'本地测试：请稍后再次检查授权':mvpLabel(s));
+  state(s,'error',error?.code==='POLL_TOO_EARLY'?'本地测试：请稍后再次检查授权':error?.code==='BUSY'?'本地测试：另一标签页正在处理，请稍后再试':mvpLabel(s));
  }
 }
 function mock(s){const zh=/\p{Script=Han}/u.test(s.post.sourceText)&&!/[\u3040-\u30ff]/.test(s.post.sourceText);const prefix=zh?'【测试草稿，请勿发送】':'[TEST DRAFT — DO NOT SEND] ';const first=zh?['这是一条自然风格模拟回复。','模拟幽默回复，认真测试中。','这是一条深度风格模拟回复。']:['Natural reply for local testing.','A tiny mock joke for testing.','A thoughtful mock reply for testing.'];const texts=(++s.generationCount%2===1)?first:first.map(t=>t+(zh?'（再次模拟）':' (second mock)'));return {defaultStyle:'natural',replies:Object.fromEntries(styles.map(([k],i)=>[k,prefix+texts[i]]))};}
