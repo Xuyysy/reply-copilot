@@ -83,3 +83,19 @@ test("small positive server skew clamps expiry without accepting expired or over
   assert.throws(()=>c.acceptCode(p.op,{...response,expiresAt:new Date(Date.parse(response.expiresAt)+delta).toISOString()}),{code:"INVALID_EXPIRY"});
  }
 });
+
+test("reopening valid expired pending checkpoint permits explicit new binding but no exchange",()=>{
+ let now=1700000000000;
+ const make=()=>new OfflineDeviceAuthorization({deviceId:DEVICE,clock:()=>now,recoverableExchange:true});
+ const first=make(),req=first.begin();
+ first.acceptCode(req.op,{deviceCode:CODE,deviceToken:DEV_TOKEN,verificationUrl:"https://fixture.invalid/account?device_code="+CODE,expiresAt:new Date(now+600000).toISOString(),intervalSeconds:3});
+ const record=first.checkpoint();now+=600000;
+ const next=make();
+ assert.equal(next.restore(record),null);
+ assert.equal(next.view().status,"expired");
+ assert.equal(next.checkpoint(),null);
+ assert.throws(()=>next.retryExchange(),{code:"RECOVERY_REQUIRED"});
+ assert.equal(next.begin().path,"/v1/extension/device-code");
+ const corrupted=make();
+ assert.throws(()=>corrupted.restore({...record,token:"bad"}),{code:"INVALID_CHECKPOINT"});
+});

@@ -95,9 +95,13 @@ export class OfflineDeviceAuthorization {
     if(record.kind==="pending"){
       if(!CODE.test(record.code||"")||!TOKEN.test(record.token||"")||
         record.url!==this.#site+"/account?device_code="+record.code||
-        !Number.isFinite(record.expiresAt)||record.expiresAt<=now||record.expiresAt-now>600000||
+        !Number.isFinite(record.expiresAt)||record.expiresAt<=0||record.expiresAt-now>600000||
         !Number.isInteger(record.interval)||record.interval<3000||record.interval>60000||
         !Number.isFinite(record.next)||record.next>now+60000)throw fail("INVALID_CHECKPOINT");
+      // An expired, structurally valid pending code is no longer usable.
+      // Match the existing in-memory expiry transition; do not restore a
+      // session or assume any earlier uncertain exchange was revoked.
+      if(record.expiresAt<=now){this.#status="expired";return null;}
       this.#pending={code:record.code,token:record.token,expiresAt:record.expiresAt,interval:record.interval,url:record.url};
       this.#next=Math.max(now,record.next);this.#status="exchange-outcome-unknown";return null;
     }

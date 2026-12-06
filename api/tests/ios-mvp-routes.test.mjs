@@ -338,3 +338,22 @@ test("GM adapter refuses missing Web Locks rather than unsafe fallback",async()=
  await assert.rejects(createLocalGmSession({gm,fetchImpl:async()=>{throw Error("unexpected fetch");},randomUUID}),{code:"STORAGE_RECOVERY_REQUIRED"});
  assert.equal(reads,0);
 });
+
+test("expired pending authorization survives reopening without blocking explicit fresh binding",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),first=m.create();await first.initialize();
+  await first.beginBinding();
+  // Model a stored code whose local deadline elapsed before reopening.
+  // Do not advance only the client clock relative to the real Worker clock.
+  const record=JSON.parse(m.records.get("rh-ios-fixture-v1"));
+  record.auth.expiresAt=m.clock()-1;
+  m.records.set("rh-ios-fixture-v1",JSON.stringify(record));
+  const second=m.create(),expired=await second.initialize();
+  assert.equal(expired.auth.status,"expired");assert.equal(expired.blocked,false);
+  assert.equal(JSON.parse(m.records.get("rh-ios-fixture-v1")).auth,null);
+  assert.equal(m.calls.filter(c=>c.path==="/v1/ios/exchange").length,0);
+  const pending=await second.beginBinding();assert.equal(pending.auth.status,"pending");
+  assert.equal(m.calls.filter(c=>c.path==="/v1/ios/device-code").length,2);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM sessions WHERE kind='extension'").get().n,0);
+ }finally{f.sql.close();}
+});

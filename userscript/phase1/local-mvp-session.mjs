@@ -60,8 +60,15 @@ export class LocalMvpSession {
      if(r?.version!==1||r.deviceId!==this.#device)throw fail("INVALID_CHECKPOINT");
      if(r.journal!==null&&(!r.journal||!UUID.test(r.journal.requestId||"")||typeof r.journal.ownerId!=="string"||!r.journal.ownerId))throw fail("INVALID_CHECKPOINT");
      this.#record=r.auth;this.#journal=r.journal;
-     if(r.auth)await this.#client.restoreAuth(r.auth);
      if(this.#journal&&(!r.auth||r.auth.kind!=="session"||r.auth.ownerId!==this.#journal.ownerId))throw fail("INVALID_CHECKPOINT");
+     if(r.auth){
+      await this.#client.restoreAuth(r.auth);
+      // Only expired pending authorization with no journal can be cleared.
+      // Never discard a confirmed session or unsettled generation here.
+      if(r.auth.kind==="pending"&&this.#client.view().auth.status==="expired"){
+       this.#record=null;await this.#write();
+      }
+     }
     }
     this.#loaded=true;
    }catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
@@ -84,6 +91,9 @@ export class LocalMvpSession {
     // Until explicit identity confirmation, keep the pending credential for
     // safe same-secret exchange recovery after process loss.
     if(checkpoint){this.#record=checkpoint;await this.#write();}
+    else if(this.#client.view().auth.status==="expired"){
+     this.#record=null;await this.#write();
+    }
    }
   });
  }
