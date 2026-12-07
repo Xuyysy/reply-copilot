@@ -1,18 +1,21 @@
 // Single-writer local fixture session. Storage must be injected by the trusted
 // isolated harness; this module never uses page storage or writes to DOM.
-// Do not ship or use with live accounts. The GM adapter requires same-origin Web Locks.
+// Local or explicitly selected Staging candidate; no Production profile.
+// The GM adapter requires same-origin Web Locks.
 import {OfflineMvpClient} from "./offline-mvp-client.mjs";
-import {createLocalIosTransport} from "./local-ios-transport.mjs";
+import {createLocalIosTransport,createStagingIosTransport,IOS_STAGING_WEB} from "./local-ios-transport.mjs";
 const fail=code=>Object.assign(new Error(code),{code});
 const KEY="rh-ios-fixture-v1";
+export const STAGING_KEY="rh-ios-staging-v1";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const terminal=new Set(["confirmed","released","delivered-without-result"]);
 export class LocalMvpSession {
- #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;#editorEpoch=0;#snapshot=null;
- constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",storage,fetchImpl}){
+ #client;#send;#storage;#device;#busy=false;#loaded=false;#blocked=false;#record=null;#journal=null;#editorEpoch=0;#snapshot=null;#key;
+ constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",storage,fetchImpl,profile="local"}){
   if(!UUID.test(deviceId||"")||typeof storage?.get!=="function"||typeof storage?.set!=="function")throw fail("INVALID_FIXTURE_STORAGE");
-  this.#device=deviceId;this.#storage=storage;
-  this.#send=createLocalIosTransport({fetchImpl});
+  if(!["local","staging"].includes(profile)||(profile==="staging"?verificationOrigin!==IOS_STAGING_WEB:verificationOrigin===IOS_STAGING_WEB))throw fail("INVALID_FIXTURE_ORIGIN");
+  this.#device=deviceId;this.#storage=storage;this.#key=profile==="staging"?STAGING_KEY:KEY;
+  this.#send=profile==="staging"?createStagingIosTransport({fetchImpl}):createLocalIosTransport({fetchImpl});
   this.#client=new OfflineMvpClient({deviceId,clock,verificationOrigin,recoverableExchange:true,sendFixture:this.#send});
  }
  view(){
@@ -29,7 +32,7 @@ export class LocalMvpSession {
     const work=async()=>{
      if(!initial){
       let raw;
-      try{raw=(await this.#storage.get(KEY))??null;}
+      try{raw=(await this.#storage.get(this.#key))??null;}
       catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
       if(raw!==this.#snapshot){this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
      }
@@ -43,7 +46,7 @@ export class LocalMvpSession {
  async #write(){
   try{
    const raw=JSON.stringify({version:1,deviceId:this.#device,auth:this.#record,journal:this.#journal});
-   await this.#storage.set(KEY,raw);
+   await this.#storage.set(this.#key,raw);
    this.#snapshot=raw;
   }
   catch{this.#blocked=true;throw fail("STORAGE_RECOVERY_REQUIRED");}
@@ -52,7 +55,7 @@ export class LocalMvpSession {
   return this.#exclusive(async()=>{
    if(this.#loaded)throw fail("ALREADY_INITIALIZED");
    try{
-    const raw=(await this.#storage.get(KEY))??null;
+    const raw=(await this.#storage.get(this.#key))??null;
     this.#snapshot=raw;
     if(raw!==null&&raw!==undefined){
      if(typeof raw!=="string"||raw.length>8192)throw fail("INVALID_CHECKPOINT");

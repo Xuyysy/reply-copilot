@@ -1,6 +1,8 @@
-// Development-only bridge for the isolated iOS fixture. No deployed host,
-// arbitrary URL, cookie credentials or redirect fallback is supported.
+// Fixed-environment iOS transport; never accepts an arbitrary URL or follows
+// redirects. Local and Staging constructors have separate exact destinations.
 const BASE="http://127.0.0.1:8787";
+export const IOS_STAGING_API="https://api-staging.x-reply-helper.top";
+export const IOS_STAGING_WEB="https://staging.x-reply-helper.top";
 const UUID="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ID=new RegExp("^"+UUID+"$","i"),TOKEN=/^[a-f0-9]{64}$/;
 const routes=new Map([
@@ -44,8 +46,17 @@ async function readJson(res){
 }
 export function createLocalIosTransport({origin=BASE,fetchImpl=globalThis.fetch}={}){
  if(origin!==BASE||typeof fetchImpl!=="function")throw fail("INVALID_FIXTURE_ORIGIN");
+ return createTransport(BASE,fetchImpl,15000);
+}
+export function createStagingIosTransport({origin=IOS_STAGING_API,fetchImpl}={}){
+ if(origin!==IOS_STAGING_API||typeof fetchImpl!=="function")throw fail("INVALID_STAGING_ORIGIN");
+ // Model administration permits a 60s provider deadline. Allow bounded
+ // overhead for admission, validation and settlement, but not unlimited I/O.
+ return createTransport(IOS_STAGING_API,fetchImpl,75000);
+}
+function createTransport(base,fetchImpl,generateTimeout){
  return async command=>{
-  const [,path,authenticated]=route(command),url=BASE+path;
+  const [,path,authenticated]=route(command),url=base+path;
   const headers=new Headers({Accept:"application/json"});
   if(authenticated)headers.set("Authorization","Bearer "+command.bearer);
   if(command.idempotencyKey)headers.set("Idempotency-Key",command.idempotencyKey);
@@ -57,7 +68,7 @@ export function createLocalIosTransport({origin=BASE,fetchImpl=globalThis.fetch}
   }
   try{
    const response=await fetchImpl(url,{method:command.method,headers,body,mode:"cors",credentials:"omit",redirect:"error",
-     referrerPolicy:"no-referrer",cache:"no-store",signal:AbortSignal.timeout(15000)});
+     referrerPolicy:"no-referrer",cache:"no-store",signal:AbortSignal.timeout(path==="/v1/ios/ai/generate"?generateTimeout:15000)});
    if(response.status!==200||response.redirected||response.url!==url)throw fail("TRANSPORT_UNCERTAIN");
    return await readJson(response);
   }catch{throw fail("TRANSPORT_UNCERTAIN");}

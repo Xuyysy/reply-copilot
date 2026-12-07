@@ -5,6 +5,8 @@ export interface Env {
   API_ORIGIN: string;
   EXTENSION_ORIGIN?: string;
   IOS_MVP_ENABLED?: string;
+  /** Disabled by default; Staging activation is a separate release decision. */
+  IOS_STAGING_ENABLED?: string;
   SITE_DAILY_CAP?: string;
   AUTH_HASH_SECRET?: string;
   DEEPSEEK_API_KEY?: string;

@@ -5,7 +5,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE=/^[A-F0-9]{8}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
 const fail=code=>Object.assign(new Error(code),{code});
-const fixtureSites=new Set(["https://fixture.invalid","https://staging.example.test","http://127.0.0.1:5173"]);
+import {IOS_STAGING_WEB} from "./local-ios-transport.mjs";
+const fixtureSites=new Set(["https://fixture.invalid","https://staging.example.test","http://127.0.0.1:5173",IOS_STAGING_WEB]);
 // Allow small positive server clock skew, but never extend the local maximum
 // lifetime or accept an expired response. The server remains authoritative.
 const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max+5000)throw fail("INVALID_EXPIRY");return Math.min(ms,now+max);};

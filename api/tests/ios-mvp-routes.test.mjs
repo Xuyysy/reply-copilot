@@ -5,10 +5,13 @@ import {localWebApproval} from "./helpers/ios-local-approval.mjs";
 import {createServer} from "node:http";
 import {withMomentumBrowser} from "../../tests/helpers/momentum-browser.js";
 import {buildLocalMvpFixture} from "../scripts/build-ios-mvp-fixture.mjs";
-import { fixture, worker } from "./helpers/payment-v2.mjs";
+import { fixture, worker, withProvider } from "./helpers/payment-v2.mjs";
 import {LocalMvpSession} from "../../userscript/phase1/local-mvp-session.mjs";
-import {createLocalGmSession} from "../../userscript/phase1/local-gm-session.mjs";
-import {createLocalIosTransport} from "../../userscript/phase1/local-ios-transport.mjs";
+import {createLocalGmSession,createStagingGmSession} from "../../userscript/phase1/local-gm-session.mjs";
+import {createLocalIosTransport,createStagingIosTransport,IOS_STAGING_API,IOS_STAGING_WEB} from "../../userscript/phase1/local-ios-transport.mjs";
+import {buildStagingIosCandidate} from "../scripts/build-ios-staging-candidate.mjs";
+import {Script,runInNewContext} from "node:vm";
+import {readFileSync} from "node:fs";
 
 function setup(){
  const f=fixture();Object.assign(f.env,{ENVIRONMENT:"development",API_ORIGIN:"http://127.0.0.1:8787",IOS_MVP_ENABLED:"1",AI_MODE:"mock"});
@@ -19,7 +22,7 @@ function setup(){
  const call=(path,{method="POST",body={},headers={},origin="https://x.com"}={})=>worker.fetch(new Request(f.env.API_ORIGIN+path,{method,headers:{Origin:origin,"Content-Type":"application/json",...headers},...(["GET","OPTIONS"].includes(method)?{}:{body:JSON.stringify(body)})}),f.env);
  const json=async(r,status=200)=>{const b=await r.json();assert.equal(r.status,status,JSON.stringify(b));return b;};
  const issue=async()=>json(await call("/v1/ios/device-code",{body:{deviceId:randomUUID()}}));
- const approve=async code=>{const r=await f.call("/v1/extension/approve",{body:{deviceCode:code}});assert.equal(r.status,200,JSON.stringify(r.body));};
+ const approve=async code=>{const r=await f.call("/v1/extension/approve",{body:{deviceCode:code},headers:{Origin:f.env.WEB_ORIGIN}});assert.equal(r.status,200,JSON.stringify(r.body));};
  const exchange=async deviceToken=>json(await call("/v1/ios/exchange",{body:{deviceToken}}));
  const link=async()=>{const b=await issue();await approve(b.deviceCode);return exchange(b.deviceToken);};
  return {...f,call,json,issue,approve,exchange,link};
@@ -390,4 +393,128 @@ test("ready lost-response journal preserves reservation until expiry and then sa
   assert.equal(balance().free_generation_reserved,0);
   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
  }finally{f.sql.close();}
+});
+
+function stagingSetup(){
+ const f=setup();
+ Object.assign(f.env,{ENVIRONMENT:"staging",API_ORIGIN:IOS_STAGING_API,WEB_ORIGIN:IOS_STAGING_WEB,IOS_MVP_ENABLED:"0",IOS_STAGING_ENABLED:"1",AI_MODE:"mock",PAYMENTS_ENABLED:"0",XIAODOU_WEBHOOKS_ENABLED:"0"});
+ return f;
+}
+test("Staging iOS is separately opt-in, exact HTTPS X origin only; Production never enabled",async()=>{
+ const f=stagingSetup();
+ try{
+  const opts={method:"GET"};
+  const disabled=async()=>assert.equal((await f.call("/v1/ios/me",opts)).status,404);
+  f.env.IOS_STAGING_ENABLED=undefined;await disabled();
+  f.env.IOS_STAGING_ENABLED="0";await disabled();
+  f.env.IOS_STAGING_ENABLED="1";
+  assert.equal((await f.call("/v1/ios/me",opts)).status,401);
+  const pre=await f.call("/v1/ios/ai/generate",{method:"OPTIONS",headers:{"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization, content-type, idempotency-key"}});
+  assert.equal(pre.status,204);assert.equal(pre.headers.get("Access-Control-Allow-Origin"),"https://x.com");assert.equal(pre.headers.get("Access-Control-Allow-Credentials"),null);
+  for(const origin of ["https://twitter.com","https://www.x.com","https://evil.invalid","http://127.0.0.1:18765","null",""]){
+   const res=await f.call("/v1/ios/me",{...opts,origin});assert.equal(res.status,403);assert.equal(res.headers.get("Access-Control-Allow-Origin"),null);
+  }
+  assert.equal((await f.call("/v1/ios/me",{...opts,headers:{Cookie:"rc_session="+"b".repeat(64)}})).status,403);
+  assert.equal((await f.call("/v1/ios/device-code",{headers:{Authorization:"Bearer "+"a".repeat(64)},body:{deviceId:randomUUID()}})).status,403);
+  assert.equal((await f.call("/v1/ios/admin/users",opts)).status,404);
+  assert.equal((await f.call("/v1/ios/me?extra=1",opts)).status,404);
+  assert.equal((await f.call("/v1/ios/me",{method:"OPTIONS",headers:{"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"x-csrf-token"}})).status,403);
+  f.env.AI_MODE="production";assert.equal((await f.call("/v1/ios/me",opts)).status,401); // authentication only; no model call
+  f.env.AI_MODE="invalid";await disabled();f.env.AI_MODE="mock";
+  f.env.WEB_ORIGIN="https://app.x-reply-helper.top";await disabled();f.env.WEB_ORIGIN=IOS_STAGING_WEB;
+  f.env.API_ORIGIN="https://api.x-reply-helper.top";await disabled();f.env.API_ORIGIN=IOS_STAGING_API;
+  const foreign=await worker.fetch(new Request("https://api.x-reply-helper.top/v1/ios/me",{headers:{Origin:"https://x.com"}}),f.env);assert.equal(foreign.status,404);
+  f.env.ENVIRONMENT="production";await disabled();
+  f.env.ENVIRONMENT="development";f.env.API_ORIGIN="http://127.0.0.1:8787";await disabled();
+  const config=JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
+  assert.equal(config.env.staging.vars.API_ORIGIN,IOS_STAGING_API);assert.equal(config.env.staging.vars.WEB_ORIGIN,IOS_STAGING_WEB);
+  assert.notEqual(config.env.staging.vars.IOS_STAGING_ENABLED,"1");
+  assert.notEqual(config.env.production.vars.IOS_STAGING_ENABLED,"1");
+ }finally{f.sql.close();}
+});
+
+test("Staging transport and GM profile use actual Worker with mock AI, isolated namespace and no external I/O",async()=>{
+ const f=stagingSetup();
+ try{
+  await withProvider(()=>{throw Error("External fetch prohibited in Staging fixture");},async external=>{
+   const records=new Map(),requests=[],locksUsed=[];
+   const gm={async getValue(k,d){return records.has(k)?records.get(k):d;},async setValue(k,v){records.set(k,v);}};
+   const locks={async request(name,opts,fn){locksUsed.push(name);assert.deepEqual(opts,{mode:"exclusive",ifAvailable:true});return fn({name});}};
+   let now=Date.now();
+   const fetchImpl=async(url,init)=>{
+    assert.equal(new URL(url).origin,IOS_STAGING_API);
+    assert.equal(init.credentials,"omit");assert.equal(init.redirect,"error");assert.equal(init.referrerPolicy,"no-referrer");
+    assert.equal(init.headers.has("Origin"),false);assert.equal(init.headers.has("Cookie"),false);
+    const headers=new Headers(init.headers);headers.set("Origin","https://x.com");
+    // Construct Request only. Never call fetch against the Staging address.
+    const res=await worker.fetch(new Request(url,{method:init.method,headers,...(init.body===undefined?{}:{body:init.body})}),f.env);
+    requests.push({method:init.method,path:new URL(url).pathname,status:res.status});
+    Object.defineProperty(res,"url",{value:url});return res;
+   };
+   const opts={gm,locks,clock:()=>now,randomUUID,fetchImpl};
+   const local=await createLocalGmSession({...opts,fetchImpl:()=>{throw Error("Local fetch must not run");}});
+   await local.initialize();
+   const localDevice=records.get("rh-ios-fixture-device-v1");
+   const c=await createStagingGmSession(opts);await c.initialize();
+   assert.notEqual(records.get("rh-ios-staging-device-v1"),localDevice);
+   assert.equal(requests.length,0);
+   const pending=await c.beginBinding();
+   assert.equal(pending.auth.verificationUrl,IOS_STAGING_WEB+"/account?device_code="+pending.auth.deviceCode);
+   await f.approve(pending.auth.deviceCode);now+=3000;
+   const review=await c.pollBinding();assert.equal(review.auth.ownerId,"test-user");
+   await c.confirmIdentity("test-user");c.setEditor("123");
+   const input={requestId:randomUUID(),sourceText:"Synthetic staging fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"};
+   const v=await c.generate(input);
+   assert.equal(v.result.replyEligible,true);assert.equal(Object.keys(v.result.result.replies).length,3);
+   assert.equal(v.recoveryRequired,false);
+   let chosen=0;await c.useCandidate(()=>{chosen++;});assert.equal(chosen,1);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+   assert.equal(requests.filter(x=>x.path==="/v1/ios/ai/generate").length,1);
+   assert.equal(requests.filter(x=>x.path.endsWith("/delivered")).length,1);
+   const next=await createStagingGmSession(opts);assert.equal((await next.initialize()).auth.status,"identity-review");
+   await next.confirmIdentity("test-user");assert.equal(next.view().result,null);
+   await next.logout();
+   assert.equal(records.get("rh-ios-fixture-device-v1"),localDevice);
+   assert.equal(records.has("rh-ios-fixture-v1"),false);
+   assert.ok(locksUsed.includes("rh-ios-local-mvp-storage-v1"));
+   assert.ok(locksUsed.includes("rh-ios-staging-storage-v1"));
+   assert.equal(external.length,0);
+  });
+ }finally{f.sql.close();}
+});
+
+test("Staging transport rejects arbitrary hosts and redirects without widening local transport",async()=>{
+ let calls=0;
+ const fake=async(url,init)=>{calls++;assert.equal(url,IOS_STAGING_API+"/v1/ios/me");assert.equal(init.redirect,"error");const r=new Response(JSON.stringify({ok:true}),{headers:{"Content-Type":"application/json"}});Object.defineProperty(r,"url",{value:IOS_STAGING_API+"/unexpected"});return r;};
+ for(const origin of ["https://api.x-reply-helper.top","http://127.0.0.1:8787",IOS_STAGING_API+"/","https://evil.invalid"]){
+  assert.throws(()=>createStagingIosTransport({origin,fetchImpl:fake}),{code:"INVALID_STAGING_ORIGIN"});
+ }
+ assert.throws(()=>createLocalIosTransport({origin:IOS_STAGING_API,fetchImpl:fake}),{code:"INVALID_FIXTURE_ORIGIN"});
+ assert.throws(()=>createStagingIosTransport(),{code:"INVALID_STAGING_ORIGIN"});
+ const send=createStagingIosTransport({fetchImpl:fake});
+ await assert.rejects(send({method:"GET",path:"/v1/me?x=1",bearer:"a".repeat(64)}),{code:"INVALID_DESCRIPTOR"});
+ assert.equal(calls,0);
+ await assert.rejects(send({method:"GET",path:"/v1/me",bearer:"a".repeat(64)}),{code:"TRANSPORT_UNCERTAIN"});
+ assert.equal(calls,1);
+});
+
+test("Staging acceptance bundle is separate, syntactically valid and inert outside exact top-level X",async()=>{
+ const code=buildStagingIosCandidate();
+ const meta=code.split("// ==/UserScript==")[0];
+ assert.match(meta,/STAGING ACCEPTANCE ONLY/);
+ assert.deepEqual(meta.match(/\/\/ @match .+/g),["// @match https://x.com/*"]);
+ assert.match(meta,/\/\/ @inject-into content/);
+ assert.match(meta,/\/\/ @grant GM.getValue/);
+ assert.match(meta,/\/\/ @grant GM.setValue/);
+ assert.match(meta,/\/\/ @noframes/);
+ assert.match(code,/\[TEST DRAFT — DO NOT SEND\]/);
+ assert.match(code,/RhStagingMvp\.createStagingGmSession/);
+ assert.doesNotMatch(code,/const location=Object.freeze/);
+ new Script(code);
+ for(const [origin,frame] of [["https://twitter.com",false],["http://127.0.0.1:18765",false],["https://x.com",true]]){
+  const window={location:{origin}};window.top=frame?{}:window;
+  // No GM, fetch, DOM or navigation available: wrong target must return
+  // before accessing any of them.
+  await runInNewContext(code,{window});
+ }
 });

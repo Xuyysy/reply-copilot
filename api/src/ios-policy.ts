@@ -1,9 +1,15 @@
 import type { Env } from "./types";
 import { ApiFailure } from "./types";
 
-// Development-only explicit opt-in. A public page origin is not identity.
-const ORIGINS=new Set(["https://x.com","http://127.0.0.1:18765"]);
-const allowedOrigin=(request:Request)=>ORIGINS.has(request.headers.get("Origin")||"");
+// Separate opt-ins. A public page origin is not identity.
+// Staging addresses must agree with the existing named Wrangler environment;
+// do not activate the flag in any deployment configuration here.
+const STAGING_API="https://api-staging.x-reply-helper.top";
+const STAGING_WEB="https://staging.x-reply-helper.top";
+const LOCAL_ORIGINS=new Set(["https://x.com","http://127.0.0.1:18765"]);
+const allowedOrigin=(request:Request,env:Env)=>env.ENVIRONMENT==="staging"
+  ?request.headers.get("Origin")==="https://x.com"
+  :LOCAL_ORIGINS.has(request.headers.get("Origin")||"");
 const UUID="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const routes: Record<string,{method:string;action:string}> = {
   "/v1/ios/device-code":{method:"POST",action:"issue"},
@@ -32,11 +38,16 @@ export function iosRoute(request:Request,method=request.method):{action:string;i
 }
 function enabled(env:Env,request:Request):boolean{
   const u=new URL(request.url);
+  if(env.ENVIRONMENT==="staging"){
+    return env.IOS_STAGING_ENABLED==="1"&&env.API_ORIGIN===STAGING_API&&
+      env.WEB_ORIGIN===STAGING_WEB&&u.origin===STAGING_API&&
+      (env.AI_MODE==="production"||env.AI_MODE==="mock");
+  }
   return env.IOS_MVP_ENABLED==="1"&&env.ENVIRONMENT==="development"&&env.AI_MODE==="mock"&&
     (u.hostname==="127.0.0.1"||u.hostname==="localhost")&&u.origin===env.API_ORIGIN;
 }
 export function iosCors(request:Request,env:Env):Record<string,string>{
-  if(enabled(env,request)&&allowedOrigin(request)&&iosRoute(request)){
+  if(enabled(env,request)&&allowedOrigin(request,env)&&iosRoute(request)){
     return {"Access-Control-Allow-Origin":request.headers.get("Origin")!,"Vary":"Origin"};
   }
   return {};
@@ -45,7 +56,7 @@ export function requireIosRequest(request:Request,env:Env,action?:string){
   if(!enabled(env,request))throw new ApiFailure(404,"NOT_FOUND","接口不存在。");
   const route=iosRoute(request);
   if(!route||action&&route.action!==action)throw new ApiFailure(404,"NOT_FOUND","接口不存在。");
-  if(!allowedOrigin(request)||request.headers.has("Cookie"))
+  if(!allowedOrigin(request,env)||request.headers.has("Cookie"))
     throw new ApiFailure(403,"ORIGIN_DENIED","请求来源无效。");
   if((route.action==="issue"||route.action==="exchange")&&request.headers.has("Authorization"))
     throw new ApiFailure(403,"AUTH_DENIED","请求凭据无效。");
@@ -56,7 +67,7 @@ export function iosOptions(request:Request,env:Env):Response{
   const route=iosRoute(request,method);
   const headers=(request.headers.get("Access-Control-Request-Headers")||"").split(",").map(h=>h.trim().toLowerCase()).filter(Boolean);
   const allowed=new Set(["content-type","authorization","idempotency-key"]);
-  if(!enabled(env,request)||!route||!allowedOrigin(request)||request.headers.has("Cookie")||
+  if(!enabled(env,request)||!route||!allowedOrigin(request,env)||request.headers.has("Cookie")||
     !headers.every(h=>allowed.has(h)))return new Response(null,{status:403});
   return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":request.headers.get("Origin")!,"Access-Control-Allow-Methods":method,
     "Access-Control-Allow-Headers":"Content-Type, Authorization, Idempotency-Key","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers","Cache-Control":"no-store"}});
