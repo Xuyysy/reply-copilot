@@ -531,8 +531,12 @@ test("expired confirmed session can rebind explicitly only when no unsettled jou
   const m=mobileFixture(f),first=m.create();await m.bind(first);
   const key="rh-ios-fixture-v1";
   const checkpoint=JSON.parse(m.records.get(key));
-  checkpoint.auth.expiresAt=m.clock()-1;
-  f.sql.prepare("UPDATE sessions SET expires_at=? WHERE kind='extension'").run(Date.now()-1000);
+  // Age the isolated fixture's entire session lifetime, not just its end:
+  // the schema requires expires_at > created_at even for expired rows.
+  const expiredAt=Math.min(m.clock(),Date.now())-1000;
+  checkpoint.auth.expiresAt=expiredAt;
+  const aged=f.sql.prepare("UPDATE sessions SET created_at=?,expires_at=? WHERE kind='extension'").run(expiredAt-86400000,expiredAt);
+  assert.equal(Number(aged.changes),1);
   const baseline=m.calls.length;
   const uncertain={...checkpoint,journal:{ownerId:checkpoint.auth.ownerId,requestId:randomUUID()}};
   const raw=JSON.stringify(uncertain);m.records.set(key,raw);
