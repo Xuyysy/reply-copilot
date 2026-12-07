@@ -54,7 +54,11 @@ test("iOS approved exchange is recoverable once and isolated from legacy credent
   assert.deepEqual(await f.exchange(b.deviceToken),s);
   assert.equal(f.sql.prepare("SELECT count(*) n FROM sessions WHERE kind='extension'").get().n,1);
   const headers={Authorization:"Bearer "+s.accessToken};
-  const me=await f.json(await f.call("/v1/ios/me",{method:"GET",headers}));assert.equal(me.user.userId,"test-user");
+  const me=await f.json(await f.call("/v1/ios/me",{method:"GET",headers}));
+  assert.deepEqual(me.user,{userId:"test-user",status:"active",emailVerified:true,accountLabel:"v***@example.test"});
+  assert.ok(!JSON.stringify(me).includes("v2@example.test"));
+  const website=await f.json(await f.call("/v1/me",{method:"GET",headers:{Origin:f.env.WEB_ORIGIN,Cookie:"rc_session="+"b".repeat(64)}}));
+  assert.equal(website.user.email,"v2@example.test");
   assert.equal((await f.call("/v1/me",{method:"GET",headers})).status,401);
   const legacy=await f.json(await f.call("/v1/extension/device-code",{origin:f.env.EXTENSION_ORIGIN,body:{deviceId:randomUUID()}}));await f.approve(legacy.deviceCode);
   assert.equal((await f.call("/v1/ios/exchange",{body:{deviceToken:legacy.deviceToken}})).status,400);
@@ -462,6 +466,8 @@ test("Staging transport and GM profile use actual Worker with mock AI, isolated 
    assert.equal(pending.auth.verificationUrl,IOS_STAGING_WEB+"/account?device_code="+pending.auth.deviceCode);
    await f.approve(pending.auth.deviceCode);now+=3000;
    const review=await c.pollBinding();assert.equal(review.auth.ownerId,"test-user");
+   assert.equal(review.auth.accountLabel,"v***@example.test");
+   assert.ok(!JSON.stringify(review).includes("v2@example.test"));
    await c.confirmIdentity("test-user");c.setEditor("123");
    const input={requestId:randomUUID(),sourceText:"Synthetic staging fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"};
    const v=await c.generate(input);
@@ -517,4 +523,34 @@ test("Staging acceptance bundle is separate, syntactically valid and inert outsi
   // before accessing any of them.
   await runInNewContext(code,{window});
  }
+});
+
+test("expired confirmed session can rebind explicitly only when no unsettled journal exists",async()=>{
+ const f=setup();
+ try{
+  const m=mobileFixture(f),first=m.create();await m.bind(first);
+  const key="rh-ios-fixture-v1";
+  const checkpoint=JSON.parse(m.records.get(key));
+  checkpoint.auth.expiresAt=m.clock()-1;
+  f.sql.prepare("UPDATE sessions SET expires_at=? WHERE kind='extension'").run(Date.now()-1000);
+  const baseline=m.calls.length;
+  const uncertain={...checkpoint,journal:{ownerId:checkpoint.auth.ownerId,requestId:randomUUID()}};
+  const raw=JSON.stringify(uncertain);m.records.set(key,raw);
+  const protectedSession=m.create();
+  await assert.rejects(protectedSession.initialize(),{code:"STORAGE_RECOVERY_REQUIRED"});
+  assert.equal(protectedSession.view().blocked,true);
+  assert.equal(protectedSession.view().recoveryRequired,true);
+  assert.equal(m.records.get(key),raw);
+  assert.throws(()=>protectedSession.beginBinding(),{code:"STORAGE_RECOVERY_REQUIRED"});
+  assert.equal(m.calls.length,baseline);
+  // Independent synthetic scenario: a settled, expired checkpoint.
+  m.records.set(key,JSON.stringify(checkpoint));
+  const reopened=m.create();const expired=await reopened.initialize();
+  assert.equal(expired.auth.status,"expired");assert.equal(expired.blocked,false);
+  assert.equal(JSON.parse(m.records.get(key)).auth,null);
+  assert.equal(m.calls.length,baseline);
+  const next=await reopened.beginBinding();assert.equal(next.auth.status,"pending");
+  assert.equal(m.calls.length,baseline+1);
+  assert.equal(m.calls.at(-1).path,"/v1/ios/device-code");
+ }finally{f.sql.close();}
 });

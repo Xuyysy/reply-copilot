@@ -66,9 +66,11 @@ export class LocalMvpSession {
      if(this.#journal&&(!r.auth||r.auth.kind!=="session"||r.auth.ownerId!==this.#journal.ownerId))throw fail("INVALID_CHECKPOINT");
      if(r.auth){
       await this.#client.restoreAuth(r.auth);
-      // Only expired pending authorization with no journal can be cleared.
-      // Never discard a confirmed session or unsettled generation here.
-      if(r.auth.kind==="pending"&&this.#client.view().auth.status==="expired"){
+      // Expired, structurally valid credentials may be cleared only if
+      // no unsettled generation exists. Preserve the exact old record on
+      // recovery-required failure; never infer a debit/refund or revocation.
+      if(this.#client.view().auth.status==="expired"){
+       if(this.#journal)throw fail("RECOVERY_REQUIRED");
        this.#record=null;await this.#write();
       }
      }

@@ -11,7 +11,7 @@ const fixtureSites=new Set(["https://fixture.invalid","https://staging.example.t
 // lifetime or accept an expired response. The server remains authoritative.
 const expiry=(value,now,max)=>{const ms=typeof value==="string"?Date.parse(value):NaN;if(!Number.isFinite(ms)||ms<=now||ms-now>max+5000)throw fail("INVALID_EXPIRY");return Math.min(ms,now+max);};
 export class OfflineDeviceAuthorization {
-  #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;#site;#recoverable;#expectedOwner=null;
+  #device;#clock;#status="idle";#seq=0;#op=null;#pending=null;#session=null;#next=0;#identity=null;#site;#recoverable;#expectedOwner=null;#accountLabel=null;
   constructor({deviceId,clock=Date.now,verificationOrigin="https://fixture.invalid",recoverableExchange=false}){
     if(!UUID.test(deviceId||"")||typeof clock!=="function")throw fail("INVALID_DEVICE");
     if(!fixtureSites.has(verificationOrigin))throw fail("INVALID_FIXTURE_ORIGIN");
@@ -20,7 +20,7 @@ export class OfflineDeviceAuthorization {
   view(){
     return Object.freeze({status:this.#status,
       ...((this.#status==="pending"||(this.#recoverable&&this.#status==="exchange-outcome-unknown"))&&this.#pending?{deviceCode:this.#pending.code,verificationUrl:this.#pending.url,expiresAt:this.#pending.expiresAt,nextPollAt:this.#next}:{}),
-      ...(["identity-review","connected"].includes(this.#status)&&this.#identity?{ownerId:this.#identity}:{}),
+      ...(["identity-review","connected"].includes(this.#status)&&this.#identity?{ownerId:this.#identity,...(this.#accountLabel?{accountLabel:this.#accountLabel}:{})}:{}),
     });
   }
   #command(kind,method,path,body,bearer){
@@ -107,7 +107,10 @@ export class OfflineDeviceAuthorization {
       this.#next=Math.max(now,record.next);this.#status="exchange-outcome-unknown";return null;
     }
     if(record.kind!=="session"||!TOKEN.test(record.token||"")||typeof record.ownerId!=="string"||!record.ownerId||
-      !Number.isFinite(record.expiresAt)||record.expiresAt<=now||record.expiresAt-now>90*86400000)throw fail("INVALID_CHECKPOINT");
+      !Number.isFinite(record.expiresAt)||record.expiresAt<=0||record.expiresAt-now>90*86400000)throw fail("INVALID_CHECKPOINT");
+    // A valid but expired checkpoint is not corrupted storage. No identity
+    // request, token restoration or assertion of remote revocation.
+    if(record.expiresAt<=now){this.#status="expired";return null;}
     this.#session={token:record.token,expiresAt:record.expiresAt};this.#expectedOwner=record.ownerId;
     this.#status="verifying-identity";
     return this.#command("identity","GET","/v1/me",null,this.#session.token);
@@ -118,7 +121,10 @@ export class OfflineDeviceAuthorization {
     if(!this.#session||this.#clock()>=this.#session.expiresAt||typeof owner!=="string"||!owner||response.user.status!=="active"||response.user.emailVerified!==true||(this.#expectedOwner!==null&&owner!==this.#expectedOwner)){
       this.#status="revocation-required";throw fail("IDENTITY_NOT_VERIFIED");
     }
-    this.#expectedOwner=null;this.#identity=owner;this.#status="identity-review";return this.view();
+    this.#expectedOwner=null;this.#identity=owner;
+    const hint=response.user.accountLabel;
+    this.#accountLabel=typeof hint==="string"&&/^[A-Za-z0-9*]\*{3}@[A-Za-z0-9.*-]{1,253}$/.test(hint)?hint:null;
+    this.#status="identity-review";return this.view();
   }
   confirmIdentity(ownerId){
     if(this.#status!=="identity-review"||ownerId!==this.#identity)throw fail("IDENTITY_MISMATCH");
@@ -158,6 +164,6 @@ export class OfflineDeviceAuthorization {
   acceptRevocation(op,response){
     this.#require(op,"revoke");this.#op=null;
     if(response?.ok!==true){this.#status="revocation-required";throw fail("REVOCATION_UNCONFIRMED");}
-    this.#session=null;this.#identity=null;this.#status="idle";return this.view();
+    this.#session=null;this.#identity=null;this.#accountLabel=null;this.#status="idle";return this.view();
   }
 }

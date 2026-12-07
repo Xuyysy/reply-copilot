@@ -68,9 +68,9 @@ function renderMvp(s){
   const link=document.createElement('a');link.href=a.verificationUrl;link.textContent='打开授权页面';link.target='_blank';link.rel='noopener noreferrer';
   s.binding.append(info,link);
  }else if(a.status==='identity-review'){
-  s.binding.textContent='确认账号：'+a.ownerId;
+  s.binding.textContent='确认账号：'+(a.accountLabel||'请在官网核对已验证账号');
  }else if(a.status==='connected'){
-  s.binding.textContent='已连接账号：'+a.ownerId;
+  s.binding.textContent='已连接账号：'+(a.accountLabel||'已验证');
  }
  s.binding.hidden=!s.binding.textContent;
 }
