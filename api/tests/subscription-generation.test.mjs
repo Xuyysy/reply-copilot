@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildSync} from 'esbuild';
 import {createRequire} from 'node:module';
-import {fixture,temp} from './helpers/payment-v2.mjs';
+import {fixture,temp,worker} from './helpers/payment-v2.mjs';
+import {createHash,randomUUID} from 'node:crypto';
 
 buildSync({entryPoints:[new URL('../src/quota.ts',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',target:'node22',outfile:temp+'/subscription-quota.cjs'});
 const {reserveGeneration,finishGeneration,releaseExpiredDeliveryReservations}=createRequire(import.meta.url)(temp+'/subscription-quota.cjs');
@@ -425,4 +426,39 @@ for(const phase of ['generating','awaiting_delivery'])test('visible terminal han
   assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM subscription_usage_events WHERE event_type='release'").get().n,1);
   assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,0);
  }finally{f.sql.close()}
+});
+
+test('iOS uses shared visible-v1 subscription release and debit without changing provider costs',async()=>{
+ const f=fixture();try{
+  setup(f);
+  f.sql.exec(readFileSync(new URL('../sql-proposals/0033_ai_visible_delivery.sql',import.meta.url),'utf8'));
+  Object.assign(f.env,{API_ORIGIN:'https://api-staging.x-reply-helper.top',WEB_ORIGIN:'https://staging.x-reply-helper.top',IOS_STAGING_ENABLED:'1',AI_VISIBLE_DELIVERY_SCHEMA_READY:'1',AI_MODE:'mock'});
+  const bearer='a'.repeat(64);
+  f.sql.prepare("UPDATE sessions SET kind='extension',device_id=?,token_hash=? WHERE id='test-session'").run(randomUUID(),createHash('sha256').update('ios-session:v1:'+bearer).digest('hex'));
+  const call=(path,body)=>worker.fetch(new Request(f.env.API_ORIGIN+path,{method:'POST',headers:{Origin:'https://x.com','Content-Type':'application/json',Authorization:'Bearer '+bearer},body:JSON.stringify(body)}),f.env);
+  const requestId=id(71),path='/v1/ios/ai/requests/'+requestId;
+  await reserveGeneration(f.env,session,requestId,'hash-ios-71',100,null,{deliveryProtocol:'visible-v1'});
+  await finishGeneration(f.env,'test-user',requestId,'three synthetic drafts',{model:'mock',inputTokens:1,outputTokens:3,costMicroUsd:10});
+  assert.deepEqual({...daily(f)},{used:0,reserved:1});
+  const unshown={requestId,eventType:'not_displayed',reason:'reply_closed',surface:'none'};
+  const shown={requestId,eventType:'displayed',reason:'visible_candidate',surface:'inline'};
+  for(let i=0;i<2;i++){
+   const response=await call(path+'/display-outcome',unshown);assert.equal(response.status,200);assert.equal((await response.json()).released,true);
+  }
+  assert.deepEqual({...daily(f)},{used:0,reserved:0});
+  assert.equal((await call(path+'/display-outcome',shown)).status,409);
+  assert.equal(f.sql.prepare("SELECT state FROM subscription_ai_allocations WHERE request_id=?").get(requestId).state,'released');
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM subscription_usage_events WHERE event_type='release'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT settled_micro_usd FROM ai_budget_days").get().settled_micro_usd,10);
+  const next=id(72);
+  await reserveGeneration(f.env,session,next,'hash-ios-72',100,null,{deliveryProtocol:'visible-v1'});
+  await finishGeneration(f.env,'test-user',next,'three synthetic drafts',{model:'mock',inputTokens:1,outputTokens:3,costMicroUsd:10});
+  for(let i=0;i<2;i++){
+   const response=await call('/v1/ios/ai/requests/'+next+'/display-outcome',{...shown,requestId:next});assert.equal(response.status,200);assert.equal((await response.json()).alreadyConfirmed,i===1);
+  }
+  assert.deepEqual({...daily(f)},{used:1,reserved:0});
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,200);
+  assert.equal(f.sql.prepare("SELECT settled_micro_usd FROM ai_budget_days").get().settled_micro_usd,20);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM ai_usage_costs").get().n,2);
+ }finally{f.sql.close();}
 });

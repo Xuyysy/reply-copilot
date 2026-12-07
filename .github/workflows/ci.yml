@@ -109,6 +109,33 @@ jobs:
             api/tests/subscription-policy.test.mjs \
             api/tests/signup-device-claims.test.mjs
 
+      # Credential-free construction only. This artifact is NOT permission to
+      # install or deploy; the exact-SHA native gate and controlled release
+      # approvals still apply. Do not run the old pinned deploy workflow.
+      - name: Build and fingerprint unified iOS acceptance candidate (no deployment)
+        if: github.event_name == 'push' && env.CI_LITE_PUSH != 'true' && github.ref == 'refs/heads/feature/ios-shared-staging-integration'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/ios-unified-candidate"
+          mkdir -p "$OUT/worker"
+          node api/scripts/build-ios-staging-candidate.mjs --acceptance-candidate
+          node --check dist/userscript-staging/x-reply-helper-ios-staging-acceptance.user.js
+          cp dist/userscript-staging/x-reply-helper-ios-staging-acceptance.user.js "$OUT/"
+          (cd api && ./node_modules/.bin/wrangler deploy --env staging --dry-run --outdir "$OUT/worker")
+          printf '%s\n' "$SOURCE_SHA" > "$OUT/source-sha.txt"
+          printf '%s\n' 'UNACCEPTED BUILD ONLY — native and release gates pending; no deployment' > "$OUT/status.txt"
+          (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+      - name: Upload unified iOS candidate evidence (not release)
+        if: github.event_name == 'push' && env.CI_LITE_PUSH != 'true' && github.ref == 'refs/heads/feature/ios-shared-staging-integration'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unified-unaccepted-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/ios-unified-candidate/
+          retention-days: 21
+          if-no-files-found: error
+
       - name: Build pinned Staging extension
         # Only push artifacts can be promoted by the guarded Staging release.
         if: github.event_name != 'pull_request' && env.CI_LITE_PUSH != 'true'

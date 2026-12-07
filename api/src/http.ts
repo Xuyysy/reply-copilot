@@ -1,5 +1,6 @@
 import type { Env } from "./types";
 import { ApiFailure, RefreshDiagnosticFailure, type RegistrationDiagnostics } from "./types";
+import { isIosPath, iosCors } from "./ios-policy";
 
 const securityHeaders: Record<string,string> = {
   "X-Content-Type-Options": "nosniff",
@@ -10,6 +11,10 @@ const securityHeaders: Record<string,string> = {
 };
 export function response(value: unknown, status = 200, env?: Env, request?: Request, extraHeaders: Record<string,string> = {}): Response {
   const headers = new Headers({ "Content-Type": "application/json; charset=utf-8", ...securityHeaders, ...extraHeaders });
+  if(env&&request&&isIosPath(request)){
+    for(const [name,value] of Object.entries(iosCors(request,env)))headers.set(name,value);
+    return new Response(JSON.stringify(value),{status,headers});
+  }
   const origin = request?.headers.get("Origin");
   if (env && origin && (origin === env.WEB_ORIGIN || origin === env.EXTENSION_ORIGIN || (env.ENVIRONMENT === "development" && /^chrome-extension:\/\/[a-p]{32}$/.test(origin)))) { headers.set("Access-Control-Allow-Origin", origin); headers.set("Access-Control-Allow-Credentials", "true"); headers.set("Vary", "Origin"); }
   return new Response(JSON.stringify(value), { status, headers });

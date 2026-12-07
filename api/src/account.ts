@@ -19,6 +19,19 @@ export async function me(request: Request, env: Env): Promise<Response> {
   const user=await env.DB.prepare("SELECT username,email,role,status,email_verified_at FROM users WHERE id=?").bind(session.user_id).first<{username:string|null;email:string;role:string;status:string;email_verified_at:number}>();
   return response({user:{userId:session.user_id,username:user?.username,email:user?.email,role:user?.role,status:user?.status,emailVerified:Boolean(user?.email_verified_at)}},200,env,request);
 }
+// The inline iOS tool needs an account confirmation hint, not the user's
+// complete email, username or account role. The immutable owner ID is for
+// authorization checks only; this projection does not change web/Chrome me.
+export async function iosMe(request: Request, env: Env): Promise<Response> {
+  const {session}=await sessionFor(request,env);
+  const user=await env.DB.prepare("SELECT email,status,email_verified_at FROM users WHERE id=?").bind(session.user_id).first<{email:string;status:string;email_verified_at:number}>();
+  if(session.kind!=="extension"||!user||user.status!=="active"||!user.email_verified_at)throw new ApiFailure(401,"AUTH_REQUIRED","登录已失效，请重新登录。");
+  const email=typeof user.email==="string"?user.email:"";
+  const parts=email.split("@");
+  const domain=parts.length===2&&/^[A-Za-z0-9.-]{1,253}$/.test(parts[1])?parts[1].toLowerCase():"***";
+  const first=parts.length===2&&/^[A-Za-z0-9]/.test(parts[0])?parts[0][0]:"*";
+  return response({user:{userId:session.user_id,status:"active",emailVerified:true,accountLabel:first+"***@"+domain}},200,env,request);
+}
 export async function entitlements(request: Request, env: Env): Promise<Response> {
   const {session}=await sessionFor(request,env);
   if(new URL(request.url).searchParams.get('feature')==='interactionMomentum'){

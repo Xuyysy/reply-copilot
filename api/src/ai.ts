@@ -7,6 +7,7 @@ import { subscriptionsEnabled } from "./subscription-account";
 import { response } from "./http";
 import { finishGeneration, reserveGeneration, checkGenerationReplay, balance } from "./quota";
 import {applyPriorTerminalOutcomes} from "./display-outcome";
+import { isIosPath } from "./ios-policy";
 import { buildPrompts } from "../../prompts/prompt-builder.js";
 import { selectGenerationPrompts } from "./fast-reply-prompt.js";
 import { buildProductionV55NoCorpusPrompts } from "../../prompts/prompt-v5-no-corpus.js";
@@ -103,6 +104,9 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   let input: ReturnType<typeof normalizeAiInput>;
   try { input = normalizeAiInput(body); }
   catch { throw new ApiFailure(400, "INVALID_REQUEST", "帖子或请求标识无效。"); }
+  // iOS is a new client: never accept legacy charge-before-display requests.
+  // Existing Chrome/web inputs and the shared generation path stay unchanged.
+  if(isIosPath(request)&&input.deliveryProtocol!=="visible-v1")throw new ApiFailure(400,"VISIBLE_DELIVERY_REQUIRED","请更新手机版插件。");
   if (!await takeRate(env, `ai-user:${session.user_id}`, 40, 60_000, nowMs())) throw new ApiFailure(429, "RATE_LIMITED", "请求过于频繁，请稍后再试。", 60);
   const hash = await sha256(JSON.stringify(input));
   const enabled = await env.DB.prepare("SELECT value FROM system_settings WHERE key='ai_enabled'").first<{value:string}>();

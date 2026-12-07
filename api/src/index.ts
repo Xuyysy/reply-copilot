@@ -39,6 +39,8 @@ import { approveDevice, deviceCodeStatus, exchangeDevice, requestDeviceCode } fr
 import { generate } from "./ai";
 import { acknowledgeDelivery, recoverGeneration } from "./quota";
 import {reportDisplayOutcome} from "./display-outcome";
+import { isIosPath } from "./ios-policy";
+import { routeIos } from "./ios-router";
 import { jsonBody, nowMs, uuid } from "./security";
 import { cleanup } from "./cleanup";
 import { xiaodouConnectivityDiagnostic } from "./xiaodou-connectivity-diagnostic";
@@ -68,6 +70,7 @@ export default {
       const host=new URL(request.url).hostname;
       if(env.ENVIRONMENT==="development" && host!=="127.0.0.1" && host!=="localhost") throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","开发环境只能在本机运行。");
       if(env.ENVIRONMENT!=="development" && (!['staging','production'].includes(env.ENVIRONMENT)||[env.WEB_ORIGIN,env.API_ORIGIN].some(value=>!value?.startsWith('https://')||value.includes('.invalid'))||!/^chrome-extension:\/\/[a-p]{32}$/.test(env.EXTENSION_ORIGIN||''))) throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","服务环境尚未完成隔离配置。");
+      if (isIosPath(request)) return await routeIos(request,env);
       if (request.method === "OPTIONS") return options(request, env);
       if(request.method==="GET"&&path==="/v1/admin/boltutil/orders")return await adminBoltOrders(request,env);
       if(request.method==="GET"&&path==="/v1/admin/boltutil/reconciliation")return await adminBoltReconciliation(request,env);

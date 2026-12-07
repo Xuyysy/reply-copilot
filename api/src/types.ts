@@ -5,6 +5,9 @@ export interface Env {
   CF_FREE_ZERO_WRITE_ASSERTIONS?: string;
   /** Monotonic schema readiness; never enable before separately approved migration. */
   AI_VISIBLE_DELIVERY_SCHEMA_READY?: string;
+  /** Separate iOS opt-ins; no production path. */
+  IOS_MVP_ENABLED?: string;
+  IOS_STAGING_ENABLED?: string;
   DB: D1Database;
   ENVIRONMENT: string;
   WEB_ORIGIN: string;
