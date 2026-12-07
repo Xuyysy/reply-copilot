@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSync} from 'esbuild';
 import {createRequire} from 'node:module';
-import {fixture,temp} from './helpers/payment-v2.mjs';
+import {fixture,temp,worker} from './helpers/payment-v2.mjs';
+import {createHash,randomUUID} from 'node:crypto';
 
 buildSync({entryPoints:[new URL('../src/quota.ts',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',target:'node22',outfile:temp+'/subscription-quota.cjs'});
 const {reserveGeneration,finishGeneration,releaseExpiredDeliveryReservations}=createRequire(import.meta.url)(temp+'/subscription-quota.cjs');
@@ -208,5 +209,27 @@ test('0.3.5 wire path receives three candidates and never recaches exhausted per
   assert.equal((await f.call('/v1/ai/generate',{headers,body})).body.raw,first.body.raw);
   assert.equal((await ack(f,800)).body.alreadyConfirmed,true);
   assert.equal(daily(f).used,1);
+ }finally{f.sql.close();}
+});
+
+test('iOS undisplayed subscription release preserves provider cost, does not consume daily quota, and fences later ACK',async()=>{
+ const f=fixture();try{
+  setup(f);
+  Object.assign(f.env,{API_ORIGIN:'https://api-staging.x-reply-helper.top',WEB_ORIGIN:'https://staging.x-reply-helper.top',IOS_STAGING_ENABLED:'1',AI_MODE:'mock'});
+  const bearer='a'.repeat(64);
+  f.sql.prepare("UPDATE sessions SET kind='extension',device_id=?,token_hash=? WHERE id='test-session'").run(randomUUID(),createHash('sha256').update('ios-session:v1:'+bearer).digest('hex'));
+  const call=(path,body)=>worker.fetch(new Request(f.env.API_ORIGIN+path,{method:'POST',headers:{Origin:'https://x.com','Content-Type':'application/json',Authorization:'Bearer '+bearer},body:JSON.stringify(body)}),f.env);
+  await reserve(f,71);await finishGeneration(f.env,'test-user',id(71),'three synthetic drafts',{model:'mock',inputTokens:1,outputTokens:3,costMicroUsd:10});
+  assert.deepEqual({...daily(f)},{used:0,reserved:1});
+  const path='/v1/ios/ai/requests/'+id(71);
+  for(let i=0;i<2;i++){
+   const response=await call(path+'/abandon',{discardUndisplayed:true});assert.equal(response.status,200);assert.equal((await response.json()).state,'released');
+  }
+  assert.deepEqual({...daily(f)},{used:0,reserved:0});
+  assert.equal((await call(path+'/delivered',{requestId:id(71)})).status,409);
+  assert.equal(f.sql.prepare("SELECT state FROM subscription_ai_allocations WHERE request_id=?").get(id(71)).state,'released');
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM subscription_usage_events WHERE event_type='release'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT settled_micro_usd FROM ai_budget_days").get().settled_micro_usd,10);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM ai_usage_costs").get().n,1);
  }finally{f.sql.close();}
 });

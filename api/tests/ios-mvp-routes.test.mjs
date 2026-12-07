@@ -86,7 +86,7 @@ test("iOS local mock AI uses existing quota and delivery idempotency",async()=>{
 });
 
 function mobileFixture(f){
- let now=Date.now(),lose=null,failWrites=false;
+ let now=Date.now(),lose=null,failWrites=false,afterResponse=null;
  const calls=[],records=new Map(),deviceId=randomUUID();
  const storage={async get(k){return records.get(k);},async set(k,v){if(failWrites)throw Error("fixture storage failed");records.set(k,v);}};
  // Synthetic browser boundary ONLY: inject fixture-page Origin because
@@ -99,13 +99,14 @@ function mobileFixture(f){
   const res=await worker.fetch(new Request(url,{method:init.method,headers:h,...(init.body===undefined?{}:{body:init.body})}),f.env);
   calls.push({path:new URL(url).pathname,status:res.status});
   if(lose===new URL(url).pathname){lose=null;throw Error("synthetic lost response after worker completion");}
+  if(afterResponse)await afterResponse(new URL(url).pathname,res);
   Object.defineProperty(res,"url",{value:url});
   return res;
  };
  const create=()=>new LocalMvpSession({deviceId,clock:()=>now,verificationOrigin:f.env.WEB_ORIGIN,storage,fetchImpl});
  const bind=async c=>{await c.initialize();const pending=await c.beginBinding();await f.approve(pending.auth.deviceCode);now+=3000;const review=await c.pollBinding();await c.confirmIdentity(review.auth.ownerId);c.setEditor("123");};
  const input=()=>({requestId:randomUUID(),sourceText:"Synthetic mobile fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"});
- return {create,bind,input,calls,records,fetchImpl,clock:()=>now,tick:ms=>now+=ms,lose:path=>{lose=path;},failWrites:()=>{failWrites=true;}};
+ return {create,bind,input,calls,records,fetchImpl,clock:()=>now,tick:ms=>now+=ms,lose:path=>{lose=path;},failWrites:()=>{failWrites=true;},afterResponse:fn=>{afterResponse=fn;}};
 }
 test("local mobile client reopens after uncertain exchange with same server session",async()=>{
  const f=setup();try{
@@ -125,11 +126,17 @@ test("local mobile client reopens after uncertain exchange with same server sess
   assert.equal(reopened.view().auth.status,"connected");
  }finally{f.sql.close();}
 });
-test("local mobile client returns three candidates only after worker ACK, then restores and logs out",async()=>{
+test("local mobile client presents before ACK and returns selectable candidates after ACK",async()=>{
  const f=setup();try{
   const m=mobileFixture(f),c=m.create();await m.bind(c);
   const before=f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance;
-  const view=await c.generate(m.input());
+  const view=await c.generate(m.input(),candidate=>{
+   assert.equal(Object.keys(candidate.replies).length,3);
+   assert.equal(c.view().result,null);
+   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,before);
+   return true;
+  });
   assert.equal(Object.keys(view.result.result.replies).length,3);assert.equal(view.recoveryRequired,false);
   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,before-1);
   const next=m.create();assert.equal((await next.initialize()).auth.status,"identity-review");
@@ -142,10 +149,10 @@ test("durable journal blocks new generation after lost ACK until read-only settl
  const f=setup();try{
   const m=mobileFixture(f),c=m.create();await m.bind(c);const input=m.input();
   m.lose("/v1/ios/ai/requests/"+input.requestId+"/delivered");
-  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  await assert.rejects(c.generate(input,()=>true),{code:"TRANSPORT_UNCERTAIN"});
   assert.equal(c.view().result,null);assert.equal(c.view().recoveryRequired,true);
   const next=m.create();await next.initialize();await next.confirmIdentity("test-user");next.setEditor("123");
-  await assert.rejects(next.generate(m.input()),{code:"RECOVERY_REQUIRED"});
+  await assert.rejects(next.generate(m.input(),()=>true),{code:"RECOVERY_REQUIRED"});
   const settled=await next.recoverSettlement();assert.equal(settled.recoveryRequired,false);assert.equal(settled.result,null);
   assert.equal(m.calls.filter(x=>x.path==="/v1/ios/ai/generate").length,1);
   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
@@ -155,7 +162,7 @@ test("durable journal blocks new generation after lost ACK until read-only settl
 test("durable journal write failure prevents dispatching generation",async()=>{
  const f=setup();try{
   const m=mobileFixture(f),c=m.create();await m.bind(c);m.failWrites();
-  await assert.rejects(c.generate(m.input()),{code:"STORAGE_RECOVERY_REQUIRED"});
+  await assert.rejects(c.generate(m.input(),()=>true),{code:"STORAGE_RECOVERY_REQUIRED"});
   assert.equal(c.view().blocked,true);assert.equal(c.view().result,null);
   assert.equal(m.calls.filter(x=>x.path==="/v1/ios/ai/generate").length,0);
  }finally{f.sql.close();}
@@ -178,10 +185,10 @@ test("same-session lost ACK settlement unblocks a new request without re-ACK",as
  const f=setup();try{
   const m=mobileFixture(f),c=m.create();await m.bind(c);
   const input=m.input();m.lose("/v1/ios/ai/requests/"+input.requestId+"/delivered");
-  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  await assert.rejects(c.generate(input,()=>true),{code:"TRANSPORT_UNCERTAIN"});
   assert.equal((await c.recoverSettlement()).recoveryRequired,false);
   assert.equal(c.view().result,null);
-  assert.equal(Object.keys((await c.generate(m.input())).result.result.replies).length,3);
+  assert.equal(Object.keys((await c.generate(m.input(),()=>true)).result.result.replies).length,3);
   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,2);
   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,198);
  }finally{f.sql.close();}
@@ -204,6 +211,8 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
  // Explicit synthetic GM stand-in. This browser test does not establish
  // extension storage isolation; that remains a separate native gate.
  'const values=new Map();window.GM={async getValue(k,d){return values.has(k)?values.get(k):d},async setValue(k,v){values.set(k,v)},async setClipboard(){}};'+
+ // Record real visible UI state at the actual fetch dispatch boundary.
+ 'window.ackPresentation=[];const realFetch=window.fetch.bind(window);window.fetch=(url,init)=>{if(String(url).endsWith("/delivered")){const host=document.querySelector("[data-rc-ios-poc]"),buttons=[...(host?.shadowRoot?.querySelectorAll("button[data-style]:not([hidden])")||[])];window.ackPresentation.push({state:host?.dataset.state,count:buttons.filter(b=>b.getBoundingClientRect().width>0&&b.getBoundingClientRect().height>0&&b.textContent.includes("TEST DRAFT")).length,disabled:buttons.every(b=>b.disabled),inputs:window.inputs});}return realFetch(url,init);};'+
  'document.querySelector("[data-testid=reply]").addEventListener("click",e=>{if(!e.isTrusted||document.querySelector("form"))return;const dialog=document.createElement("section");dialog.setAttribute("role","dialog");'+
  'const preview=document.querySelector("article").cloneNode(true);preview.querySelector("button").remove();dialog.append(preview);const form=document.createElement("form");form.addEventListener("submit",e=>{e.preventDefault();window.sent++});'+
  'const wrapper=document.createElement("div"),editor=document.createElement("textarea");editor.id="edit";editor.dataset.testid="tweetTextarea_0";editor.setAttribute("aria-label","Post your reply");wrapper.append(editor);form.append(wrapper);'+
@@ -258,6 +267,7 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
    assert.equal(await evaluate('('+shadow+').querySelectorAll("button[data-style]:not([hidden])").length'),3);
    assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-rc-ios-poc]")).position'),"static");
    assert.equal(requests.filter(x=>x.method==="POST"&&x.path.endsWith("/delivered")).length,1);
+   assert.deepEqual(await evaluate('window.ackPresentation'),[{state:"presenting",count:3,disabled:true,inputs:0}]);
    await click(shadow+'?.querySelector("[data-style=light_humor]")');
    await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="filled"');
    assert.match(await evaluate('document.querySelector("#edit").value'),/^\[TEST DRAFT — DO NOT SEND\] /);
@@ -328,7 +338,7 @@ test("GM adapter serializes same-origin operations and rejects outdated tab chec
   const third=await make();await third.initialize();await third.confirmIdentity("test-user");third.setEditor("123");
   // Confirming identical identity preserves identical checkpoint.
   const input=m.input();
-  const both=await Promise.allSettled([first.generate(input),third.generate(m.input())]);
+  const both=await Promise.allSettled([first.generate(input,()=>true),third.generate(m.input(),()=>true)]);
   assert.equal(both.filter(x=>x.status==="fulfilled").length,1);
   assert.equal(both.filter(x=>x.status==="rejected"&&x.reason.code==="BUSY").length,1);
   assert.equal(m.calls.filter(c=>c.path==="/v1/ios/ai/generate").length,1);
@@ -365,18 +375,22 @@ test("expired pending authorization survives reopening without blocking explicit
  }finally{f.sql.close();}
 });
 
-test("ready lost-response journal preserves reservation until expiry and then safely releases",async()=>{
+test("legacy journal with unknown ACK eligibility preserves ready reservation until expiry",async()=>{
  const f=setup();try{
   const m=mobileFixture(f),c=m.create();await m.bind(c);
   const input=m.input(),id=input.requestId;
   const balance=()=>f.sql.prepare("SELECT free_balance,free_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get();
   // Worker completes generation but the response is lost before client ACK.
   m.lose("/v1/ios/ai/generate");
-  await assert.rejects(c.generate(input),{code:"TRANSPORT_UNCERTAIN"});
+  await assert.rejects(c.generate(input,()=>true),{code:"TRANSPORT_UNCERTAIN"});
   assert.equal(c.view().result,null);
   assert.equal(c.view().recoveryRequired,true);
   assert.equal(balance().free_balance,200);
   assert.equal(balance().free_generation_reserved,1);
+  // Old checkpoints do not prove ACK was never eligible; keep old behavior.
+  const legacy=JSON.parse(m.records.get("rh-ios-fixture-v1"));
+  delete legacy.journal.ackMayHaveBeenSent;
+  m.records.set("rh-ios-fixture-v1",JSON.stringify(legacy));
   const next=m.create();await next.initialize();await next.confirmIdentity("test-user");next.setEditor("123");
   await assert.rejects(next.recoverSettlement({abandon:true}),{code:"RECOVERY_REQUIRED"});
   assert.equal(next.view().result,null);
@@ -391,7 +405,7 @@ test("ready lost-response journal preserves reservation until expiry and then sa
   assert.equal(balance().free_generation_reserved,0);
   assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,1);
   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
-  const generated=await next.generate(m.input());
+  const generated=await next.generate(m.input(),()=>true);
   assert.equal(generated.result.replyEligible,true);
   assert.equal(balance().free_balance,199);
   assert.equal(balance().free_generation_reserved,0);
@@ -470,7 +484,7 @@ test("Staging transport and GM profile use actual Worker with mock AI, isolated 
    assert.ok(!JSON.stringify(review).includes("v2@example.test"));
    await c.confirmIdentity("test-user");c.setEditor("123");
    const input={requestId:randomUUID(),sourceText:"Synthetic staging fixture",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"};
-   const v=await c.generate(input);
+   const v=await c.generate(input,()=>true);
    assert.equal(v.result.replyEligible,true);assert.equal(Object.keys(v.result.result.replies).length,3);
    assert.equal(v.recoveryRequired,false);
    let chosen=0;await c.useCandidate(()=>{chosen++;});assert.equal(chosen,1);
@@ -556,5 +570,118 @@ test("expired confirmed session can rebind explicitly only when no unsettled jou
   const next=await reopened.beginBinding();assert.equal(next.auth.status,"pending");
   assert.equal(m.calls.length,baseline+1);
   assert.equal(m.calls.at(-1).path,"/v1/ios/device-code");
+ }finally{f.sql.close();}
+});
+
+test("P0: close or replace editor before presentation releases reservation without ACK, next generation succeeds",async()=>{
+ for(const mode of ["close","replace","not-visible"]){
+  const f=setup();try{
+   const m=mobileFixture(f),c=m.create();await m.bind(c);
+   const input=m.input(),balance=()=>f.sql.prepare("SELECT free_balance,free_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get();
+   let started,finish;
+   const entered=new Promise(resolve=>{started=resolve;});
+   const hold=new Promise(resolve=>{finish=resolve;});
+   const pending=c.generate(input,async candidate=>{assert.equal(Object.keys(candidate.replies).length,3);started();await hold;return mode!=="not-visible";});
+   await entered;
+   assert.deepEqual({...balance()},{free_balance:200,free_generation_reserved:1});
+   assert.equal(c.view().result,null);
+   if(mode==="close")c.setEditor(null);
+   if(mode==="replace")c.setEditor("456");
+   finish();
+   await assert.rejects(pending,{code:"PRESENTATION_RELEASED"});
+   assert.deepEqual({...balance()},{free_balance:200,free_generation_reserved:0});
+   assert.equal(c.view().recoveryRequired,false);
+   assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+   assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,1);
+   assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,0);
+   c.setEditor("123");assert.equal((await c.generate(m.input(),()=>true)).result.replyEligible,true);
+   assert.deepEqual({...balance()},{free_balance:199,free_generation_reserved:0});
+  }finally{f.sql.close();}
+ }
+});
+
+test("P0: lost generation response and reopen releases undisplayed ready request without second model call or ACK",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);const input=m.input();
+  m.lose("/v1/ios/ai/generate");
+  await assert.rejects(c.generate(input,()=>{throw Error("No candidate reached presentation");}),{code:"TRANSPORT_UNCERTAIN"});
+  assert.equal(JSON.parse(m.records.get("rh-ios-fixture-v1")).journal.ackMayHaveBeenSent,false);
+  const reopened=m.create();await reopened.initialize();const v=await reopened.confirmIdentity("test-user");
+  assert.equal(v.recoveryRequired,false);assert.equal(v.result,null);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,200);
+  assert.equal(f.sql.prepare("SELECT free_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get().free_generation_reserved,0);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/abandon")).length,1);
+  reopened.setEditor("123");assert.equal((await reopened.generate(m.input(),()=>true)).result.replyEligible,true);
+ }finally{f.sql.close();}
+});
+
+test("P0: closing during delayed ACK is charged only after presentation; terminal settlement does not block next editor",async()=>{
+ const f=setup();try{
+  const m=mobileFixture(f),c=m.create();await m.bind(c);
+  const input=m.input();let presented=false,started,finish;
+  const entered=new Promise(resolve=>{started=resolve;});
+  const hold=new Promise(resolve=>{finish=resolve;});
+  m.afterResponse(async path=>{if(path.endsWith("/delivered")){assert.equal(presented,true);started();await hold;}});
+  const pending=c.generate(input,candidate=>{
+   assert.equal(Object.keys(candidate.replies).length,3);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,200);
+   presented=true;return true;
+  });
+  await entered;assert.equal(JSON.parse(m.records.get("rh-ios-fixture-v1")).journal.ackMayHaveBeenSent,true);
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+  c.setEditor(null);finish();
+  const settled=await pending;assert.equal(settled.result,null);assert.equal(settled.recoveryRequired,false);
+  assert.equal(m.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+  m.afterResponse(null);c.setEditor("123");assert.equal((await c.generate(m.input(),()=>true)).result.replyEligible,true);
+ }finally{f.sql.close();}
+});
+
+test("iOS undisplayed release is exact-request atomic and cannot refund an ACK winner",async()=>{
+ const f=setup();try{
+  const s=await f.link(),headers={Authorization:"Bearer "+s.accessToken};
+  for(const order of ["discard-first","ack-first"]){
+   const requestId=randomUUID(),body={requestId,post:{text:"Synthetic fixture",url:"https://x.com/example/status/123"},outputSchemaVersion:2};
+   await f.json(await f.call("/v1/ios/ai/generate",{headers,body}));
+   const path="/v1/ios/ai/requests/"+requestId;
+   const discard=()=>f.call(path+"/abandon",{headers,body:{discardUndisplayed:true}});
+   const ack=()=>f.call(path+"/delivered",{headers,body:{requestId}});
+   if(order==="discard-first"){
+    assert.equal((await f.json(await discard())).state,"released");
+    assert.equal((await f.json(await discard())).state,"released");
+    assert.equal((await ack()).status,409);
+   }else{
+    assert.equal((await f.json(await ack())).alreadyConfirmed,false);
+    assert.equal((await f.json(await discard())).state,"delivered");
+    assert.equal((await f.json(await ack())).alreadyConfirmed,true);
+   }
+  }
+  assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+  assert.equal(f.sql.prepare("SELECT free_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get().free_generation_reserved,0);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_release'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind='generation_debit'").get().n,1);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM ai_usage_costs WHERE user_id='test-user'").get().n,2);
+ }finally{f.sql.close();}
+});
+
+test("iOS paid credit release and ACK race settle exactly one terminal effect",async()=>{
+ const f=setup();try{
+  f.sql.prepare("UPDATE credit_batches SET remaining_credits=0,permanently_revoked_credits=200 WHERE id='free-batch'").run();
+  f.sql.prepare("UPDATE credit_accounts SET free_balance=0,paid_balance=5 WHERE user_id='test-user'").run();
+  f.sql.prepare("INSERT INTO credit_batches(id,user_id,bucket,source_kind,grant_credits,remaining_credits,granted_at,history_confidence,status) VALUES('paid-fixture','test-user','paid','legacy_paid',5,5,1,'tracked','active')").run();
+  const s=await f.link(),headers={Authorization:"Bearer "+s.accessToken};
+  const requestId=randomUUID(),body={requestId,post:{text:"Synthetic paid fixture",url:"https://x.com/example/status/123"},outputSchemaVersion:2};
+  await f.json(await f.call("/v1/ios/ai/generate",{headers,body}));
+  const path="/v1/ios/ai/requests/"+requestId;
+  const [release,ack]=await Promise.all([f.call(path+"/abandon",{headers,body:{discardUndisplayed:true}}),f.call(path+"/delivered",{headers,body:{requestId}})]);
+  assert.equal(release.status,200);
+  const settled=await f.json(await f.call(path,{method:"GET",headers}));
+  assert.ok(["released","delivered"].includes(settled.state));
+  assert.equal(ack.status,settled.state==="released"?409:200);
+  const a=f.sql.prepare("SELECT paid_balance,paid_generation_reserved FROM credit_accounts WHERE user_id='test-user'").get();
+  assert.equal(a.paid_balance,settled.state==="released"?5:4);assert.equal(a.paid_generation_reserved,0);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM credit_ledger WHERE kind IN ('generation_debit','generation_release') AND reference_id=?").get("test-user:"+requestId).n,1);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM ai_usage_costs WHERE request_id=?").get(requestId).n,1);
  }finally{f.sql.close();}
 });

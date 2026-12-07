@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {OfflineMvpClient} from "../userscript/phase1/offline-mvp-client.mjs";
 const deviceId="12345678-1234-4123-8123-123456789abc", id="23456789-1234-4123-8123-123456789abc";
 const token="a".repeat(64), bearer="b".repeat(64);
+const present=()=>true; // explicit synthetic presentation, never a DOM claim
 const input=()=>({requestId:id,sourceText:"Synthetic post",sourceUrl:"https://x.com/example/status/123",replyStyle:"natural-friendly"});
 const result={requestId:id,raw:JSON.stringify({recommendation:"reply",defaultStyle:"natural",language:"en",replies:{natural:"Synthetic natural",light_humor:"Synthetic humor",thoughtful:"Synthetic thoughtful"},reason:"Synthetic reason",quoteCandidate:null})};
 function setup(){
@@ -27,10 +28,10 @@ test("MVP binding, explicit identity review, three candidates after ACK, and log
  const f=setup(),c=f.client;
  await c.beginBinding();f.tick(3000);const review=await c.pollBinding();
  assert.equal(review.auth.status,"identity-review");c.setEditor("123");
- await assert.rejects(c.generate(input()),{code:"AUTH_OR_EDITOR_REQUIRED"});
+ await assert.rejects(c.generate(input(),present),{code:"AUTH_OR_EDITOR_REQUIRED"});
  c.confirmIdentity("fixture-owner");
  f.override((cmd,respond)=>{if(cmd.path.endsWith("/delivered"))assert.equal(c.view().result,null);return respond(cmd);});
- const view=await c.generate(input());
+ const view=await c.generate(input(),present);
  assert.equal(view.result.result.replies.natural,"Synthetic natural");
  assert.equal(Object.keys(view.result.result.replies).length,3);
  assert.equal(view.result.replyEligible,true);
@@ -49,17 +50,17 @@ test("lost exchange stays uncertain, no duplicate binding",async()=>{
 test("lost ACK explicitly recovers original request, no new generation",async()=>{
  const f=setup(),c=f.client;await f.bind();
  f.override((cmd,respond)=>{if(cmd.path.endsWith("/delivered"))throw Error("synthetic lost ACK");return respond(cmd);});
- await assert.rejects(c.generate(input()),{code:"TRANSPORT_UNCERTAIN"});
+ await assert.rejects(c.generate(input(),present),{code:"TRANSPORT_UNCERTAIN"});
  assert.equal(c.view().result,null);assert.equal(c.view().deliveryStatus,"recovery-required");
- await assert.rejects(c.generate(input()),{code:"RECOVERY_REQUIRED"});
- f.override(null);assert.ok((await c.recover()).result);
+ await assert.rejects(c.generate(input(),present),{code:"RECOVERY_REQUIRED"});
+ f.override(null);assert.ok((await c.recover(present)).result);
  assert.equal(f.calls.filter(x=>x.path==="/v1/ai/generate").length,1);
  assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,2);
 });
 test("editor change during generation fences ACK and duplicate click",async()=>{
  const f=setup(),c=f.client;await f.bind();let resolve;
  f.override((cmd,respond)=>cmd.path==="/v1/ai/generate"?new Promise(r=>{resolve=()=>r(respond(cmd));}):respond(cmd));
- const pending=c.generate(input());assert.throws(()=>c.generate(input()),{code:"BUSY"});
+ const pending=c.generate(input(),present);assert.throws(()=>c.generate(input(),present),{code:"BUSY"});
  c.setEditor("456");resolve();
  await assert.rejects(pending,{code:"STALE_EDITOR"});
  assert.equal(c.view().result,null);assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
@@ -68,56 +69,65 @@ test("editor change during ACK never exposes candidate in reopened same post",as
  const f=setup(),c=f.client;await f.bind();let resolve,started;
  const wait=new Promise(r=>{started=r;});
  f.override((cmd,respond)=>cmd.path.endsWith("/delivered")?new Promise(r=>{resolve=()=>r(respond(cmd));started();}):respond(cmd));
- const pending=c.generate(input());await wait;
+ const pending=c.generate(input(),present);await wait;
  c.setEditor(null);c.setEditor("123");resolve();
- await assert.rejects(pending,{code:"STALE_EDITOR"});assert.equal(c.view().result,null);
+ const settled=await pending;assert.equal(settled.deliveryStatus,"confirmed");assert.equal(settled.result,null);
 });
 test("expired session never dispatches generation",async()=>{
  const f=setup(),c=f.client;await f.bind();f.tick(86400000);
- await assert.rejects(c.generate(input()),{code:"SESSION_EXPIRED"});
+ await assert.rejects(c.generate(input(),present),{code:"SESSION_EXPIRED"});
  assert.equal(c.view().auth.status,"revocation-required");assert.equal(c.view().result,null);
  assert.equal(f.calls.filter(x=>x.path==="/v1/ai/generate").length,0);
 });
 test("explicit same-ID retry after missing status keeps immutable original payload",async()=>{
  const f=setup(),c=f.client;await f.bind();const original=input();
  f.override((cmd,respond)=>{if(cmd.path==="/v1/ai/generate")throw Error("synthetic lost generation");return respond(cmd);});
- await assert.rejects(c.generate(original),{code:"TRANSPORT_UNCERTAIN"});
+ await assert.rejects(c.generate(original,present),{code:"TRANSPORT_UNCERTAIN"});
  original.sourceText="Changed post";
  f.override((cmd,respond)=>cmd.method==="GET"&&cmd.path==="/v1/ai/requests/"+id?{requestId:id,state:"missing"}:respond(cmd));
- await c.recover();assert.equal(c.view().deliveryStatus,"missing");
- f.override(null);assert.ok((await c.retryMissing()).result);
+ await c.recover(present);assert.equal(c.view().deliveryStatus,"missing");
+ f.override(null);assert.ok((await c.retryMissing(present)).result);
  const calls=f.calls.filter(x=>x.path==="/v1/ai/generate");assert.equal(calls.length,2);
  assert.deepEqual(calls[0],calls[1]);assert.equal(calls[1].body.post.text,"Synthetic post");
 });
 
 test("reading after expiration hides previously confirmed candidates",async()=>{
- const f=setup(),c=f.client;await f.bind();await c.generate(input());
+ const f=setup(),c=f.client;await f.bind();await c.generate(input(),present);
  assert.ok(c.view().result);f.tick(86400000);
  assert.equal(c.view().auth.status,"revocation-required");assert.equal(c.view().result,null);
 });
-test("abandoned editor can resolve already-delivered settlement without ACK or candidate",async()=>{
+test("close after presentation and in-flight ACK records settlement without stale candidate",async()=>{
  const f=setup(),c=f.client;await f.bind();let resolve,started;
  const wait=new Promise(r=>{started=r;});
  f.override((cmd,respond)=>cmd.path.endsWith("/delivered")?new Promise(r=>{resolve=()=>r(respond(cmd));started();}):respond(cmd));
- const pending=c.generate(input());await wait;c.setEditor(null);resolve();
- await assert.rejects(pending,{code:"STALE_EDITOR"});
- f.override((cmd,respond)=>cmd.method==="GET"&&cmd.path==="/v1/ai/requests/"+id?{state:"delivered",...result}:respond(cmd));
- const view=await c.recover();assert.equal(view.deliveryStatus,"delivered-without-result");assert.equal(view.result,null);
+ const pending=c.generate(input(),present);await wait;c.setEditor(null);resolve();
+ const view=await pending;assert.equal(view.deliveryStatus,"confirmed");assert.equal(view.result,null);
  assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,1);
  c.setEditor("123");assert.equal(c.view().result,null);
 });
 test("abandoned editor cannot ACK ready result and remains in recovery",async()=>{
  const f=setup(),c=f.client;await f.bind();
  f.override((cmd,respond)=>{if(cmd.path==="/v1/ai/generate")throw Error("lost");return respond(cmd);});
- await assert.rejects(c.generate(input()),{code:"TRANSPORT_UNCERTAIN"});
+ await assert.rejects(c.generate(input(),present),{code:"TRANSPORT_UNCERTAIN"});
  c.setEditor("456");f.override(null);
- await assert.rejects(c.recover(),{code:"STALE_EDITOR"});
+ await assert.rejects(c.recover(present),{code:"STALE_EDITOR"});
  assert.equal(c.view().deliveryStatus,"recovery-required");assert.equal(c.view().result,null);
  assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
 });
 test("confirmed request id cannot be reused for new generation even with case change",async()=>{
- const f=setup(),c=f.client;await f.bind();await c.generate(input());
- await assert.rejects(c.generate(input()),{code:"REQUEST_ID_REUSED"});
- await assert.rejects(c.generate({...input(),requestId:id.toUpperCase()}),{code:"REQUEST_ID_REUSED"});
+ const f=setup(),c=f.client;await f.bind();await c.generate(input(),present);
+ await assert.rejects(c.generate(input(),present),{code:"REQUEST_ID_REUSED"});
+ await assert.rejects(c.generate({...input(),requestId:id.toUpperCase()},present),{code:"REQUEST_ID_REUSED"});
  assert.equal(f.calls.filter(x=>x.path==="/v1/ai/generate").length,1);
+});
+
+test("no presentation callback, false presentation, or editor replacement before display cannot dispatch ACK",async()=>{
+ for(const mode of ["missing","not-shown","replaced"]){
+  const f=setup(),c=f.client;await f.bind();
+  const show=mode==="missing"?undefined:mode==="not-shown"?()=>false:()=>{c.setEditor("456");return true;};
+  await assert.rejects(c.generate(input(),show),{code:mode==="replaced"?"STALE_EDITOR":"PRESENTATION_CANCELLED"});
+  assert.equal(c.view().result,null);
+  assert.equal(c.view().deliveryStatus,"recovery-required");
+  assert.equal(f.calls.filter(x=>x.path.endsWith("/delivered")).length,0);
+ }
 });

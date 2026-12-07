@@ -7,6 +7,8 @@ import { response } from "./http";
 import {subscriptionAccount,subscriptionsEnabled} from "./subscription-account";
 import {reserveSubscribedGeneration,confirmSubscribedDelivery,failSubscribedGeneration,cleanupSubscribedReservations,abandonStaleSubscribedGeneration} from "./subscription-generation";
 import { bestEffortReferralAward } from "./referrals";
+import { releaseIosUndisplayed } from "./ios-undisplayed";
+import { isIosPath } from "./ios-policy";
 
 export type Balance = { freeRemaining: number; paidRemaining: number; totalRemaining: number };
 export type Reservation = { kind: "new" | "replay"; quota: Balance; raw?: string };
@@ -289,14 +291,20 @@ async function recoveryState(env:Env,userId:string,requestId?:string):Promise<an
   if(row.status==='succeeded')return {state:'delivered',requestId:row.request_id};
   return {state:row.raw_response?'expired':'running',requestId:row.request_id};
 }
-export async function recoverGeneration(request:Request,env:Env,requestId?:string,abandon=false):Promise<Response>{
+export async function recoverGeneration(request:Request,env:Env,requestId?:string,abandon=false,discardUndisplayed=false):Promise<Response>{
   const {session}=await sessionFor(request,env);
   if(session.kind!=='extension')throw new ApiFailure(403,'FORBIDDEN','仅绑定插件可恢复生成。');
   if(!await takeRate(env,`ai-recovery:${session.user_id}`,60,60_000,nowMs()))throw new ApiFailure(429,'RATE_LIMITED','恢复操作过于频繁，请稍后再试。');
   let state=await recoveryState(env,session.user_id,requestId);
-  if(!abandon||['released','ready','delivered'].includes(state.state))return response(state,200,env,request);
+  const discardReady=abandon&&discardUndisplayed&&isIosPath(request)&&state.state==='ready';
+  if(!abandon||['released','delivered'].includes(state.state)||(state.state==='ready'&&!discardReady))return response(state,200,env,request);
   if(!requestId)throw new ApiFailure(400,'INVALID_REQUEST','请指定旧生成请求。');
   if(!await takeRate(env,`ai-abandon-minute:${session.user_id}`,2,60_000,nowMs())||!await takeRate(env,`ai-abandon-hour:${session.user_id}`,6,3600_000,nowMs()))throw new ApiFailure(429,'RECOVERY_RATE_LIMIT','放弃操作过于频繁，请稍后恢复上一条。');
+  if(discardReady){
+    await releaseIosUndisplayed(env,session.user_id,requestId,nowMs());
+    // ACK may have won the race; only the actual server state is evidence.
+    return response(await recoveryState(env,session.user_id,requestId),200,env,request);
+  }
   // A delayed HTTP request might not have reserved yet: keep a terminal tombstone,
   // never merely clear client storage and permit that envelope to execute later.
   await env.DB.prepare(`INSERT INTO ai_requests(request_id,user_id,quota_date,reservation_nonce,status,consumed,request_hash,created_at,completed_at,generation_phase)

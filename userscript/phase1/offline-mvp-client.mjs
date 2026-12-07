@@ -96,25 +96,44 @@ export class OfflineMvpClient {
     const now=this.#context();
     return !!now&&now.ownerId===ctx.ownerId&&now.editorSessionId===ctx.editorSessionId&&now.postId===ctx.postId;
   }
-  async #deliveryRequest(command,ctx,accept){
+  async #deliveryRequest(command,ctx,accept,settling=false){
     let response;
     try{
       const bearer=this.#auth.authorize(ctx.ownerId);
       response=await this.#send(Object.freeze({...command,bearer}));
       // Check session again before accepting or exposing any late response.
       this.#auth.authorize(ctx.ownerId);
-      if(!this.#same(ctx))throw fail("STALE_EDITOR");
+      if(!settling&&!this.#same(ctx))throw fail("STALE_EDITOR");
     }catch(error){
       this.#delivery.uncertain(ctx);
       throw fail(error?.code==="STALE_EDITOR"?"STALE_EDITOR":"TRANSPORT_UNCERTAIN");
     }
-    return accept(response,ctx);
+    // Once an already-presented result's ACK is in flight, a later close
+    // must not turn a known successful debit into an uncertain one. Accept
+    // settlement for the same owner, never expose the stale editor's result.
+    return accept(response,settling?(this.#context()||{ownerId:ctx.ownerId}):ctx);
   }
-  async #finish(command,ctx,accept){
+  async #presentThenAck(ack,ctx,present){
+    try{
+      if(!this.#same(ctx))throw fail("STALE_EDITOR");
+      const candidate=this.#delivery.pendingPresentation(ctx);
+      if(typeof present!=="function"||await present(candidate)!==true)throw fail("PRESENTATION_CANCELLED");
+      if(!this.#same(ctx))throw fail("STALE_EDITOR");
+      this.#auth.authorize(ctx.ownerId);
+    }catch(error){
+      this.#delivery.uncertain(ctx);
+      if(error?.code==="STORAGE_RECOVERY_REQUIRED")throw error;
+      throw fail(error?.code==="STALE_EDITOR"?"STALE_EDITOR":"PRESENTATION_CANCELLED");
+    }
+    // Dispatch only after the trusted presenter completed and context was
+    // rechecked. Aborting a sent request is never a refund mechanism.
+    await this.#deliveryRequest(ack,ctx,(r,c)=>this.#delivery.acceptAcknowledgement(r,c),true);
+  }
+  async #finish(command,ctx,accept,present){
     const ack=await this.#deliveryRequest(command,ctx,accept);
-    if(ack)await this.#deliveryRequest(ack,ctx,(r,c)=>this.#delivery.acceptAcknowledgement(r,c));
+    if(ack)await this.#presentThenAck(ack,ctx,present);
   }
-  generate(input){
+  generate(input,present){
     return this.#exclusive(async()=>{
       const ctx=this.#requireContext();
       if(this.#delivery&&!terminal.has(this.#delivery.status))throw fail("RECOVERY_REQUIRED");
@@ -123,10 +142,10 @@ export class OfflineMvpClient {
       if(this.#usedIds.has(key))throw fail("REQUEST_ID_REUSED");
       this.#usedIds.add(key);
       this.#delivery=next;this.#deliveryOwner=ctx.ownerId;
-      await this.#finish(this.#delivery.begin(ctx),ctx,(r,c)=>this.#delivery.acceptGeneration(r,c));
+      await this.#finish(this.#delivery.begin(ctx),ctx,(r,c)=>this.#delivery.acceptGeneration(r,c),present);
     });
   }
-  recover(){
+  recover(present){
     return this.#exclusive(async()=>{
       // Settlement lookup is owner-bound, not editor-bound. Do not ACK a
       // result for an abandoned editor, even if the post is reopened.
@@ -143,7 +162,7 @@ export class OfflineMvpClient {
       }
       const ctx=this.#context()||owner;
       const ack=this.#delivery.acceptRecovery(response,ctx);
-      if(ack)await this.#deliveryRequest(ack,ctx,(r,c)=>this.#delivery.acceptAcknowledgement(r,c));
+      if(ack)await this.#presentThenAck(ack,ctx,present);
     });
   }
   // Trusted settlement lookup only. This never acknowledges or replays a
@@ -156,11 +175,11 @@ export class OfflineMvpClient {
     if(this.#deliveryOwner!==ownerId||this.#delivery.requestId!==response.requestId)throw fail("RECOVERY_REQUIRED");
     this.#delivery=null;this.#deliveryOwner=null;
   }
-  retryMissing(){
+  retryMissing(present){
     return this.#exclusive(async()=>{
       const ctx=this.#requireContext();
       if(!this.#delivery||this.#deliveryOwner!==ctx.ownerId)throw fail("RECOVERY_REQUIRED");
-      await this.#finish(this.#delivery.retryMissing(ctx),ctx,(r,c)=>this.#delivery.acceptGeneration(r,c));
+      await this.#finish(this.#delivery.retryMissing(ctx),ctx,(r,c)=>this.#delivery.acceptGeneration(r,c),present);
     });
   }
 }

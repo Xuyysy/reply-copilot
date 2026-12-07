@@ -61,7 +61,7 @@ export class LocalMvpSession {
      if(typeof raw!=="string"||raw.length>8192)throw fail("INVALID_CHECKPOINT");
      const r=JSON.parse(raw);
      if(r?.version!==1||r.deviceId!==this.#device)throw fail("INVALID_CHECKPOINT");
-     if(r.journal!==null&&(!r.journal||!UUID.test(r.journal.requestId||"")||typeof r.journal.ownerId!=="string"||!r.journal.ownerId))throw fail("INVALID_CHECKPOINT");
+     if(r.journal!==null&&(!r.journal||!UUID.test(r.journal.requestId||"")||typeof r.journal.ownerId!=="string"||!r.journal.ownerId||(r.journal.ackMayHaveBeenSent!==undefined&&typeof r.journal.ackMayHaveBeenSent!=="boolean")))throw fail("INVALID_CHECKPOINT");
      this.#record=r.auth;this.#journal=r.journal;
      if(this.#journal&&(!r.auth||r.auth.kind!=="session"||r.auth.ownerId!==this.#journal.ownerId))throw fail("INVALID_CHECKPOINT");
      if(r.auth){
@@ -107,27 +107,56 @@ export class LocalMvpSession {
  confirmIdentity(ownerId){
   return this.#exclusive(async()=>{
    this.#client.confirmIdentity(ownerId);this.#record=this.#client.authCheckpoint();await this.#write();
+   // After process loss, no original presentation remains. Resolve only a
+   // journal that durably proves ACK was never eligible to dispatch.
+   if(this.#journal?.ackMayHaveBeenSent===false){
+    try{await this.#settle({abandon:true});}catch(error){if(this.#blocked)throw error;}
+   }
   });
  }
- generate(input){
+ generate(input,present){
   return this.#exclusive(async()=>{
    const auth=this.#client.view().auth;
    if(auth.status!=="connected"||this.#record?.kind!=="session"||this.#record.ownerId!==auth.ownerId)throw fail("AUTH_REQUIRED");
    if(this.#journal)throw fail("RECOVERY_REQUIRED");
    if(!UUID.test(input?.requestId||""))throw fail("INVALID_REQUEST_ID");
    const epoch=this.#editorEpoch;
-   this.#journal={ownerId:auth.ownerId,requestId:input.requestId};await this.#write();
+   this.#journal={ownerId:auth.ownerId,requestId:input.requestId,ackMayHaveBeenSent:false};await this.#write();
    // A closed/reopened editor during asynchronous storage must not trigger
    // generation in the newly opened editor, even if its post ID is identical.
    if(this.#editorEpoch!==epoch){this.#journal=null;await this.#write();throw fail("STALE_EDITOR");}
-   await this.#client.generate(input);
+   try{
+    await this.#client.generate(input,async candidate=>{
+     if(this.#editorEpoch!==epoch||typeof present!=="function"||await present(candidate)!==true||this.#editorEpoch!==epoch)return false;
+     // Persist the conservative dispatch marker BEFORE ACK is allowed.
+     this.#journal={...this.#journal,ackMayHaveBeenSent:true};await this.#write();
+     return this.#editorEpoch===epoch;
+    });
+   }catch(error){
+    if(!this.#blocked&&this.#journal&&["PRESENTATION_CANCELLED","STALE_EDITOR"].includes(error?.code)){
+     // These errors can only arise BEFORE dispatch. If the final editor
+     // check failed after the marker write, correct it durably now.
+     let settlement;
+     try{
+      if(this.#journal.ackMayHaveBeenSent!==false){
+       this.#journal={...this.#journal,ackMayHaveBeenSent:false};await this.#write();
+      }
+      settlement=await this.#settle({abandon:true});
+     }catch{}
+     if(settlement==="released")throw fail("PRESENTATION_RELEASED");
+     if(settlement==="delivered")throw fail("DELIVERY_ALREADY_CONFIRMED");
+    }
+    throw error;
+   }
    if(terminal.has(this.#client.view().deliveryStatus)){this.#journal=null;await this.#write();}
   });
  }
  // After reload there is intentionally no old editor or old candidate.
  // Only look up server settlement. Never ACK or replay a discarded draft.
- recoverSettlement({abandon=false}={}){
-  return this.#exclusive(async()=>{
+ recoverSettlement(options={}){
+  return this.#exclusive(()=>this.#settle(options));
+ }
+ async #settle({abandon=false}={}){
    const auth=this.#client.view().auth;
    if(!this.#journal||auth.status!=="connected"||this.#record?.kind!=="session"||auth.ownerId!==this.#journal.ownerId)throw fail("RECOVERY_REQUIRED");
    const requestId=this.#journal.requestId;
@@ -138,16 +167,16 @@ export class LocalMvpSession {
    // Explicit abandon may create a server-side tombstone for a missing
    // request or release an eligible expired reservation. Never silently
    // clear an uncertain journal and never ACK a discarded ready result.
-   if(abandon===true&&["missing","expired","running"].includes(r.state)){
-    r=await this.#send({method:"POST",path:path+"/abandon",body:{},bearer:token});
+   if(abandon===true&&(["missing","expired","running"].includes(r.state)||(r.state==="ready"&&this.#journal.ackMayHaveBeenSent===false))){
+    r=await this.#send({method:"POST",path:path+"/abandon",body:r.state==="ready"?{discardUndisplayed:true}:{},bearer:token});
    }
    if(r.requestId!==requestId||this.#client.view().auth.ownerId!==owner||
       this.#client.view().auth.status!=="connected")throw fail("TRANSPORT_UNCERTAIN");
    if(r.state==="delivered"||r.state==="released"){
     this.#client.discardSettled(auth.ownerId,r);this.#journal=null;await this.#write();
+    return r.state;
    }
-   else throw fail("RECOVERY_REQUIRED");
-  });
+   throw fail("RECOVERY_REQUIRED");
  }
  // Hold the same storage lease while choosing/copying a candidate. A
  // stale tab cannot use a result after another tab changes the checkpoint.

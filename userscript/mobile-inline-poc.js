@@ -44,9 +44,11 @@ function renderMvp(s){
  const v=localMvp.view(),a=v.auth;
  const result=v.result?.replyEligible?v.result.result:null;
  s.result=result?{defaultStyle:result.defaultStyle,replies:Object.fromEntries(styles.map(([key])=>[key,'[TEST DRAFT — DO NOT SEND] '+result.replies[key]]))}:null;
+ const preview=s.presentation?.recommendation==="reply"?s.presentation:null;
  for(const b of s.buttons){
-  b.hidden=!s.result;
-  b.textContent=styles.find(([k])=>k===b.dataset.style)[1]+(s.result?' · '+s.result.replies[b.dataset.style]:'');
+  const text=s.result?.replies[b.dataset.style]||(preview?'[TEST DRAFT — DO NOT SEND] '+preview.replies[b.dataset.style]:'');
+  b.hidden=!text;
+  b.textContent=styles.find(([k])=>k===b.dataset.style)[1]+(text?' · '+text:'');
  }
  s.copy.hidden=!s.result;
  const actions={
@@ -91,6 +93,35 @@ function startMvp(s){
   if(active!==s)return;s.mReady=true;state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));
  }).catch(()=>{if(active===s)state(s,'error','本地测试：初始化失败，停止操作');});
 }
+// Rendering opportunity is a client-side visibility check, not a claim
+// that photons reached a human. Never ACK merely because data arrived.
+function presentMvp(s,result){
+ if(!current(s)||s.touched||!s.host?.isConnected)return Promise.resolve(false);
+ s.presentation=result;
+ state(s,'presenting',result.recommendation==='reply'?'本地测试：候选已生成 · 展示后确认额度':'本地测试：'+(result.recommendation==='quote'?'建议引用':'建议跳过')+' · '+result.reason);
+ return new Promise(resolve=>{
+  let settled=false,frame=0,consecutive=0;
+  const done=ok=>{if(settled)return;settled=true;clearTimeout(timer);cancelAnimationFrame(frame);resolve(ok);};
+  const timer=setTimeout(()=>done(false),8000);
+  const valid=()=>active===s&&s.presentation===result&&!s.touched&&current(s)&&s.host?.isConnected;
+  const visibleTarget=n=>{
+   if(!visible(n)||n.hidden)return false;
+   const r=n.getBoundingClientRect(),v=window.visualViewport;
+   const left=v?.offsetLeft||0,top=v?.offsetTop||0,right=left+(v?.width||window.innerWidth),bottom=top+(v?.height||window.innerHeight);
+   if(r.width<=0||r.height<=0||r.left<left||r.right>right||r.top<top||r.bottom>bottom)return false;
+   const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+   return hit===s.host||hit?.getRootNode()===s.host.shadowRoot;
+  };
+  function check(){
+   if(!valid()){done(false);return;}
+   const shown=result.recommendation==='reply'?s.buttons.some(visibleTarget):visibleTarget(s.status);
+   consecutive=shown?consecutive+1:0;
+   if(consecutive>=2){done(true);return;}
+   frame=requestAnimationFrame(check);
+  }
+  frame=requestAnimationFrame(check);
+ });
+}
 async function mvpAction(s,action,key){
  if(action==='style'||action==='copy'){
   if(s.busy||!s.result)return;
@@ -118,7 +149,8 @@ async function mvpAction(s,action,key){
   else if(action==='abandon')await localMvp.recoverSettlement({abandon:true});
   else if(action==='logout')await localMvp.logout();
   else if(action==='generate'){
-   await localMvp.generate({requestId:crypto.randomUUID(),sourceText:s.post.sourceText,sourceUrl:s.post.sourceUrl,replyStyle:'natural-friendly'});
+   await localMvp.generate({requestId:crypto.randomUUID(),sourceText:s.post.sourceText,sourceUrl:s.post.sourceUrl,replyStyle:'natural-friendly'},result=>presentMvp(s,result));
+   s.presentation=null;
   }
   if(active!==s)return;
   if(action==='confirm'&&!s.touched&&current(s))localMvp.setEditor(s.post.statusId);
@@ -131,8 +163,9 @@ async function mvpAction(s,action,key){
    state(s,'protected','本地测试：当前建议不是直接回复');
   }else state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));
  }catch(error){
+  s.presentation=null;
   if(active!==s)return;s.busy=false;
-  state(s,'error',error?.code==='POLL_TOO_EARLY'?'本地测试：请稍后再次检查授权':error?.code==='BUSY'?'本地测试：另一标签页正在处理，请稍后再试':mvpLabel(s));
+  state(s,'error',error?.code==='PRESENTATION_RELEASED'?'本地测试：未确认展示，额度预占已释放，可重新生成':error?.code==='DELIVERY_ALREADY_CONFIRMED'?'本地测试：旧请求已确认结算，请核对额度':error?.code==='POLL_TOO_EARLY'?'本地测试：请稍后再次检查授权':error?.code==='BUSY'?'本地测试：另一标签页正在处理，请稍后再试':mvpLabel(s));
  }
 }
 function mock(s){const zh=/\p{Script=Han}/u.test(s.post.sourceText)&&!/[\u3040-\u30ff]/.test(s.post.sourceText);const prefix=zh?'【测试草稿，请勿发送】':'[TEST DRAFT — DO NOT SEND] ';const first=zh?['这是一条自然风格模拟回复。','模拟幽默回复，认真测试中。','这是一条深度风格模拟回复。']:['Natural reply for local testing.','A tiny mock joke for testing.','A thoughtful mock reply for testing.'];const texts=(++s.generationCount%2===1)?first:first.map(t=>t+(zh?'（再次模拟）':' (second mock)'));return {defaultStyle:'natural',replies:Object.fromEntries(styles.map(([k],i)=>[k,prefix+texts[i]]))};}

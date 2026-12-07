@@ -77,6 +77,13 @@ export class OfflineDeliveryContract {
     this.#status="acknowledging";
     return descriptor("POST","/v1/ai/requests/"+this.requestId+"/delivered",{requestId:this.requestId});
   }
+  // Private coordinator only: a validated candidate may be presented before
+  // ACK, but is not selectable/copyable through visibleResult until confirmed.
+  pendingPresentation(context){
+    this.#requireCurrent(context);
+    if(this.#status!=="acknowledging"||!this.#candidate)throw fail("INVALID_TRANSITION");
+    return this.#candidate;
+  }
   acceptGeneration(response,context){
     if(this.#status!=="generating")throw fail("INVALID_TRANSITION");
     return this.#stageCandidate(response,context);
