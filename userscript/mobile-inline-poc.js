@@ -56,7 +56,7 @@ function renderMvp(s){
   poll:a.status==='pending',
   exchange:a.status==='exchange-outcome-unknown',
   confirm:a.status==='identity-review',
-  generate:a.status==='connected'&&!v.recoveryRequired,
+  generate:a.status==='connected'&&!v.recoveryRequired&&!v.result,
   recover:a.status==='connected'&&v.recoveryRequired,
   abandon:a.status==='connected'&&v.recoveryRequired&&s.recoveryChecked===true,
   logout:['connected','identity-review','revocation-required'].includes(a.status)&&!v.recoveryRequired
@@ -83,14 +83,22 @@ function mvpLabel(s){
  if(a.status==='identity-review')return '本地测试：请确认账号身份';
  if(a.status==='pending')return '本地测试：完成网页授权后检查';
  if(a.status==='exchange-outcome-unknown')return '本地测试：请恢复原授权';
- if(a.status==='connected')return s.touched?'本地测试：已有草稿，未覆盖':'本地测试：点击生成 AI 回复';
+ if(a.status==='connected')return s.touched?'本地测试：已有草稿，未覆盖':'本地测试：打开回复框自动生成 AI 回复';
  return '本地测试：请绑定账号';
+}
+// One automatic attempt per trusted reply opening. The first binding still
+// requires explicit account confirmation; never auto-recover an uncertain request.
+function maybeAutoGenerate(s){
+ const v=localMvp.view();
+ if(s.autoStarted||!s.mReady||s.busy||s.touched||v.busy||v.blocked||v.recoveryRequired||v.auth.status!=='connected'||v.result||!current(s,true)||A.hasContent(s.editor))return;
+ s.autoStarted=true;
+ void mvpAction(s,'generate');
 }
 function startMvp(s){
  localMvp.setEditor(s.post.statusId);
  if(!mvpInit)mvpInit=Promise.resolve().then(()=>localMvp.initialize());
  mvpInit.then(()=>{
-  if(active!==s)return;s.mReady=true;state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));
+  if(active!==s)return;s.mReady=true;state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));maybeAutoGenerate(s);
  }).catch(()=>{if(active===s)state(s,'error','本地测试：初始化失败，停止操作');});
 }
 // Rendering opportunity is a client-side visibility check, not a claim
@@ -137,7 +145,8 @@ async function mvpAction(s,action,key){
   return;
  }
  if(!s.mReady||s.busy||!s.mControls?.[action]||s.mControls[action].hidden||s.mControls[action].disabled)return;
- if(action==='generate'&&(s.touched||!current(s)))return;
+ if(action==='generate'&&(s.touched||!current(s)||A.hasContent(s.editor)))return;
+ if(action==='generate')s.autoStarted=true;
  s.busy=true;state(s,'loading','本地测试：处理中…');
  try{
   const a=localMvp.view().auth;
@@ -158,10 +167,20 @@ async function mvpAction(s,action,key){
   const v=localMvp.view();
   if(!v.recoveryRequired)s.recoveryChecked=false;
   if(action==='generate'&&v.result?.replyEligible&&!s.touched&&current(s)){
-   s.selected=v.result.result.defaultStyle;state(s,'candidates','本地测试：请选择回复 · 不会自动填入或发送');
+   s.selected=v.result.result.defaultStyle;state(s,'candidates','本地测试：请选择回复 · 不会自动发送');
+   // Presentation and the existing server receipt have already completed.
+   // Reuse the exact same leased candidate path as a manual selection.
+   // Do not refocus an editor after the user has moved elsewhere.
+   if(current(s,true)&&!A.hasContent(s.editor)){
+    await localMvp.useCandidate(result=>{
+     if(active!==s||s.touched||s.applied!==null||!current(s,true)||A.hasContent(s.editor))return;
+     apply(s,result.defaultStyle);
+    });
+   }
   }else if(action==='generate'&&v.result&&!v.result.replyEligible){
    state(s,'protected','本地测试：当前建议不是直接回复');
   }else state(s,s.touched?'protected':'mvp-idle',mvpLabel(s));
+  if(action==='confirm')maybeAutoGenerate(s);
  }catch(error){
   s.presentation=null;
   if(active!==s)return;s.busy=false;
@@ -184,7 +203,7 @@ function apply(s,key,manual=false){
 function generate(s){if(s.busy||s.touched||!current(s))return;s.busy=true;state(s,'loading','本地模拟生成中 · 无网络请求');const op=++s.revision;s.timer=setTimeout(()=>{if(active!==s||op!==s.revision)return;s.busy=false;s.result=mock(s);s.selected=s.result.defaultStyle;if(!current(s)||s.touched){state(s,'protected','测试：草稿或目标变化，未覆盖');return;}apply(s,s.selected);},500);}
 async function act(s,a,key){if(a==='close'){dispose();return;}if(localMvp)return mvpAction(s,a,key);if(a==='style'){apply(s,key,true);return;}if(a==='retry'){generate(s);return;}if(a==='copy')return copyCandidate(s);}
 async function copyCandidate(s){if(s.result){if(active!==s||!s.editor?.isConnected||location.href!==s.boundUrl||association(s,s.editor)!==s.scope)return;try{const text=s.result.replies[s.selected];if(typeof GM!=='undefined'&&typeof GM.setClipboard==='function')await GM.setClipboard(text,'text');else await navigator.clipboard.writeText(text);if(active===s)state(s,s.state,'测试草稿已复制 · 请勿发送');}catch{if(active===s)state(s,'copy-only','复制失败，请手动选择草稿');}}}
-function reconcile(){const s=active;if(!s||document.visibilityState!=='visible')return;if(s.editor){if(!s.editor.isConnected||location.href!==s.boundUrl||association(s,s.editor)!==s.scope){dispose();return;}if(!s.host?.isConnected)mount(s);return;}const r=route();if(r.invalid||(r.id&&r.id!==s.post.statusId)||(!r.compose&&location.href!==s.initialUrl)){dispose();return;}const all=[...document.querySelectorAll(selector)].filter(e=>eligible(e)&&!s.baseline.has(e));if(all.length!==1)return;const e=all[0],scope=association(s,e);if(!scope)return;s.editor=e;s.scope=scope;s.boundUrl=location.href;clearTimeout(s.expiry);mount(s);if(!s.host?.isConnected){dispose();return;}if(s.touched||A.hasContent(e)||media(e,scope)){s.touched=true;state(s,'protected','测试：已有草稿，未覆盖');if(localMvp)startMvp(s);return;}if(localMvp){startMvp(s);return;}generate(s);}
+function reconcile(){const s=active;if(!s||document.visibilityState!=='visible')return;if(s.editor){if(!s.editor.isConnected||location.href!==s.boundUrl||association(s,s.editor)!==s.scope){dispose();return;}if(!s.host?.isConnected)mount(s);if(localMvp&&s.mReady)maybeAutoGenerate(s);return;}const r=route();if(r.invalid||(r.id&&r.id!==s.post.statusId)||(!r.compose&&location.href!==s.initialUrl)){dispose();return;}const all=[...document.querySelectorAll(selector)].filter(e=>eligible(e)&&!s.baseline.has(e));if(all.length!==1)return;const e=all[0],scope=association(s,e);if(!scope)return;s.editor=e;s.scope=scope;s.boundUrl=location.href;clearTimeout(s.expiry);mount(s);if(!s.host?.isConnected){dispose();return;}if(s.touched||A.hasContent(e)||media(e,scope)){s.touched=true;state(s,'protected','测试：已有草稿，未覆盖');if(localMvp)startMvp(s);return;}if(localMvp){startMvp(s);return;}generate(s);}
 function schedule(){if(queued)return;queued=true;queueMicrotask(()=>{queued=false;reconcile();});}
 function activate(ev){if(!ev.isTrusted||ev.button!==0||ev.metaKey||ev.ctrlKey||ev.altKey||ev.shiftKey)return;const c=api.replyDetector.findReplyControl(ev.target,ev),a=c?.closest('article');if(!a||c.closest(quote)||a.parentElement?.closest('article')||api.postExtractor.isQuoteContent(c,a))return;const p=api.postExtractor.extractPost(a);if(!p.ok)return;const rid=api.replyDetector.replyTargetId(c);if(rid&&rid!==p.statusId)return;if(c.getAttribute('data-testid')!=='reply'&&c.getAttribute('data-engagement-action')!=='reply'&&c.closest('[data-engagement-action]')?.getAttribute('data-engagement-action')!=='reply')return;if(active?.post.statusId===p.statusId&&active.editor?.isConnected)return;dispose();const s=active={id:`ios-${Date.now()}-${++serial}`,post:{statusId:p.statusId,sourceText:p.sourceText,sourceUrl:p.sourceUrl},initialUrl:location.href,baseline:new Set(document.querySelectorAll(selector)),editor:null,scope:null,host:null,touched:false,applied:null,result:null,selected:'natural',busy:false,generationCount:0,revision:0,operation:null,startedAt:performance.now(),state:'waiting',label:'测试：等待原生回复框'};s.observer=new MutationObserver(records=>{if(active!==s)return;if(records.some(r=>!r.target.closest?.(`[${mark}]`)&&([...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&!n.closest?.(`[${mark}]`))||!s.host?.isConnected)))schedule();});s.observer.observe(document.documentElement,{childList:true,subtree:true});s.expiry=setTimeout(()=>{if(active===s&&!s.editor)dispose();},7000);schedule();}
 function edit(ev){const s=active;if(!s||s.applying)return;const e=ev.target?.closest?.(selector);if((e&&(e===s.editor||!s.baseline.has(e)))||(ev.target?.matches?.('input[type="file"]')&&s.scope?.contains(ev.target))){s.touched=true;if(localMvp&&s.editor)localMvp.setEditor(null);if(s.host)state(s,'protected','测试：检测到用户草稿，未覆盖');}}

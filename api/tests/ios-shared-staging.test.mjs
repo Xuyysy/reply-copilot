@@ -210,7 +210,7 @@ const listen=(server,port)=>new Promise((resolve,reject)=>{
 });
 const close=server=>new Promise(resolve=>{if(!server.listening)return resolve();server.close(resolve);server.closeAllConnections?.();});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-test("local browser inline MVP: actual loopback Worker routes, explicit candidate, no auto-send",{timeout:90000},async()=>{
+test("local browser inline MVP: automatic draft on reply, candidate switching, protected draft, no auto-send",{timeout:90000},async()=>{
  const f=setup();f.env.WEB_ORIGIN="http://127.0.0.1:5173";
  const approval=localWebApproval(f);
  const bundle=buildLocalMvpFixture(),nonce=randomUUID().replaceAll("-",""),pagePath="/rh-mvp/"+nonce+"/reply";
@@ -218,7 +218,7 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
  const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><base href="https://x.com/home"><link rel="icon" href="data:,">'+
  '<style>body{font:16px system-ui;margin:12px}article,form{margin:8px 0}textarea{box-sizing:border-box;width:100%;font:16px system-ui;min-height:80px}button{min-height:44px}main,form,section{min-width:0;max-width:100%}</style>'+
  '<main><article data-testid="tweet"><a href="https://x.com/alex/status/123"><time>now</time></a><div data-testid="tweetText">Building in public.</div><button type="button" data-testid="reply">Reply</button></article></main>'+
- '<script>window.sent=0;window.inputs=0;window.fixtureErrors=0;window.addEventListener("error",()=>window.fixtureErrors++);window.addEventListener("unhandledrejection",()=>window.fixtureErrors++);'+
+ '<script>window.sent=0;window.inputs=0;window.fixtureErrors=0;window.nextDraft="";window.addEventListener("error",()=>window.fixtureErrors++);window.addEventListener("unhandledrejection",()=>window.fixtureErrors++);'+
  // Explicit synthetic GM stand-in. This browser test does not establish
  // extension storage isolation; that remains a separate native gate.
  'const values=new Map();window.GM={async getValue(k,d){return values.has(k)?values.get(k):d},async setValue(k,v){values.set(k,v)},async setClipboard(){}};'+
@@ -226,8 +226,8 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
  'window.ackPresentation=[];const realFetch=window.fetch.bind(window);window.fetch=(url,init)=>{if(String(url).endsWith("/display-outcome")&&JSON.parse(init.body).eventType==="displayed"){const host=document.querySelector("[data-rc-ios-poc]"),buttons=[...(host?.shadowRoot?.querySelectorAll("button[data-style]:not([hidden])")||[])];window.ackPresentation.push({state:host?.dataset.state,count:buttons.filter(b=>b.getBoundingClientRect().width>0&&b.getBoundingClientRect().height>0&&b.textContent.includes("TEST DRAFT")).length,disabled:buttons.every(b=>b.disabled),inputs:window.inputs});}return realFetch(url,init);};'+
  'document.querySelector("[data-testid=reply]").addEventListener("click",e=>{if(!e.isTrusted||document.querySelector("form"))return;const dialog=document.createElement("section");dialog.setAttribute("role","dialog");'+
  'const preview=document.querySelector("article").cloneNode(true);preview.querySelector("button").remove();dialog.append(preview);const form=document.createElement("form");form.addEventListener("submit",e=>{e.preventDefault();window.sent++});'+
- 'const wrapper=document.createElement("div"),editor=document.createElement("textarea");editor.id="edit";editor.dataset.testid="tweetTextarea_0";editor.setAttribute("aria-label","Post your reply");wrapper.append(editor);form.append(wrapper);'+
- 'const send=document.createElement("button");send.type="submit";send.textContent="Post";send.disabled=true;editor.addEventListener("input",()=>{window.inputs++;send.disabled=!editor.value});form.append(send);dialog.append(form);document.querySelector("main").append(dialog);editor.focus();});</script>'+
+ 'const wrapper=document.createElement("div"),editor=document.createElement("textarea");editor.id="edit";editor.dataset.testid="tweetTextarea_0";editor.setAttribute("aria-label","Post your reply");editor.value=window.nextDraft;window.nextDraft="";wrapper.append(editor);form.append(wrapper);'+
+ 'const send=document.createElement("button");send.type="submit";send.textContent="Post";send.disabled=!editor.value;editor.addEventListener("input",()=>{window.inputs++;send.disabled=!editor.value});form.append(send);const cancel=document.createElement("button");cancel.type="button";cancel.id="fixture-close";cancel.textContent="Cancel";cancel.addEventListener("click",()=>dialog.remove());form.append(cancel);dialog.append(form);document.querySelector("main").append(dialog);editor.focus();});</script>'+
  '<script>\n'+bundle.replaceAll("</script","<\\/script")+'\n</script>';
  const pageServer=createServer((req,res)=>{
   if(req.method==="GET"&&req.url===pagePath){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});res.end(html);}
@@ -271,21 +271,54 @@ test("local browser inline MVP: actual loopback Worker routes, explicit candidat
    assert.equal((await approval.identity()).userId,"test-user");
    await approval.approve(code);
    await wait(3200);await click(control("poll"));await click(control("confirm"));
-   await click(control("generate"));
-   await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="candidates"');
-   assert.equal(await evaluate('document.querySelector("#edit").value'),"");
-   assert.equal(await evaluate('window.inputs'),0);
+   // First open still requires explicit identity confirmation, not another
+   // Generate or candidate click. A connected subsequent open needs neither.
+   const filled='document.querySelector("[data-rc-ios-poc]")?.dataset.state==="filled"';
+   await until(filled);
+   const first=await evaluate('document.querySelector("#edit").value');
+   assert.match(first,/^\[TEST DRAFT — DO NOT SEND\] /);
+   assert.equal(await evaluate('window.inputs'),1);
+   assert.equal(await evaluate('window.sent'),0);
+   assert.equal(await evaluate('('+shadow+').querySelectorAll("button[data-style][aria-pressed=true]").length'),1);
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path==="/v1/ios/ai/generate").length,1);
    assert.equal(await evaluate('('+shadow+').querySelectorAll("button[data-style]:not([hidden])").length'),3);
    assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-rc-ios-poc]")).position'),"static");
    assert.equal(requests.filter(x=>x.method==="POST"&&x.path.endsWith("/display-outcome")).length,1);
    assert.deepEqual(await evaluate('window.ackPresentation'),[{state:"presenting",count:3,disabled:true,inputs:0}]);
-   await click(shadow+'?.querySelector("[data-style=light_humor]")');
-   await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="filled"');
-   assert.match(await evaluate('document.querySelector("#edit").value'),/^\[TEST DRAFT — DO NOT SEND\] /);
-   assert.equal(await evaluate('window.inputs'),1);assert.equal(await evaluate('window.sent'),0);
+   await click(shadow+'?.querySelector("button[data-style][aria-pressed=false]:not([hidden])")');
+   await until(filled);
+   const switched=await evaluate('document.querySelector("#edit").value');
+   assert.match(switched,/^\[TEST DRAFT — DO NOT SEND\] /);
+   assert.notEqual(switched,first);
+   assert.equal(await evaluate('window.inputs'),2);assert.equal(await evaluate('window.sent'),0);
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path==="/v1/ios/ai/generate").length,1);
    assert.equal(await evaluate('window.fixtureErrors'),0);
    assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
    assert.ok(requests.filter(x=>x.path.startsWith("/v1/ios/")).every(x=>x.origin==="http://127.0.0.1:18765"&&!x.cookie&&x.status<400));
+   await click('document.querySelector("#fixture-close")');
+   await until('!document.querySelector("[data-rc-ios-poc]")&&!document.querySelector("#edit")');
+   // Existing draft is detected at association time; it cannot cause a
+   // generation, display receipt, debit, or overwritten draft.
+   await evaluate('window.nextDraft="Existing user draft"');
+   await click('document.querySelector("[data-testid=reply]")');
+   await until('document.querySelector("[data-rc-ios-poc]")?.dataset.state==="protected"');
+   await wait(300);
+   assert.equal(await evaluate('document.querySelector("#edit").value'),"Existing user draft");
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path==="/v1/ios/ai/generate").length,1);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,199);
+   await click('document.querySelector("#fixture-close")');
+   await until('!document.querySelector("[data-rc-ios-poc]")&&!document.querySelector("#edit")');
+   // Already connected: the trusted Reply click alone starts generation.
+   await click('document.querySelector("[data-testid=reply]")');
+   await until(filled);
+   assert.match(await evaluate('document.querySelector("#edit").value'),/^\[TEST DRAFT — DO NOT SEND\] /);
+   await wait(300);
+   assert.equal(await evaluate('window.inputs'),3);
+   assert.equal(await evaluate('window.sent'),0);
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path==="/v1/ios/ai/generate").length,2);
+   assert.equal(requests.filter(x=>x.method==="POST"&&x.path.endsWith("/display-outcome")).length,2);
+   assert.equal(f.sql.prepare("SELECT free_balance FROM credit_accounts WHERE user_id='test-user'").get().free_balance,198);
+   assert.equal(await evaluate('window.fixtureErrors'),0);
    await click(control("close"));assert.equal(await evaluate('!!document.querySelector("[data-rc-ios-poc]")'),false);
   });
   assert.equal(errors,0);
