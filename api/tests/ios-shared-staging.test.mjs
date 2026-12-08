@@ -285,10 +285,17 @@ test("local browser inline MVP: automatic draft on reply, candidate switching, p
    assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-rc-ios-poc]")).position'),"static");
    assert.equal(requests.filter(x=>x.method==="POST"&&x.path.endsWith("/display-outcome")).length,1);
    assert.deepEqual(await evaluate('window.ackPresentation'),[{state:"presenting",count:3,disabled:true,inputs:0}]);
-   await click(shadow+'?.querySelector("button[data-style][aria-pressed=false]:not([hidden])")');
-   await until(filled);
+   const target=shadow+'?.querySelector("button[data-style][aria-pressed=false]:not([hidden])")';
+   const choice=await evaluate('(()=>{const b='+target+';return {style:b.dataset.style,text:b.textContent.slice(b.textContent.indexOf("[TEST DRAFT"))}})()');
+   assert.match(choice.text,/^\[TEST DRAFT — DO NOT SEND\] /);
+   assert.notEqual(choice.text,first);
+   await click(target);
+   // The previous draft is already in "filled" state when the async GM
+   // lease is requested. Wait for a NEW native input and verified selection,
+   // not merely the preceding filled state.
+   await until('('+filled+')&&window.inputs===2&&document.querySelector("#edit").value==='+JSON.stringify(choice.text)+'&&('+shadow+').querySelector("button[data-style][aria-pressed=true]")?.dataset.style==='+JSON.stringify(choice.style));
    const switched=await evaluate('document.querySelector("#edit").value');
-   assert.match(switched,/^\[TEST DRAFT — DO NOT SEND\] /);
+   assert.equal(switched,choice.text);
    assert.notEqual(switched,first);
    assert.equal(await evaluate('window.inputs'),2);assert.equal(await evaluate('window.sent'),0);
    assert.equal(requests.filter(x=>x.method==="POST"&&x.path==="/v1/ios/ai/generate").length,1);
