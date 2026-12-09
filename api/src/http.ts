@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import {iosPath,iosAllowed,IOS_ORIGIN} from "./ios-scope";
 import { ApiFailure, RefreshDiagnosticFailure, type RegistrationDiagnostics } from "./types";
 
 const securityHeaders: Record<string,string> = {
@@ -11,7 +12,9 @@ const securityHeaders: Record<string,string> = {
 export function response(value: unknown, status = 200, env?: Env, request?: Request, extraHeaders: Record<string,string> = {}): Response {
   const headers = new Headers({ "Content-Type": "application/json; charset=utf-8", ...securityHeaders, ...extraHeaders });
   const origin = request?.headers.get("Origin");
-  if (env && origin && (origin === env.WEB_ORIGIN || origin === env.EXTENSION_ORIGIN || (env.ENVIRONMENT === "development" && /^chrome-extension:\/\/[a-p]{32}$/.test(origin)))) { headers.set("Access-Control-Allow-Origin", origin); headers.set("Access-Control-Allow-Credentials", "true"); headers.set("Vary", "Origin"); }
+  if(request&&iosPath(request)){
+    if(env&&iosAllowed(request,env)){headers.set("Access-Control-Allow-Origin",IOS_ORIGIN);headers.set("Vary","Origin");}
+  }else if (env && origin && (origin === env.WEB_ORIGIN || origin === env.EXTENSION_ORIGIN || (env.ENVIRONMENT === "development" && /^chrome-extension:\/\/[a-p]{32}$/.test(origin)))) { headers.set("Access-Control-Allow-Origin", origin); headers.set("Access-Control-Allow-Credentials", "true"); headers.set("Vary", "Origin"); }
   return new Response(JSON.stringify(value), { status, headers });
 }
 function exceptionCategory(error: unknown): string {

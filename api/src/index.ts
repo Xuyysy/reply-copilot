@@ -29,6 +29,8 @@ import {adminReauth,siteContent,updateContent,contentHistory,restoreContent} fro
 import type { Env } from "./types";
 import { ApiFailure } from "./types";
 import { failure, options, response } from "./http";
+import { iosPath, iosEnabled, iosMethod, iosAllowed, IOS_ORIGIN } from "./ios-scope";
+import { iosMe } from "./ios-account";
 import { csrf, logout, requireCsrf, sessionFor, takeRate } from "./auth";
 import { entitlements, licenseDevices, me, usage,activity,extensionBootstrap } from "./account";
 import {register,verifyRegistration,passwordLogin,requestPasswordReset,resetPassword} from "./password-auth";
@@ -68,6 +70,18 @@ export default {
       const host=new URL(request.url).hostname;
       if(env.ENVIRONMENT==="development" && host!=="127.0.0.1" && host!=="localhost") throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","开发环境只能在本机运行。");
       if(env.ENVIRONMENT!=="development" && (!['staging','production'].includes(env.ENVIRONMENT)||[env.WEB_ORIGIN,env.API_ORIGIN].some(value=>!value?.startsWith('https://')||value.includes('.invalid'))||!/^chrome-extension:\/\/[a-p]{32}$/.test(env.EXTENSION_ORIGIN||''))) throw new ApiFailure(503,"ENVIRONMENT_NOT_CONFIGURED","服务环境尚未完成隔离配置。");
+      if(iosPath(request)){
+        if(!iosEnabled(request,env)||!iosMethod(path))throw new ApiFailure(404,"NOT_FOUND","接口不存在。");
+        if(!iosAllowed(request,env))throw new ApiFailure(403,"ORIGIN_DENIED","请求来源无效。");
+        if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":IOS_ORIGIN,"Access-Control-Allow-Methods":iosMethod(path)!,"Access-Control-Allow-Headers":"Content-Type, Authorization, Idempotency-Key","Vary":"Origin","Cache-Control":"no-store"}});
+        if(path==="/v1/ios/device-code")return await requestDeviceCode(request,env);
+        if(path==="/v1/ios/exchange")return await exchangeDevice(request,env);
+        if(path==="/v1/ios/me")return await iosMe(request,env);
+        if(path==="/v1/ios/logout")return await logout(request,env);
+        if(path==="/v1/ios/ai/generate")return await generate(request,env);
+        const id=path.split("/")[5];
+        return path.endsWith("/display-outcome")?await reportDisplayOutcome(request,env,id):await recoverGeneration(request,env,id);
+      }
       if (request.method === "OPTIONS") return options(request, env);
       if(request.method==="GET"&&path==="/v1/admin/boltutil/orders")return await adminBoltOrders(request,env);
       if(request.method==="GET"&&path==="/v1/admin/boltutil/reconciliation")return await adminBoltReconciliation(request,env);

@@ -2,6 +2,7 @@ import "../../utils/generation-performance.js";
 import type { Env } from "./types";
 import { ApiFailure } from "./types";
 import { sessionFor, takeRate } from "./auth";
+import {iosPath} from "./ios-scope";
 import { jsonBody, nowMs, sha256 } from "./security";
 import { subscriptionsEnabled } from "./subscription-account";
 import { response } from "./http";
@@ -103,6 +104,7 @@ export async function generate(request: Request, env: Env): Promise<Response> {
   let input: ReturnType<typeof normalizeAiInput>;
   try { input = normalizeAiInput(body); }
   catch { throw new ApiFailure(400, "INVALID_REQUEST", "帖子或请求标识无效。"); }
+  if(iosPath(request)&&(input.deliveryProtocol!=="visible-v1"||input.outputSchemaVersion!==2))throw new ApiFailure(400,"INVALID_REQUEST","手机版需要新版展示结算协议。");
   if (!await takeRate(env, `ai-user:${session.user_id}`, 40, 60_000, nowMs())) throw new ApiFailure(429, "RATE_LIMITED", "请求过于频繁，请稍后再试。", 60);
   const hash = await sha256(JSON.stringify(input));
   const enabled = await env.DB.prepare("SELECT value FROM system_settings WHERE key='ai_enabled'").first<{value:string}>();

@@ -2,6 +2,7 @@ import type { Env, Session } from "./types";
 import { ApiFailure } from "./types";
 import { clearSessionCookie, cookie, hmac, jsonBody, nowMs, randomToken, requireWebOrigin, sessionCookie, sha256, uuid } from "./security";
 import { response } from "./http";
+import {iosPath,iosAllowed} from "./ios-scope";
 
 const WEB_SESSION_SECONDS = 30 * 86400;
 const EXTENSION_SESSION_SECONDS = 90 * 86400;
@@ -79,11 +80,13 @@ export async function verifyCode(request: Request, env: Env): Promise<Response> 
 }
 export async function sessionFor(request: Request, env: Env): Promise<{ session: Session; token: string }> {
   const bearer = request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] || "";
+  const ios=iosPath(request);
+  if(ios&&(!iosAllowed(request,env)||!bearer))throw new ApiFailure(401,"AUTH_REQUIRED","请先绑定账号。");
   const token = bearer || cookie(request, "rc_session");
   if (!token || !/^[a-f0-9]{64}$/i.test(token)) throw new ApiFailure(401, "AUTH_REQUIRED", "请先登录。");
-  const hash = await sha256(token);
+  const hash = await sha256(ios?"ios-session:v1:"+token:token);
   const kind = bearer ? "extension" : "web";
-  const session = await env.DB.prepare("SELECT sessions.id,sessions.user_id,users.email,sessions.kind,sessions.device_id,sessions.csrf_token_hash,sessions.expires_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND sessions.kind=? AND revoked_at IS NULL AND expires_at>? AND users.status='active'").bind(hash, kind, nowMs()).first<Session>();
+  const session = await env.DB.prepare("SELECT sessions.id,sessions.user_id,users.email,sessions.kind,sessions.device_id,sessions.csrf_token_hash,sessions.expires_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND sessions.kind=? AND revoked_at IS NULL AND expires_at>? AND users.status='active'"+(ios?" AND sessions.device_id IS NOT NULL AND users.email_verified_at>0":"")).bind(hash, kind, nowMs()).first<Session>();
   if (!session) throw new ApiFailure(401, "AUTH_REQUIRED", "登录已失效，请重新登录。");
   return { session, token };
 }
