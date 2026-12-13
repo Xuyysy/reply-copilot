@@ -40,20 +40,20 @@ export function joinedLabel(raw,now=Date.now()){
 
 const HISTORY_TTL=2*60*60*1000;
 const exactCount=n=>valid(n)&&!n.approx;
-function comparableAge(a,b){return a>=5&&b>=5&&a<=1440&&b<=1440&&a/b>=0.8&&a/b<=1.25;}
+function comparableAge(a,b,maxAge=1440){return a>=5&&b>=5&&a<=maxAge&&b<=maxAge&&a/b>=0.8&&a/b<=1.25;}
 // Only observations already made in this tab, never an account-wide claim.
-export function createObservedBaseline(){
+export function createObservedBaseline({maxAge=1440}={}){
  const rows=new Map();
- return {clear(){rows.clear();},observe(facts){
+ return {clear(){rows.clear();},forget(id){rows.delete(id);},observe(facts){
   const {id,author,views,createdAt,now}=facts,age=(now-createdAt)/60000;
-  if(typeof id!=="string"||!/^\d{1,25}$/.test(id)||typeof author!=="string"||!Number.isFinite(now)||!Number.isFinite(createdAt)||!exactCount(views)||!comparableAge(age,age))return;
+  if(typeof id!=="string"||!/^\d{1,25}$/.test(id)||typeof author!=="string"||!Number.isFinite(now)||!Number.isFinite(createdAt)||!exactCount(views)||!comparableAge(age,age,maxAge))return;
   for(const [k,v] of rows)if(now-v.at>HISTORY_TTL||now<v.at)rows.delete(k);
   rows.delete(id);rows.set(id,{id,author,views:views.value,age,at:now});
   while(rows.size>500)rows.delete(rows.keys().next().value);
  },compare(facts){
   const {id,author,views,createdAt,now}=facts,age=(now-createdAt)/60000;
-  if(!author||!exactCount(views)||!Number.isFinite(now)||!Number.isFinite(createdAt)||!comparableAge(age,age))return {multiple:null,median:null,samples:0};
-  const counts=[...rows.values()].filter(r=>r.id!==id&&r.author===author&&now-r.at>=0&&now-r.at<=HISTORY_TTL&&comparableAge(age,r.age)).map(r=>r.views).sort((a,b)=>a-b);
+  if(!author||!exactCount(views)||!Number.isFinite(now)||!Number.isFinite(createdAt)||!comparableAge(age,age,maxAge))return {multiple:null,median:null,samples:0};
+  const counts=[...rows.values()].filter(r=>r.id!==id&&r.author===author&&now-r.at>=0&&now-r.at<=HISTORY_TTL&&comparableAge(age,r.age,maxAge)).map(r=>r.views).sort((a,b)=>a-b);
   const n=counts.length;if(n<5)return {multiple:null,median:null,samples:n};
   const m=Math.floor(n/2),median=n%2?counts[m]:(counts[m-1]+counts[m])/2;
   return {multiple:median>=100?views.value/median:null,median,samples:n};
@@ -77,4 +77,21 @@ export function deriveReplySignals(facts,metrics,baseline,followers){
  const moving=metrics.recent!==null?metrics.recent>=3:lowerPace!==null&&lowerPace>=3;
  const priority=Boolean(Number.isFinite(age)&&age>=1&&age<=360&&lowerV!==null&&lowerV>=100&&lowCompetition&&moving);
  return {hot,hotKind,priority,propagation,propagationApprox:Boolean(facts.views?.approx||followers?.approx),bookmarkRate:rate(facts.bookmarks),repostRate:rate(facts.reposts),replyRate:rate(facts.replies)};
+}
+
+// Own-profile analysis is a view of public counts, not revenue analytics.
+export function originalPostDisplay(facts,kind,baseline,followers){
+ if(!["original","unknown"].includes(kind)||!valid(facts.views))return null;
+ const metrics=derivePostMetrics(facts),signals=deriveReplySignals(facts,metrics,baseline,followers);
+ const approx=facts.views.approx?"≈":"";
+ const views=approx+facts.views.value.toLocaleString("zh-CN");
+ const rate=metrics.rate===null?null:(metrics.approx?"≈":"")+(metrics.rate*100).toFixed(2)+"%";
+ const propagation=signals.propagation===null?null:(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(2)+"×";
+ const comparable=kind==="original"&&Number.isFinite(baseline?.multiple)?baseline.multiple.toFixed(1)+"×":null;
+ const label=kind==="original"?"原创透视":"本人帖·类型待核实";
+ const detail=[label,"公开浏览量 "+views,"可见互动率 "+(rate??"数据不足")+"（点赞、回复、转发、收藏之和 ÷ 浏览量，不含引用）","传播倍数 "+(propagation??"数据不足")+"（公开浏览量 ÷ 当前粉丝数）"];
+ if(kind==="original")detail.push(comparable?"相对原创表现 "+comparable+"（同作者、相近发布时长的 "+baseline.samples+" 条已观察原创帖；中位数 "+baseline.median.toLocaleString("zh-CN")+" 浏览）":"相对原创表现：可比原创样本不足或基准不可用（至少 5 条其他原创帖）");
+ else detail.push("原创身份证据不足，不计入原创对比。");
+ detail.push("仅当前标签页已观察数据；不是合格收益曝光或收益金额。");
+ return {short:[label,countLabel(facts.views)+"览",rate,comparable??(propagation?propagation+"粉":null)].filter(Boolean).join(" "),detail:detail.join("\n"),signal:"",hotKind:null};
 }

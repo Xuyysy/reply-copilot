@@ -2,7 +2,7 @@ import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
-import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime} from "./metrics.js";
+import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
 const blocked='[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."],[data-testid="UserDescription"]';
 const owned=(node,article)=>node.closest("article")===article&&!node.closest(blocked)&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(node,article);
@@ -46,11 +46,21 @@ function postFacts(article,now){
  let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
  return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a,button[data-engagement-action="like"]')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a,button[data-engagement-action="retweet"]')),bookmarks:get("bookmark","bookmark"),createdAt,now};
 }
+// The original analysis is scoped to the signed-in account's root profile,
+ // never other profiles, search, replies tab or detail pages. Native positive
+ // quote/repost/reply context can veto otherwise cached type evidence.
+function ownPostKind(article,loaded){
+ const context=[...article.querySelectorAll('[data-testid="socialContext"],[data-slot="social-context"]')].filter(n=>owned(n,article));
+ if(context.some(n=>! /^(?:pinned|置顶|已置顶|固定|固定済み)$/i.test((n.textContent||"").normalize("NFKC").trim())))return "unknown-context";
+ if(article.querySelector('[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"]'))return "quote";
+ if(article.querySelector('[data-testid="replyingTo"],[data-testid="replyContext"]'))return "reply";
+ return ["original","quote","reply","repost"].includes(loaded?.kind)?loaded.kind:"unknown";
+}
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
- const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline();
+ const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline(),originalHistory=createObservedBaseline({maxAge:30*1440});
  function report(value){try{onStatus(value);}catch{}}
- function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();page.clear();}
+ function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();originalHistory.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -162,9 +172,15 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map(),changes=new Map(),nextSurfaces=new WeakMap();
   trim(accounts,now);trim(samples,now);for(const [h,r] of nativeRelations)if(now-r.at>120000)nativeRelations.delete(h);while(nativeRelations.size>500)nativeRelations.delete(nativeRelations.keys().next().value);
   const posts=new Map(),postIds=[];
-  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const facts=mergePost(raw,page.post(raw.id));const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
+  const ownProfile=win.location.pathname.replace(/\/$/,"").toLowerCase()==="/"+owner;
+  const columns=ownProfile?[...doc.querySelectorAll('main [data-testid="primaryColumn"]')]:[];
+  const ownColumn=columns.length===1?columns[0]:null;
+  const ownFollowers=ownColumn&&settings.accounts?profileData({profile:true,surface:ownColumn,handle:owner},now).followers:null;
+  if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const loaded=page.post(raw.id),facts=mergePost(raw,loaded);const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
+    const ownKind=ownColumn&&ownColumn.contains(article)&&facts.author===owner&&!article.closest('[role="dialog"],[data-testid="sidebarColumn"]')?ownPostKind(article,loaded):null;
+    if(ownKind==="original")originalHistory.observe(facts);else if(ownKind)originalHistory.forget(facts.id);
     if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
-    history.observe(facts);posts.set(article,{facts,metric});
+    history.observe(facts);posts.set(article,{facts,metric,ownKind});
   }}
   if(settings.accounts||settings.relationships){
    for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[],fact=readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile});rows.push(fact);relations.set(s.handle,rows);const prior=priorSurfaces.get(s.surface);nextSurfaces.set(s.surface,{handle:s.handle,...fact});if(prior?.handle===s.handle&&typeof prior.following==="boolean"&&typeof fact.following==="boolean"&&prior.following!==fact.following){const c=changes.get(s.handle)??new Set();c.add(fact.following);changes.set(s.handle,c);}}
@@ -195,7 +211,8 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
   for(const [article,observed] of posts){
-   const post=postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
+   const original=observed.ownKind?originalPostDisplay(observed.facts,observed.ownKind,originalHistory.compare(observed.facts),ownFollowers):null;
+   const post=original??postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
    if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal,post.hotKind);
   }

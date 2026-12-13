@@ -17,8 +17,18 @@
   const row={handle:h,id:uid,following:agree(bool(r.following),bool(l.following),bool(v.following)),followsYou:agree(bool(r.followed_by),bool(l.followed_by),bool(v.followed_by)),followers:agree(num(n.followers),num(l.followers_count),num(v.followers_count)),followingCount:agree(num(n.following),num(l.friends_count),num(v.friends_count)),createdAt:agree(date(c.created_at),date(l.created_at),date(v.created_at))};
   return Object.keys(row).some(k=>!["handle","id"].includes(k)&&row[k]!==null)?row:null;
  }
+ // Narrow public post-type evidence from the existing allowlisted loaded
+ // Tweet row. Missing root or quote flag does not prove originality.
+ function tweetKind(v,l,tid){
+  if(rec(v.retweeted_status_result)||rec(l.retweeted_status_result)||id(l.retweeted_status_id_str))return "repost";
+  if(id(l.in_reply_to_status_id_str)||id(l.in_reply_to_user_id_str))return "reply";
+  const conversation=id(l.conversation_id_str);
+  if(conversation&&conversation!==tid)return "reply";
+  if(l.is_quote_status===true||rec(v.quoted_status_result)||id(l.quoted_status_id_str))return "quote";
+  return conversation===tid&&l.is_quote_status===false?"original":null;
+ }
  function tweet(v){if(!rec(v)||v.__typename!=="Tweet")return null;const l=v.legacy??{},c=v.counts??{},tid=agree(id(v.rest_id),id(l.id_str));if(!tid)return null;
-  return {id:tid,createdAt:agree(date(l.created_at),date(v.core?.created_at),date(v.created_at)),views:agree(num(v.views?.count),num(c.view_count)),replies:agree(num(l.reply_count),num(c.reply_count)),likes:agree(num(l.favorite_count),num(c.favorite_count)),reposts:agree(num(l.retweet_count),num(c.retweet_count)),bookmarks:agree(num(l.bookmark_count),num(c.bookmark_count))};
+  return {id:tid,kind:tweetKind(v,l,tid),createdAt:agree(date(l.created_at),date(v.core?.created_at),date(v.created_at)),views:agree(num(v.views?.count),num(c.view_count)),replies:agree(num(l.reply_count),num(c.reply_count)),likes:agree(num(l.favorite_count),num(c.favorite_count)),reposts:agree(num(l.retweet_count),num(c.retweet_count)),bookmarks:agree(num(l.bookmark_count),num(c.bookmark_count))};
  }
  // Known public timeline wrappers only. No raw payloads leave this world.
  const keys=["data","user","user_result","user_results","result","results","tweet","tweet_results","tweetResult","core","timeline","timeline_v2","timelineV2","instructions","entries","entry","content","item","itemContent","items","moduleItems","home","home_timeline_urt","search_by_raw_query","search_timeline","threaded_conversation_with_injections_v2","tweets","legacy","retweeted_status_result","quoted_status_result"];
@@ -42,7 +52,7 @@
  // Merge fragments only within one observation. Explicit false/zero are facts.
  // A conflicting stable identity invalidates the handle; a conflicting field
  // remains unknown for the rest of the snapshot, even after another fragment.
- const userFields=["following","followsYou","followers","followingCount","createdAt"],postFields=["createdAt","views","replies","likes","reposts","bookmarks"];
+ const userFields=["following","followsYou","followers","followingCount","createdAt"],postFields=["createdAt","views","replies","likes","reposts","bookmarks","kind"];
  function collector(fields,keyOf){
   const rows=new Map(),conflicts=new Map(),invalid=new Set();
   return {add(row){
@@ -173,7 +183,7 @@
   const page=!ownerChanged&&who===initialOwner?pageRows(wanted,ids):{u:new Map(),p:new Map(),invalid:new Set()};
   const merge=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{}))if(v!==null&&v!==undefined)out[k]=v;return out;};
   const u=[...wanted].map(k=>{const cached=users.get(k),local=page.u.get(k);if(page.invalid.has(k)||(!cached&&!local))return null;if(cached&&local&&cached.id&&local.id&&cached.id!==local.id)return null;return merge(local,cached);}).filter(Boolean);
-  const p=[...ids].map(k=>{const cached=posts.get(k),local=page.p.get(k);return cached||local?merge(local,cached):null;}).filter(Boolean);
+  const p=[...ids].map(k=>{const cached=posts.get(k),local=page.p.get(k);if(!cached&&!local)return null;const row=merge(local,cached);if(cached?.kind&&local?.kind&&cached.kind!==local.kind)row.kind=null;return row;}).filter(Boolean);
   // Only enabled fields, only requested visible identities. Not a privileged channel.
   window.postMessage({tag:TAG,type:"result",nonce:m.nonce,owner:who,users:u.map(r=>({handle:r.handle,id:r.id,...(mode.relationships?{following:r.following??null,followsYou:r.followsYou??null}:{}),...(mode.accounts?{followers:r.followers??null,followingCount:r.followingCount??null,createdAt:r.createdAt??null}:{})})),posts:mode.posts?p.map(({at,...r})=>r):[]},location.origin);
  }

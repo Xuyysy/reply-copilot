@@ -6,6 +6,7 @@ const id=v=>typeof v==="string"&&/^\d{1,25}$/.test(v)?v:null;
 const number=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const bool=v=>typeof v==="boolean"?v:null;
 const date=v=>Number.isSafeInteger(v)&&v>=1142899200000&&v<=Date.now()+60000?v:null;
+const kind=v=>["original","quote","reply","repost"].includes(v)?v:null;
 export function createPageClient(win,onChange){
  const enabled=["https://x.com","https://twitter.com"].includes(win.location?.origin)&&typeof win.postMessage==="function";
  let owner=null,pending=null,users=new Map(),posts=new Map(),last=0,disposed=false,lastContent="",lastAt=0;
@@ -27,7 +28,7 @@ export function createPageClient(win,onChange){
   for(const r of m.users){if(!r||!p.hs.has(handle(r.handle))||(r.id!==null&&!id(r.id)))continue;const h=handle(r.handle);
    if(u.has(h)){u.set(h,null);continue;}
    u.set(h,{id:r.id,following:p.settings.relationships?bool(r.following):null,followsYou:p.settings.relationships?bool(r.followsYou):null,followers:p.settings.accounts?number(r.followers):null,followingCount:p.settings.accounts?number(r.followingCount):null,createdAt:p.settings.accounts?date(r.createdAt):null});}
-  if(p.settings.posts)for(const r of m.posts){if(!r||!p.ps.has(id(r.id)))continue;if(t.has(r.id)){t.set(r.id,null);continue;}t.set(r.id,{createdAt:date(r.createdAt),views:number(r.views),replies:number(r.replies),likes:number(r.likes),reposts:number(r.reposts),bookmarks:number(r.bookmarks)});}
+  if(p.settings.posts)for(const r of m.posts){if(!r||!p.ps.has(id(r.id)))continue;if(t.has(r.id)){t.set(r.id,null);continue;}t.set(r.id,{kind:kind(r.kind),createdAt:date(r.createdAt),views:number(r.views),replies:number(r.replies),likes:number(r.likes),reposts:number(r.reposts),bookmarks:number(r.bookmarks)});}
   const content=JSON.stringify([[...u],[...t]]);users=u;posts=t;lastAt=Date.now();if(content!==lastContent){lastContent=content;onChange();}
  }
  if(enabled)win.addEventListener("message",receive);

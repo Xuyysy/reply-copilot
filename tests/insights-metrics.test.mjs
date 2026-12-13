@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals,postIdTime} from "../staging/insights/metrics.js";
+import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay} from "../staging/insights/metrics.js";
 test("count parsing preserves rounded estimates and refuses ambiguity",()=>{
  assert.deepEqual(parseCount("12,800 Followers"),{value:12800,approx:false});
  assert.deepEqual(parseCount("1.2万 粉丝"),{value:12000,approx:true});
@@ -80,4 +80,20 @@ test("modern canonical snowflake timestamp is exact and rejects short, future an
  const now=Date.UTC(2026,11,2,4,0),created=now-600000,encode=t=>String((BigInt(t)-1288834974657n)<<22n);
  assert.equal(postIdTime(encode(created),now),created);
  for(const id of ["789","not-a-post","9223372036854775808",encode(now+120000)])assert.ok(Number.isNaN(postIdTime(id,now)));
+});
+
+test("own-original comparison excludes other kinds, respects missing counts and keeps the ordinary 24h limit",()=>{
+ const now=1800000000000,n=value=>({value,approx:false});
+ const row=(id,value,age=3000)=>({id:String(id),author:"viewer",createdAt:now-age*60000,now,views:n(value),likes:n(220),replies:n(36),reposts:n(18),bookmarks:n(26)});
+ const own=createObservedBaseline({maxAge:30*1440}),ordinary=createObservedBaseline(),current=row(99,12400);
+ for(let i=1;i<=5;i++){own.observe(row(i,3875));ordinary.observe(row(i,3875));}
+ assert.equal(ordinary.compare(current).multiple,null);
+ const result=originalPostDisplay(current,"original",own.compare(current),n(2000));
+ assert.match(result.short,/原创透视/);assert.match(result.detail,/公开浏览量 12,400/);assert.match(result.detail,/可见互动率 2.42%/);assert.match(result.detail,/相对原创表现 3.2×/);assert.match(result.detail,/不是合格收益曝光/);
+ assert.equal(originalPostDisplay(current,"reply",own.compare(current),null),null);
+ assert.equal(originalPostDisplay(current,"quote",own.compare(current),null),null);
+ assert.equal(originalPostDisplay(current,"repost",own.compare(current),null),null);
+ const unknown=originalPostDisplay(current,"unknown",own.compare(current),null);assert.match(unknown.short,/类型待核实/);assert.doesNotMatch(unknown.detail,/相对原创表现 3.2/);
+ assert.match(originalPostDisplay({...current,bookmarks:null},"original",own.compare(current),null).detail,/可见互动率 数据不足/);
+ own.forget("1");assert.equal(own.compare(current).samples,4);assert.equal(own.compare(current).multiple,null);
 });
