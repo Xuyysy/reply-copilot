@@ -93,5 +93,7 @@ export function originalPostDisplay(facts,kind,baseline,followers){
  if(kind==="original")detail.push(comparable?"相对原创表现 "+comparable+"（同作者、相近发布时长的 "+baseline.samples+" 条已观察原创帖；中位数 "+baseline.median.toLocaleString("zh-CN")+" 浏览）":"相对原创表现：可比原创样本不足或基准不可用（至少 5 条其他原创帖）");
  else detail.push("原创身份证据不足，不计入原创对比。");
  detail.push("仅当前标签页已观察数据；不是合格收益曝光或收益金额。");
- return {short:[label,countLabel(facts.views)+"览",rate,comparable??(propagation?propagation+"粉":null)].filter(Boolean).join(" "),detail:detail.join("\n"),signal:"",hotKind:null};
+ const interactions=[["点赞",facts.likes],["回复",facts.replies],["转发",facts.reposts],["收藏",facts.bookmarks]].map(([label,n])=>({label,value:valid(n)?n.value:null,approx:Boolean(n?.approx)}));
+ const comparison=comparable&&baseline.samples>=5&&Number.isFinite(baseline.median)&&baseline.median>0?{current:facts.views.value,median:baseline.median,samples:baseline.samples}:null;
+ return {short:[label,countLabel(facts.views)+"览",rate,comparable??(propagation?propagation+"粉":null)].filter(Boolean).join(" "),detail:detail.join("\n"),signal:"",hotKind:null,panel:{label,kind,views,rate,propagation,comparable,samples:kind==="original"?(baseline?.samples??0):null,interactions,comparison}};
 }

@@ -97,3 +97,12 @@ test("own-original comparison excludes other kinds, respects missing counts and 
  assert.match(originalPostDisplay({...current,bookmarks:null},"original",own.compare(current),null).detail,/可见互动率 数据不足/);
  own.forget("1");assert.equal(own.compare(current).samples,4);assert.equal(own.compare(current).multiple,null);
 });
+
+test("original chart data preserves unknown versus zero and actual comparable values",()=>{
+ const n=value=>({value,approx:false}),facts={views:n(1200),likes:n(12),replies:n(0),reposts:null,bookmarks:{value:20,approx:true},now:1800000000000,createdAt:1799999400000};
+ const model=originalPostDisplay(facts,"original",{multiple:3,median:400,samples:5},n(300)).panel;
+ assert.deepEqual(model.interactions.map(r=>[r.label,r.value,r.approx]),[["点赞",12,false],["回复",0,false],["转发",null,false],["收藏",20,true]]);
+ assert.equal(model.rate,null);assert.deepEqual(model.comparison,{current:1200,median:400,samples:5});
+ assert.equal(originalPostDisplay(facts,"unknown",{multiple:3,median:400,samples:5},null).panel.comparison,null);
+ assert.equal(originalPostDisplay(facts,"original",{multiple:null,median:null,samples:4},null).panel.comparison,null);
+});

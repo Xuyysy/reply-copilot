@@ -161,24 +161,37 @@ test("packaged own profile original insight: explicit root evidence, quote/reply
  const root=fileURLToPath(new URL("../",import.meta.url)),extensionPath=fileURLToPath(new URL("../dist/staging",import.meta.url));
  execFileSync(process.execPath,["scripts/build.js","staging"],{cwd:root,env:{...process.env,REPLY_COPILOT_WEBSITE_URL:"https://staging.x-reply-helper.top",REPLY_COPILOT_API_URL:"https://api-staging.x-reply-helper.top"},stdio:"pipe"});
  const url="https://x.com/viewer",created=new Date(Date.now()-10*60000).toISOString();
- const make=(id,kind,context="")=>{
+ const make=(id,kind,context="",views=12400)=>{
   const legacy={id_str:id,conversation_id_str:kind==="reply"?"999":id,is_quote_status:kind==="quote",favorite_count:220,reply_count:36,retweet_count:18,bookmark_count:26,created_at:created};
   if(kind==="unknown")delete legacy.is_quote_status;
-  const record={__typename:"Tweet",rest_id:id,legacy,views:{count:"12400"}};
-  return '<article data-testid="tweet" id="p'+id+'" style="width:650px">'+context+'<div data-testid="User-Name" style="display:flex;align-items:center;gap:4px;height:24px"><a href="/viewer">Viewer</a><a href="/viewer/status/'+id+'"><time datetime="'+created+'">10m</time></a></div><div data-testid="tweetText">native own post</div><button data-testid="reply" aria-label="36 replies"></button><button data-testid="like" aria-label="220 likes"></button><button data-testid="retweet" aria-label="18 reposts"></button><button data-testid="bookmark" aria-label="26 bookmarks"></button><a href="/viewer/status/'+id+'/analytics" aria-label="12400 views">12400</a></article><script>Object.defineProperty(document.getElementById("p'+id+'"),"__reactProps$fixture",{value:{tweet:'+JSON.stringify(record)+'}})</script>';
+  const record={__typename:"Tweet",rest_id:id,legacy,views:{count:String(views)}};
+  return '<article data-testid="tweet" id="p'+id+'" style="width:650px">'+context+'<div data-testid="User-Name" style="display:flex;align-items:center;gap:4px;height:24px"><a href="/viewer">Viewer</a><a href="/viewer/status/'+id+'"><time datetime="'+created+'">10m</time></a></div><div data-testid="tweetText">native own post</div><div role="group"><button data-testid="reply" aria-label="36 replies"></button><button data-testid="like" aria-label="220 likes"></button><button data-testid="retweet" aria-label="18 reposts"></button><button data-testid="bookmark" aria-label="26 bookmarks"></button><a href="/viewer/status/'+id+'/analytics" aria-label="'+views+' views">'+views+'</a></div></article><script>Object.defineProperty(document.getElementById("p'+id+'"),"__reactProps$fixture",{value:{tweet:'+JSON.stringify(record)+'}})</script>';
  };
- const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div data-testid="primaryColumn"><a href="/viewer/followers" aria-label="2000 Followers">2000 Followers</a>'+make("101","original")+make("102","quote")+make("103","reply")+make("104","unknown")+make("105","original",'<div data-testid="socialContext">You reposted</div>')+'</div></main><script>window.momentumReady=true</script>';
+ const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div data-testid="primaryColumn"><a href="/viewer/followers" aria-label="2000 Followers">2000 Followers</a>'+make("101","original")+make("102","quote")+make("103","reply")+make("104","unknown")+make("105","original",'<div data-testid="socialContext">You reposted</div>')+Array.from({length:5},(_,i)=>make(String(106+i),"original","",3875)).join("")+'</div></main><script>window.momentumReady=true</script>';
  await withMomentumBrowser(html,async({evaluate,call,fixtureRequests})=>{
   await call("Page.bringToFront");
   const wait=async expr=>{for(let i=0;i<400;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Original profile fixture timeout: "+expr+"; "+JSON.stringify(await evaluate('Array.from(document.querySelectorAll(".xrh-insight-v1"),n=>n.getAttribute("aria-label"))')));};
-  await wait('document.querySelector("#p101 .xrh-insight-v1")?.getAttribute("aria-label").includes("原创透视")');
-  assert.ok(await evaluate('document.querySelector("#p101 .xrh-insight-v1").getAttribute("aria-label").includes("可见互动率 2.42%")'));
-  assert.ok(await evaluate('document.querySelector("#p101 .xrh-insight-v1").getAttribute("aria-label").includes("传播倍数 6.20×")'));
-  await wait('document.querySelector("#p104 .xrh-insight-v1")?.getAttribute("aria-label").includes("类型待核实")');
-  for(const id of ["102","103","105"])assert.equal(await evaluate('Boolean(document.querySelector("#p'+id+' .xrh-insight-v1")?.getAttribute("aria-label").includes("原创透视"))'),false);
-  assert.ok(await evaluate('Array.from(document.querySelectorAll("article")).every(n=>n.querySelectorAll(".xrh-insight-v1").length<=1)'));
+  const panel='document.querySelector("#p101 .xrh-original-panel-v1")',shadow=panel+'.shadowRoot';
+  await wait(panel+'?.getAttribute("aria-label").includes("相对原创表现 3.2×")');
+  assert.ok(await evaluate(panel+'.getAttribute("aria-label").includes("可见互动率 2.42%")'));
+  assert.ok(await evaluate(panel+'.getAttribute("aria-label").includes("传播倍数 6.20×")'));
+  assert.equal(await evaluate(shadow+'.querySelector("details").open'),false);
+  assert.equal(await evaluate(shadow+'.querySelector(".body").children.length'),0);
+  const click=async()=>{const point=await evaluate('(()=>{const n='+shadow+'.querySelector("summary");n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point});};
+  await evaluate('window.postClicks=0;document.querySelector("#p101").addEventListener("click",()=>window.postClicks++);true');
+  await click();await wait(shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").textContent.includes("原创浏览量对比")');
+  assert.equal(await evaluate('window.postClicks'),0);
+  assert.equal(await evaluate(shadow+'.querySelectorAll(".barrow").length'),6);
+  assert.ok(await evaluate('(()=>{const p='+panel+',a=document.querySelector("#p101"),r=p.getBoundingClientRect();return p.previousElementSibling.getAttribute("role")==="group"&&r.left>=a.getBoundingClientRect().left-1&&r.right<=a.getBoundingClientRect().right+1})()'));
+  await evaluate('document.querySelector("#p101 [data-testid=like]").setAttribute("aria-label","240 likes");true');
+  await wait(shadow+'.querySelector(".body").textContent.includes("240")');
+  assert.equal(await evaluate(shadow+'.querySelector("details").open'),true);
+  await click();await wait('!'+shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").children.length===0');
+  await wait('document.querySelector("#p104 .xrh-original-panel-v1")?.getAttribute("aria-label").includes("类型待核实")');
+  for(const id of ["102","103","105"])assert.equal(await evaluate('Boolean(document.querySelector("#p'+id+' .xrh-original-panel-v1"))'),false);
+  assert.ok(await evaluate('Array.from(document.querySelectorAll("article")).every(n=>n.querySelectorAll(".xrh-insight-v1,.xrh-original-panel-v1").length<=1)'));
   assert.ok(!fixtureRequests.some(u=>u.includes("/i/api/graphql/")));
   await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
-  await wait('!Array.from(document.querySelectorAll(".xrh-insight-v1")).some(n=>n.getAttribute("aria-label").includes("原创透视")||n.getAttribute("aria-label").includes("本人帖·类型待核实"))');
+  await wait('!document.querySelector(".xrh-original-panel-v1")&&!Array.from(document.querySelectorAll(".xrh-insight-v1")).some(n=>n.getAttribute("aria-label").includes("原创透视")||n.getAttribute("aria-label").includes("本人帖·类型待核实"))');
  },{extensionPath,fixtureUrl:url});
 });

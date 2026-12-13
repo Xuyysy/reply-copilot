@@ -85,3 +85,116 @@ export function createInstantTooltip(win){
  win.addEventListener("resize",hide);win.addEventListener("popstate",hide);win.navigation?.addEventListener("currententrychange",hide);
  return {attach,refresh,detach,hide,dispose(){hide();doc.removeEventListener("keydown",key);doc.removeEventListener("scroll",hide,true);doc.removeEventListener("visibilitychange",hide);win.removeEventListener("resize",hide);win.removeEventListener("popstate",hide);win.navigation?.removeEventListener("currententrychange",hide);}};
 }
+
+
+// Native disclosure, isolated from native post text and action extraction.
+// Charts use only actual observed counts, no invented historical points.
+export const ORIGINAL_PANEL_CLASS="xrh-original-panel-v1";
+const PANEL_CSS=`
+:host{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;margin-top:8px;color:inherit;font:13px/1.45 system-ui,sans-serif;text-align:start;white-space:normal;overflow-wrap:anywhere}
+*{box-sizing:border-box}
+details{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+summary{list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-height:34px;padding:7px 10px;cursor:pointer;outline-offset:-3px}
+summary::-webkit-details-marker{display:none}
+summary:focus-visible{outline:2px solid #1d9bf0}
+.heading{font-weight:700;color:var(--accent)}
+.short{font-variant-numeric:tabular-nums;font-weight:600;flex:1;min-width:0}
+.arrow{margin-inline-start:auto;color:var(--muted);font-size:12px;flex:none}
+.body{border-top:1px solid var(--line);padding:12px;display:grid;gap:14px}
+details:not([open]) .body{display:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:8px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
+.label,.note{color:var(--muted);font-size:11px}
+.value{font-weight:700;font-size:19px;font-variant-numeric:tabular-nums;margin-top:2px}
+h4{margin:0 0 8px;font-size:13px;font-weight:650}
+.chart{display:grid;gap:8px}
+.barrow{display:grid;gap:4px}
+.barlabel{display:flex;justify-content:space-between;gap:6px;font-variant-numeric:tabular-nums}
+.track{height:7px;border-radius:4px;background:var(--track);overflow:hidden}
+.fill{height:100%;border-radius:4px;background:#1d9bf0}
+.fill.reference{background:var(--reference)}
+.note{margin:0}
+`;
+export function createOriginalPanels(win){
+ const doc=win.document,entries=new Map();
+ const owned=(n,a)=>n.closest("article")===a&&!n.closest('[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]')&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(n,a);
+ function target(article){
+  const controls=[...article.querySelectorAll('[data-testid="reply"],[data-engagement-action="reply"]')].filter(n=>owned(n,article));
+  const groups=[...new Set(controls.map(n=>n.closest('[role="group"]')).filter(g=>g&&owned(g,article)))];
+  if(groups.length>1)return null;
+  let anchor=groups[0]??(controls.length===1&&controls[0].parentElement===article?controls[0]:null);
+  if(!anchor)return null;
+  for(let parent=anchor.parentElement;parent&&article.contains(parent);anchor=parent,parent=parent.parentElement){
+   if(parent.closest('a,button,[role="button"],[contenteditable="true"]'))return null;
+   const cs=win.getComputedStyle(parent),as=win.getComputedStyle(anchor);
+   if(/^(absolute|fixed)$/.test(cs.position)||/^(absolute|fixed)$/.test(as.position))return null;
+   const flow=cs.display==="block"||cs.display==="flow-root"||((cs.display==="flex"||cs.display==="inline-flex")&&cs.flexDirection==="column");
+   if(flow&&!/hidden|clip|scroll|auto/.test(cs.overflowY)&&parent.getBoundingClientRect().width>=140){
+    if(!groups.length&&parent!==article)return null;
+    return {parent,anchor:groups.length?anchor:null};
+   }
+   if(parent===article)break;
+  }
+  return null;
+ }
+ const el=(tag,cls,copy)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(copy!==undefined)n.textContent=copy;return n;};
+ function theme(host,article){
+  const rgb=win.getComputedStyle(article).color.match(/\d+(?:\.\d+)?/g)?.slice(0,3).map(Number)??[];
+  const dark=rgb.length===3&&(rgb[0]+rgb[1]+rgb[2])/3>150;
+  const values={"--line":dark?"#38444d":"#e1e8ed","--panel":dark?"rgba(255,255,255,.025)":"#fff","--track":dark?"#263441":"#e7eef3","--reference":dark?"#8498aa":"#94a3b8","--muted":dark?"#a5b3bf":"#536471","--accent":dark?"#54b5f5":"#1683cd"};
+  for(const [k,v] of Object.entries(values))if(host.style.getPropertyValue(k)!==v)host.style.setProperty(k,v);
+ }
+ const number=(n,approx=false)=>(approx?"≈":"")+n.toLocaleString("zh-CN");
+ function renderBody(entry,model){
+  const body=entry.body;body.replaceChildren();
+  const tiles=el("div","tiles");
+  for(const [label,value] of [["公开浏览量",model.views],["可见互动率",model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable]]){
+   const tile=el("div","tile");tile.append(el("div","label",label),el("div","value",value??"—"));tiles.append(tile);
+  }
+  body.append(tiles);
+  const chart=(heading,rows,max)=>{
+   const section=el("section","chart");section.append(el("h4","",heading));
+   for(const row of rows){
+    const line=el("div","barrow"),labels=el("div","barlabel");
+    labels.append(el("span","",row.label),el("strong","",row.value===null?"未知":number(row.value,row.approx)));line.append(labels);
+    if(row.value!==null){const track=el("div","track"),fill=el("div","fill"+(row.reference?" reference":""));track.setAttribute("aria-hidden","true");fill.style.width=(max>0?Math.min(100,100*row.value/max):0)+"%";track.append(fill);line.append(track);}
+    section.append(line);
+   }
+   body.append(section);
+  };
+  chart("互动构成（次数）",model.interactions,Math.max(0,...model.interactions.map(r=>r.value??0)));
+  if(model.comparison){
+   const {current,median,samples}=model.comparison;
+   chart("原创浏览量对比",[{label:"同龄原创中位数",value:median,reference:true},{label:"当前帖子",value:current}],Math.max(current,median));
+   body.append(el("p","note","可比原创样本："+samples+" 条其他帖子；相近发布时长。"));
+  }else body.append(el("p","note",model.kind==="unknown"?"原创类型待核实，不参与原创比较。":"原创比较：已观察 "+model.samples+" 条可比原创；至少需要 5 条且基准有效。"));
+  body.append(el("p","note","可见互动率＝点赞、回复、转发、收藏之和 ÷ 公开浏览量（不含引用）。传播倍数＝公开浏览量 ÷ 当前粉丝数。≈ 为近似值，— 为数据不足。仅当前标签页观察，不代表合格收益曝光或收益。"));
+ }
+ function remove(article){entries.get(article)?.host.remove();entries.delete(article);}
+ function show(article,id,display){
+  const slot=target(article);if(!slot||!display?.panel){remove(article);return false;}
+  let entry=entries.get(article);
+  if(entry&&(entry.id!==id||entry.host.parentElement!==slot.parent||!entry.host.isConnected||(slot.anchor&&entry.host.previousElementSibling!==slot.anchor))){remove(article);entry=null;}
+  if(!entry){
+   const host=el("div",ORIGINAL_PANEL_CLASS),shadow=host.attachShadow({mode:"open"}),style=el("style","",PANEL_CSS),details=el("details"),summary=el("summary"),heading=el("span","heading"),short=el("span","short"),arrow=el("span","arrow","展开 ▾"),body=el("div","body");
+   summary.append(heading,short,arrow);details.append(summary,body);shadow.append(style,details);
+   entry={id,host,details,heading,short,arrow,body,model:null,signature:null,bodySignature:null};
+   for(const event of ["click","dblclick","pointerdown","pointerup","mousedown","mouseup","keydown","keyup"])host.addEventListener(event,e=>e.stopPropagation());
+   details.addEventListener("toggle",()=>{arrow.textContent=details.open?"收起 ▴":"展开 ▾";if(details.open&&entry.model&&entry.bodySignature!==entry.signature){renderBody(entry,entry.model);entry.bodySignature=entry.signature;}if(!details.open){body.replaceChildren();entry.bodySignature=null;}});
+   if(slot.anchor)slot.anchor.after(host);else slot.parent.append(host);
+   const bounds=article.getBoundingClientRect(),box=host.getBoundingClientRect();
+   if(box.width<=0||box.left<bounds.left-1||box.right>bounds.right+1){host.remove();return false;}
+   entries.set(article,entry);
+  }
+  theme(entry.host,article);
+  const signature=JSON.stringify(display.panel);
+  if(signature!==entry.signature){
+   entry.model=display.panel;entry.signature=signature;
+   entry.heading.textContent=display.panel.label;entry.short.textContent=display.short.slice(display.panel.label.length).trim().split(" ").join(" · ");
+   entry.host.setAttribute("aria-label",display.detail);
+   if(entry.details.open){renderBody(entry,entry.model);entry.bodySignature=signature;}
+  }
+  return true;
+ }
+ return {show,prune(live){for(const [article] of entries)if(!live.has(article)||!article.isConnected)remove(article);},clear(){for(const [article] of entries)remove(article);},get size(){return entries.size;}};
+}

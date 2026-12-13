@@ -1,6 +1,6 @@
 import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
-import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts} from "./presentation.js";
+import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts,createOriginalPanels,ORIGINAL_PANEL_CLASS} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
 import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
@@ -58,9 +58,9 @@ function ownPostKind(article,loaded){
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
  const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
- const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline(),originalHistory=createObservedBaseline({maxAge:30*1440});
+ const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline(),originalHistory=createObservedBaseline({maxAge:30*1440}),originalPanels=createOriginalPanels(win);
  function report(value){try{onStatus(value);}catch{}}
- function clear(){tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();originalHistory.clear();page.clear();}
+ function clear(){originalPanels.clear();tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();originalHistory.clear();page.clear();}
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -210,14 +210,17 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   }
   // Post-only display on recognized native name headers, including own posts.
   // Never append a new row if a reliable existing header is not found.
+  const livePanels=new Set();
   for(const [article,observed] of posts){
    const original=observed.ownKind?originalPostDisplay(observed.facts,observed.ownKind,originalHistory.compare(observed.facts),ownFollowers):null;
+   if(original&&originalPanels.show(article,observed.facts.id,original)){livePanels.add(article);continue;}
    const post=original??postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
    if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal,post.hotKind);
   }
+  originalPanels.prune(livePanels);
   for(const [key,entry] of marks)if(!live.has(key)||!key.isConnected){tooltip.detach(entry.node);marks.delete(key);}
-  report(marks.size?"ready":live.size?"no_fit":surfaces.length?"no_evidence":"no_surfaces");
+  report(marks.size||originalPanels.size?"ready":live.size?"no_fit":surfaces.length?"no_evidence":"no_surfaces");
 
  }
  function cancelScheduled(){epoch++;scheduled=false;if(frame!==null)win.cancelAnimationFrame?.(frame);if(deadline!==null)win.clearTimeout(deadline);frame=deadline=null;}
@@ -229,7 +232,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   frame=win.requestAnimationFrame(run);if(typeof win.setTimeout==="function")deadline=win.setTimeout(run,120);
  }
  function disconnect(){cancelScheduled();observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
- const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{const relevant=records.filter(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS)));});if(!relevant.length)return;const controls='button[data-testid$="-follow"],button[data-testid$="-unfollow"],button[data-testid="follow"],button[data-testid="unfollow"],button[data-slot="xds-button"],button[aria-label*="@"]';const urgent=settings.relationships&&relevant.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !!n?.closest(controls)||(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(x=>x.nodeType===1&&(x.matches(controls)||x.querySelector(controls))));});schedule(urgent);});
+ const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{const relevant=records.filter(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)));});if(!relevant.length)return;const controls='button[data-testid$="-follow"],button[data-testid$="-unfollow"],button[data-testid="follow"],button[data-testid="unfollow"],button[data-slot="xds-button"],button[aria-label*="@"]';const urgent=settings.relationships&&relevant.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !!n?.closest(controls)||(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(x=>x.nodeType===1&&(x.matches(controls)||x.querySelector(controls))));});schedule(urgent);});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
  timer=win.setInterval(schedule,5000);schedule(true);});
  const onVisibility=()=>{if(doc.visibilityState==="visible"){cancelScheduled();schedule(true);}};doc.addEventListener("visibilitychange",onVisibility);
