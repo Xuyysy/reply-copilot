@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay} from "../staging/insights/metrics.js";
+import {parseCount,derivePostMetrics,joinedLabel,countLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay,groupMetricCount} from "../staging/insights/metrics.js";
 test("count parsing preserves rounded estimates and refuses ambiguity",()=>{
  assert.deepEqual(parseCount("12,800 Followers"),{value:12800,approx:false});
  assert.deepEqual(parseCount("1.2万 粉丝"),{value:12000,approx:true});
@@ -94,7 +94,7 @@ test("own-original comparison excludes other kinds, respects missing counts and 
  assert.equal(originalPostDisplay(current,"quote",own.compare(current),null),null);
  assert.equal(originalPostDisplay(current,"repost",own.compare(current),null),null);
  const unknown=originalPostDisplay(current,"unknown",own.compare(current),null);assert.match(unknown.short,/类型待核实/);assert.doesNotMatch(unknown.detail,/相对原创表现 3.2/);
- assert.match(originalPostDisplay({...current,bookmarks:null},"original",own.compare(current),null).detail,/可见互动率 数据不足/);
+ assert.match(originalPostDisplay({...current,bookmarks:null},"original",own.compare(current),null).detail,/已知互动率（3\/4项） 2.21%/);
  own.forget("1");assert.equal(own.compare(current).samples,4);assert.equal(own.compare(current).multiple,null);
 });
 
@@ -102,7 +102,24 @@ test("original chart data preserves unknown versus zero and actual comparable va
  const n=value=>({value,approx:false}),facts={views:n(1200),likes:n(12),replies:n(0),reposts:null,bookmarks:{value:20,approx:true},now:1800000000000,createdAt:1799999400000};
  const model=originalPostDisplay(facts,"original",{multiple:3,median:400,samples:5},n(300)).panel;
  assert.deepEqual(model.interactions.map(r=>[r.label,r.value,r.approx]),[["点赞",12,false],["回复",0,false],["转发",null,false],["收藏",20,true]]);
- assert.equal(model.rate,null);assert.deepEqual(model.comparison,{current:1200,median:400,samples:5});
+ assert.equal(model.rate,"≈2.67%");assert.equal(model.rateLabel,"已知互动率（3/4项）");assert.deepEqual(model.comparison,{current:1200,median:400,samples:5});
  assert.equal(originalPostDisplay(facts,"unknown",{multiple:3,median:400,samples:5},null).panel.comparison,null);
  assert.equal(originalPostDisplay(facts,"original",{multiple:null,median:null,samples:4},null).panel.comparison,null);
+});
+
+test("low-view own-post rate and named group counts do not fabricate zeros",()=>{
+ const n=value=>({value,approx:false}),facts={views:n(28),likes:n(2),replies:n(1),reposts:n(0),bookmarks:n(0),createdAt:1799999400000,now:1800000000000};
+ const display=originalPostDisplay(facts,"unknown",null,n(2000));
+ assert.equal(display.panel.rate,"10.71%");
+ assert.equal(display.panel.rateLabel,"可见互动率");
+ assert.equal(display.panel.lowViews,true);
+ assert.equal(originalPostDisplay({...facts,bookmarks:null},"unknown",null,null).panel.rateLabel,"已知互动率（3/4项）");
+ assert.equal(originalPostDisplay({...facts,views:n(0)},"unknown",null,null).panel.rate,null);
+ const group="1 reply, 0 reposts, 2 likes, 0 bookmarks, 28 views";
+ for(const [key,value] of Object.entries({replies:1,reposts:0,likes:2,bookmarks:0,views:28}))assert.deepEqual(groupMetricCount(group,key),n(value));
+ assert.deepEqual(groupMetricCount("2 回复，1.2万 浏览，0 收藏","views"),{value:12000,approx:true});
+ assert.deepEqual(groupMetricCount("2,000 likes, 12 views","likes"),n(2000));
+ assert.equal(groupMetricCount("2 likes, 3 likes","likes"),null);
+ assert.equal(groupMetricCount("28 views","bookmarks"),null);
+ assert.equal(groupMetricCount("-2 likes","likes"),null);
 });

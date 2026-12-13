@@ -148,7 +148,7 @@ export function createOriginalPanels(win){
  function renderBody(entry,model){
   const body=entry.body;body.replaceChildren();
   const tiles=el("div","tiles");
-  for(const [label,value] of [["公开浏览量",model.views],["可见互动率",model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable]]){
+  for(const [label,value] of [["公开浏览量",model.views],[model.rateLabel,model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable]]){
    const tile=el("div","tile");tile.append(el("div","label",label),el("div","value",value??"—"));tiles.append(tile);
   }
   body.append(tiles);
@@ -168,7 +168,7 @@ export function createOriginalPanels(win){
    chart("原创浏览量对比",[{label:"同龄原创中位数",value:median,reference:true},{label:"当前帖子",value:current}],Math.max(current,median));
    body.append(el("p","note","可比原创样本："+samples+" 条其他帖子；相近发布时长。"));
   }else body.append(el("p","note",model.kind==="unknown"?"原创类型待核实，不参与原创比较。":"原创比较：已观察 "+model.samples+" 条可比原创；至少需要 5 条且基准有效。"));
-  body.append(el("p","note","可见互动率＝点赞、回复、转发、收藏之和 ÷ 公开浏览量（不含引用）。传播倍数＝公开浏览量 ÷ 当前粉丝数。≈ 为近似值，— 为数据不足。仅当前标签页观察，不代表合格收益曝光或收益。"));
+  body.append(el("p","note",(model.knownCount<4?"已知互动率仅包含已读到的 "+model.knownCount+"/4 项互动，并非完整率。":"可见互动率＝点赞、回复、转发、收藏之和 ÷ 公开浏览量（不含引用）。")+(model.lowViews?" 浏览量较少，比例仅描述当前数据。":"")+" 传播倍数＝公开浏览量 ÷ 当前粉丝数。≈ 为近似值，— 为数据不足。仅当前标签页观察，不代表合格收益曝光或收益。"));
  }
  function remove(article){entries.get(article)?.host.remove();entries.delete(article);}
  function show(article,id,display){

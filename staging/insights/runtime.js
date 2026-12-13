@@ -2,18 +2,23 @@ import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts,createOriginalPanels,ORIGINAL_PANEL_CLASS} from "./presentation.js";
 import {findSurfaces,visibleViewerHandle,readRelationship,mergeFacts,formatRelationship,handleOf} from "./relationships.js";
-import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay} from "./metrics.js";
+import {parseCount,derivePostMetrics,countLabel,joinedLabel,createObservedBaseline,deriveReplySignals,postIdTime,originalPostDisplay,groupMetricCount} from "./metrics.js";
 const MARK="xrh-insight-v1",MAX=300,TTL=15*60000;
 const blocked='[hidden],[aria-hidden="true"],[inert],[data-testid="tweetText"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."],[data-testid="UserDescription"]';
 const owned=(node,article)=>node.closest("article")===article&&!node.closest(blocked)&&!globalThis.ZaneReplyCopilotContent?.postExtractor?.isQuoteContent(node,article);
-const nativeCount=(n)=>parseCount(n?.getAttribute("aria-label")||n?.textContent||"");
+const nativeCount=n=>{
+ const label=n?.getAttribute("aria-label")||"";
+ // Modern controls may say just "Like" while their visible child has a count.
+ // Do not replace an ambiguous numeric aria label with another number.
+ return parseCount(label)||(!/\d/.test(label.normalize("NFKC"))?parseCount(n?.textContent||""):null);
+};
 function oneCount(nodes){const values=nodes.map(nativeCount).filter(Boolean);if(!values.length||new Set(values.map(x=>x.value)).size!==1)return null;return values.find(x=>!x.approx)??values[0];}
 function profileData(s,now){
  if(!(s.profile||s.surface.matches('[data-testid="HoverCard"],[data-base-ui-focusable][data-open]')))return {};
  const local=n=>!n.closest(blocked)&&!n.closest('article,[data-testid="UserCell"]');
  const result={};
  for(const [key,end] of [["followers","followers"],["following","following"]]){
-  const links=[...s.surface.querySelectorAll("a[href]")].filter(a=>{if(!local(a))return false;try{const u=new URL(a.getAttribute("href"),"https://x.com");return ["https://x.com","https://twitter.com"].includes(u.origin)&&u.pathname.toLowerCase()==="/"+s.handle+"/"+end;}catch{return false;}});
+  const links=[...s.surface.querySelectorAll("a[href]")].filter(a=>{if(!local(a))return false;try{const u=new URL(a.getAttribute("href"),"https://x.com");return ["https://x.com","https://twitter.com"].includes(u.origin)&&u.pathname.replace(/\/$/,"").toLowerCase()==="/"+s.handle+"/"+end;}catch{return false;}});
   const value=oneCount(links);if(value)result[key]=value;
  }
  const joined=[...s.surface.querySelectorAll('[data-testid="UserJoinDate"]')].filter(local).map(n=>joinedLabel(n.textContent,now)).filter(Boolean);
@@ -30,7 +35,15 @@ function postFacts(article,now){
  const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(article);
  if(!identity?.statusId||article.parentElement?.closest('article,[data-slot="embedded-tweet-frame"]')||article.closest('[data-testid="placementTracking"]'))return null;
  const own=selector=>[...article.querySelectorAll(selector)].filter(n=>owned(n,article));
- const get=(legacy,modern)=>oneCount(own('button[data-testid="'+legacy+'"],[role="button"][data-testid="'+legacy+'"],[data-engagement-action="'+modern+'"] a,[data-engagement-action="'+modern+'"] button,button[data-engagement-action="'+modern+'"]'));
+ const replyNodes=own('[data-testid="reply"],[data-engagement-action="reply"]');
+ const groups=[...new Set(replyNodes.map(n=>n.closest('[role="group"]')).filter(n=>n&&owned(n,article)))];
+ const group=groups.length===1?groups[0]:null;
+ const count=(nodes,key)=>{
+  const found=nodes.map(nativeCount).filter(Boolean);
+  if(found.length)return oneCount(nodes);
+  return groupMetricCount(group?.getAttribute("aria-label"),key);
+ };
+ const get=(legacy,modern,key)=>count(own(legacy.map(k=>'button[data-testid="'+k+'"],[role="button"][data-testid="'+k+'"]').join(",")+',[data-engagement-action="'+modern+'"],[data-engagement-action="'+modern+'"] a,[data-engagement-action="'+modern+'"] button'),key);
  const modern=globalThis.ZaneReplyCopilotContent?.postExtractor?.isModernPost(article)===true;
  // Native generic is not necessarily a view count: require the owned chart
  // sprite or an explicit view label, in the same engagement group as Reply.
@@ -39,12 +52,12 @@ function postFacts(article,now){
   return group&&group.closest('article')===article&&owned(control,article)&&group.querySelector('[data-engagement-action="reply"]')&&
    (n.querySelector('use[href="#icon-bar-chart"]')||/(?:\bviews?\b|浏览|瀏覽|表示回数)/i.test(control.getAttribute("aria-label")||n.getAttribute("aria-label")||n.textContent||""));
  }).map(n=>n.matches('a,button')?n:n.querySelector('a,button')||n):[];
- const views=oneCount([...new Set([...own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'),...generic])]);
+ const views=count([...new Set([...own('a[href$="/status/'+identity.statusId+'/analytics"],[data-engagement-action="analytics"],[data-engagement-action="views"],[data-engagement-action="analytics"] a,[data-engagement-action="views"] a'),...generic])],"views");
  const times=own("time[datetime]").filter(n=>{const a=n.closest("a[href]");try{return new URL(a.href).pathname.endsWith("/status/"+identity.statusId);}catch{return false;}});
  const nativeTime=times.length===1?Date.parse(times[0].getAttribute("datetime")):NaN;
  const createdAt=Number.isFinite(nativeTime)?nativeTime:modern?postIdTime(identity.statusId,now):NaN;
  let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
- return {id:identity.statusId,author,views,replies:get("reply","reply"),likes:oneCount(own('button[data-testid="like"],button[data-testid="unlike"],[data-engagement-action="like"] button,[data-engagement-action="like"] a,button[data-engagement-action="like"]')),reposts:oneCount(own('button[data-testid="retweet"],button[data-testid="unretweet"],[data-engagement-action="retweet"] button,[data-engagement-action="retweet"] a,button[data-engagement-action="retweet"]')),bookmarks:get("bookmark","bookmark"),createdAt,now};
+ return {id:identity.statusId,author,views,replies:get(["reply"],"reply","replies"),likes:get(["like","unlike"],"like","likes"),reposts:get(["retweet","unretweet"],"retweet","reposts"),bookmarks:get(["bookmark","removeBookmark"],"bookmark","bookmarks"),createdAt,now};
 }
 // The original analysis is scoped to the signed-in account's root profile,
  // never other profiles, search, replies tab or detail pages. Native positive
@@ -175,7 +188,8 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const ownProfile=new URL(href).pathname.replace(/\/$/,"").toLowerCase()==="/"+owner;
   const columns=ownProfile?[...doc.querySelectorAll('main [data-testid="primaryColumn"]')]:[];
   const ownColumn=columns.length===1?columns[0]:null;
-  const ownFollowers=ownColumn&&settings.accounts?profileData({profile:true,surface:ownColumn,handle:owner},now).followers:null;
+  const nativeFollowers=ownColumn&&settings.accounts?profileData({profile:true,surface:ownColumn,handle:owner},now).followers:null;
+  const ownFollowers=ownColumn&&settings.accounts?(nativeFollowers??exact(page.user(owner)?.followers)):null;
   if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const loaded=page.post(raw.id),facts=mergePost(raw,loaded);const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
     const ownKind=ownColumn&&ownColumn.contains(article)&&facts.author===owner&&!article.closest('[role="dialog"],[data-testid="sidebarColumn"]')?ownPostKind(article,loaded):null;
     if(ownKind==="original")originalHistory.observe(facts);else if(ownKind)originalHistory.forget(facts.id);
@@ -196,7 +210,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
    const identity=globalThis.ZaneReplyCopilotContent?.postExtractor?.postIdentity(s.surface);
    if(identity?.statusId)postIds.push(identity.statusId);
   }
-  page.request(owner,settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[],postIds,settings);
+  page.request(owner,[...(ownColumn&&settings.accounts&&settings.posts?[owner]:[]),...(settings.accounts||settings.relationships?surfaces.map(s=>s.handle):[])],postIds,settings);
   for(const s of surfaces){
    const loaded=page.user(s.handle),dom=mergeFacts(relations.get(s.handle)??[]),r={following:nativeRelations.get(s.handle)?.following??dom.following??loaded?.following??null,followsYou:dom.followsYou??loaded?.followsYou??null};
    const account=settings.accounts?{...accounts.get(s.handle)}:null;

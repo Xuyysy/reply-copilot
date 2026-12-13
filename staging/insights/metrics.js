@@ -19,6 +19,17 @@ export function parseCount(raw){
  const multiplier={k:1e3,m:1e6,b:1e9,万:1e4,億:1e8,亿:1e8}[unit]??1;
  const value=Math.round(n*multiplier);return Number.isSafeInteger(value)?{value,approx:Boolean(unit)}:null;
 }
+// One named count from the native engagement group's accessible summary.
+// A missing label is unknown, not zero; conflicting repeated counts are unknown.
+export function groupMetricCount(raw,key){
+ const labels={replies:"repl(?:y|ies)|回复|回覆|评论|評論|返信",likes:"likes?|点赞|點讚|赞|讚|いいね",reposts:"reposts?|retweets?|转发|轉發|リポスト|リツイート",bookmarks:"bookmarks?|收藏|书签|書籤|ブックマーク",views:"views?|浏览(?:量|次数)?|瀏覽(?:量|次數)?|表示回数"};
+ if(typeof raw!=="string"||!Object.hasOwn(labels,key))return null;
+ const input=raw.normalize("NFKC").slice(0,1500);
+ const pattern=new RegExp("(?<![\\d.+\\-−])(?<!\\d,)((?:\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)(?:\\s*[kKmMbB万億亿])?)\\s*(?:"+labels[key]+")(?![A-Za-z])","gi");
+ const values=[...input.matchAll(pattern)].map(x=>parseCount(x[1])).filter(Boolean);
+ if(!values.length||new Set(values.map(x=>x.value)).size!==1)return null;
+ return values.find(x=>!x.approx)??values[0];
+}
 const valid=n=>n&&Number.isSafeInteger(n.value)&&n.value>=0;
 export function derivePostMetrics({views,replies,likes,reposts,bookmarks,createdAt,now=Date.now(),previous=null}){
  const age=(now-createdAt)/60000;
@@ -85,15 +96,20 @@ export function originalPostDisplay(facts,kind,baseline,followers){
  const metrics=derivePostMetrics(facts),signals=deriveReplySignals(facts,metrics,baseline,followers);
  const approx=facts.views.approx?"≈":"";
  const views=approx+facts.views.value.toLocaleString("zh-CN");
- const rate=metrics.rate===null?null:(metrics.approx?"≈":"")+(metrics.rate*100).toFixed(2)+"%";
+ // Small posts still have a meaningful descriptive interaction ratio.
+ // When some counts are absent, show only the observed subset, not a full rate.
+ const counts=[facts.likes,facts.replies,facts.reposts,facts.bookmarks],known=counts.filter(valid);
+ const rateLabel=known.length===4?"可见互动率":"已知互动率（"+known.length+"/4项）";
+ const rate=facts.views.value>0&&known.length?(facts.views.approx||known.some(n=>n.approx)?"≈":"")+(known.reduce((sum,n)=>sum+n.value,0)/facts.views.value*100).toFixed(2)+"%":null;
  const propagation=signals.propagation===null?null:(signals.propagationApprox?"≈":"")+signals.propagation.toFixed(2)+"×";
  const comparable=kind==="original"&&Number.isFinite(baseline?.multiple)?baseline.multiple.toFixed(1)+"×":null;
  const label=kind==="original"?"原创透视":"本人帖·类型待核实";
- const detail=[label,"公开浏览量 "+views,"可见互动率 "+(rate??"数据不足")+"（点赞、回复、转发、收藏之和 ÷ 浏览量，不含引用）","传播倍数 "+(propagation??"数据不足")+"（公开浏览量 ÷ 当前粉丝数）"];
+ const detail=[label,"公开浏览量 "+views,rateLabel+" "+(rate??"数据不足")+"（"+(known.length===4?"点赞、回复、转发、收藏之和":"仅已读到的互动次数之和，并非完整互动率")+" ÷ 浏览量，不含引用）","传播倍数 "+(propagation??"数据不足")+"（公开浏览量 ÷ 当前粉丝数）"];
+ if(facts.views.value<100)detail.push("浏览量较少，比例仅供描述当前数据。");
  if(kind==="original")detail.push(comparable?"相对原创表现 "+comparable+"（同作者、相近发布时长的 "+baseline.samples+" 条已观察原创帖；中位数 "+baseline.median.toLocaleString("zh-CN")+" 浏览）":"相对原创表现：可比原创样本不足或基准不可用（至少 5 条其他原创帖）");
  else detail.push("原创身份证据不足，不计入原创对比。");
  detail.push("仅当前标签页已观察数据；不是合格收益曝光或收益金额。");
  const interactions=[["点赞",facts.likes],["回复",facts.replies],["转发",facts.reposts],["收藏",facts.bookmarks]].map(([label,n])=>({label,value:valid(n)?n.value:null,approx:Boolean(n?.approx)}));
  const comparison=comparable&&baseline.samples>=5&&Number.isFinite(baseline.median)&&baseline.median>0?{current:facts.views.value,median:baseline.median,samples:baseline.samples}:null;
- return {short:[label,countLabel(facts.views)+"览",rate,comparable??(propagation?propagation+"粉":null)].filter(Boolean).join(" "),detail:detail.join("\n"),signal:"",hotKind:null,panel:{label,kind,views,rate,propagation,comparable,samples:kind==="original"?(baseline?.samples??0):null,interactions,comparison}};
+ return {short:[label,countLabel(facts.views)+"览",rate?(known.length===4?rate:"已知"+rate):null,comparable??(propagation?propagation+"粉":null)].filter(Boolean).join(" "),detail:detail.join("\n"),signal:"",hotKind:null,panel:{label,kind,views,rate,rateLabel,knownCount:known.length,lowViews:facts.views.value<100,propagation,comparable,samples:kind==="original"?(baseline?.samples??0):null,interactions,comparison}};
 }

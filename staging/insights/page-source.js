@@ -20,12 +20,13 @@
  // Narrow public post-type evidence from the existing allowlisted loaded
  // Tweet row. Missing root or quote flag does not prove originality.
  function tweetKind(v,l,tid){
-  if(rec(v.retweeted_status_result)||rec(l.retweeted_status_result)||id(l.retweeted_status_id_str))return "repost";
-  if(id(l.in_reply_to_status_id_str)||id(l.in_reply_to_user_id_str))return "reply";
-  const conversation=id(l.conversation_id_str);
-  if(conversation&&conversation!==tid)return "reply";
-  if(l.is_quote_status===true||rec(v.quoted_status_result)||id(l.quoted_status_id_str))return "quote";
-  return conversation===tid&&l.is_quote_status===false?"original":null;
+  const fields=[v,l,v.core??{}];
+  if(fields.some(x=>rec(x.retweeted_status_result)||id(x.retweeted_status_id_str)||id(x.retweeted_status_id)))return "repost";
+  if(fields.some(x=>id(x.in_reply_to_status_id_str)||id(x.in_reply_to_status_id)||id(x.in_reply_to_user_id_str)||id(x.in_reply_to_user_id)))return "reply";
+  const conversations=fields.flatMap(x=>[id(x.conversation_id_str),id(x.conversation_id)]).filter(Boolean);
+  if(conversations.some(x=>x!==tid))return "reply";
+  if(fields.some(x=>x.is_quote_status===true||rec(x.quoted_status_result)||id(x.quoted_status_id_str)||id(x.quoted_status_id)))return "quote";
+  return conversations.length>0&&conversations.every(x=>x===tid)&&fields.some(x=>x.is_quote_status===false)?"original":null;
  }
  function tweet(v){if(!rec(v)||v.__typename!=="Tweet")return null;const l=v.legacy??{},c=v.counts??{},tid=agree(id(v.rest_id),id(l.id_str));if(!tid)return null;
   return {id:tid,kind:tweetKind(v,l,tid),createdAt:agree(date(l.created_at),date(v.core?.created_at),date(v.created_at)),views:agree(num(v.views?.count),num(c.view_count)),replies:agree(num(l.reply_count),num(c.reply_count)),likes:agree(num(l.favorite_count),num(c.favorite_count)),reposts:agree(num(l.retweet_count),num(c.retweet_count)),bookmarks:agree(num(l.bookmark_count),num(c.bookmark_count))};
@@ -136,7 +137,7 @@
   function readTweet(src,r,tid){
    if(r?.__typename!=="Tweet"||id(r.rest_id)!==tid)return;
    const linked=v=>rec(v)&&typeof v.__ref==="string"?src.get(v.__ref):v;
-   if(mode.posts){const row=tweet({__typename:"Tweet",rest_id:r.rest_id,created_at:r.created_at,core:linked(r.core),legacy:linked(r.legacy),views:linked(r.views),counts:linked(r.counts)});if(row)addP(row);}
+   if(mode.posts){const row=tweet({__typename:"Tweet",rest_id:r.rest_id,created_at:r.created_at,core:linked(r.core),legacy:linked(r.legacy),views:linked(r.views),counts:linked(r.counts),conversation_id_str:r.conversation_id_str,conversation_id:r.conversation_id,is_quote_status:r.is_quote_status,in_reply_to_status_id_str:r.in_reply_to_status_id_str,in_reply_to_status_id:r.in_reply_to_status_id,in_reply_to_user_id_str:r.in_reply_to_user_id_str,in_reply_to_user_id:r.in_reply_to_user_id,retweeted_status_id_str:r.retweeted_status_id_str,retweeted_status_id:r.retweeted_status_id,retweeted_status_result:r.retweeted_status_result,quoted_status_id_str:r.quoted_status_id_str,quoted_status_id:r.quoted_status_id,quoted_status_result:r.quoted_status_result});if(row)addP(row);}
    if(!wanted.size)return;
    const core=linked(r.core),results=linked(core?.user_results),result=linked(results?.result),author=linked(result?.user)||result;
    if(author?.__typename!=="User")return;
