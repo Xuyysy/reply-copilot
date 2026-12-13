@@ -172,7 +172,7 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map(),changes=new Map(),nextSurfaces=new WeakMap();
   trim(accounts,now);trim(samples,now);for(const [h,r] of nativeRelations)if(now-r.at>120000)nativeRelations.delete(h);while(nativeRelations.size>500)nativeRelations.delete(nativeRelations.keys().next().value);
   const posts=new Map(),postIds=[];
-  const ownProfile=win.location.pathname.replace(/\/$/,"").toLowerCase()==="/"+owner;
+  const ownProfile=new URL(href).pathname.replace(/\/$/,"").toLowerCase()==="/"+owner;
   const columns=ownProfile?[...doc.querySelectorAll('main [data-testid="primaryColumn"]')]:[];
   const ownColumn=columns.length===1?columns[0]:null;
   const ownFollowers=ownColumn&&settings.accounts?profileData({profile:true,surface:ownColumn,handle:owner},now).followers:null;
