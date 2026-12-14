@@ -9,12 +9,12 @@ export function openInsightHelp(api,topic){if(!validHelpTopic(topic))return;try{
 export const defaults=Object.freeze({relationships:true,accounts:true,posts:true,history:true});
 export function normalize(v){return Object.fromEntries(Object.keys(defaults).map(k=>[k,typeof v?.[k]==="boolean"?v[k]:defaults[k]]));}
 function xOrigin(url){try{const u=new URL(url);return ["https://x.com","https://twitter.com"].includes(u.origin)&&!u.username&&!u.password;}catch{return false;}}
-export function registerInsightsPreferences(api){
+export function registerInsightsPreferences(api,store){
  const onMessage=(m,s,reply)=>{if(m?.type!==GET&&m?.type!==HELP)return false;if(s?.id!==api.runtime.id||s.frameId!==0||!Number.isInteger(s.tab?.id)||!xOrigin(s.url)){reply({ok:false});return false;}
   if(m.type===HELP){if(!validHelpTopic(m.topic)){reply({ok:false});return false;}const url=api.runtime.getURL("options/options.html")+"#xrh-insight-help-"+m.topic;void api.tabs.create({url,active:true}).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}
   void api.storage.local.get(KEY).then(v=>reply({ok:true,settings:normalize(v[KEY])}),()=>reply({ok:false}));return true;};
  const onChange=(changes,area)=>{if(area!=="local"||!Object.hasOwn(changes,KEY))return;void api.tabs.query({}).then(tabs=>Promise.allSettled(tabs.filter(t=>Number.isInteger(t.id)&&(!t.url||xOrigin(t.url))).map(t=>api.tabs.sendMessage(t.id,{type:CHANGE},{frameId:0})))).catch(()=>{});};
- const stopHistory=registerCreatorHistory(api,{settings:()=>readSettings(api),path:new URL("./analytics.html",import.meta.url).pathname.replace(/^\//,"")});
+ const stopHistory=registerCreatorHistory(api,{store,settings:()=>readSettings(api),path:new URL("./analytics.html",import.meta.url).pathname.replace(/^\//,"")});
  api.runtime.onMessage.addListener(onMessage);api.storage.onChanged.addListener(onChange);return ()=>{stopHistory();api.runtime.onMessage.removeListener(onMessage);api.storage.onChanged.removeListener(onChange);};
 }
 export async function readSettings(api){return normalize((await api.storage.local.get(KEY))[KEY]);}

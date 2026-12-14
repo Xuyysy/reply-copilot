@@ -28,7 +28,7 @@ if (channel === "production") {
   cpSync(path.join(root,"staging/insights"),path.join(output,"insights"),{recursive:true});
   const boot=path.join(output,"insights/bootstrap.js"),worker=path.join(output,"background/service-worker.js");
   writeFileSync(boot,readFileSync(boot,"utf8").replace("staging/insights/runtime.js","insights/runtime.js"));
-  writeFileSync(worker,readFileSync(worker,"utf8")+'\nimport {registerInsightsPreferences} from "../insights/preferences.js";\nregisterInsightsPreferences(chrome);\n');
+  writeFileSync(worker,readFileSync(worker,"utf8")+'\nimport "../insights/worker.js";\n');
 }
 if (packagedChannel) {
   const configPath = path.join(output, "config", "runtime.js");
@@ -52,6 +52,14 @@ if (packagedChannel) {
     manifest.content_scripts[0].js.unshift("staging/momentum-content.js");
   }
   const insightsDir=channel==="staging"?"staging/insights":"insights";
+  // Bundle the exact locked local library, never remote code or Dexie Cloud.
+  const dexie=path.join(root,"node_modules/dexie"),vendor=path.join(output,insightsDir,"vendor");
+  if(JSON.parse(readFileSync(path.join(dexie,"package.json"),"utf8")).version!=="4.4.6")throw new Error("Run npm ci for the locked local Dexie version");
+  mkdirSync(vendor,{recursive:true});
+  cpSync(path.join(dexie,"dist/dexie.mjs"),path.join(vendor,"dexie.mjs"));
+  cpSync(path.join(dexie,"LICENSE"),path.join(vendor,"LICENSE"));
+  // Upstream notice is included from the official source tag.
+  cpSync(path.join(root,"staging/insights/DEXIE-NOTICE.txt"),path.join(vendor,"NOTICE"));
   manifest.content_scripts[0].js.push(insightsDir+"/bootstrap.js");
   manifest.content_scripts.push({matches:["https://x.com/*","https://twitter.com/*"],js:[insightsDir+"/page-source.js"],run_at:"document_start",world:"MAIN"});
   manifest.web_accessible_resources.push({resources:["runtime.js","relationships.js","metrics.js","preferences.js","page-client.js","presentation.js","history.js"].map(name=>insightsDir+"/"+name),matches:["https://x.com/*","https://twitter.com/*"]});

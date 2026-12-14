@@ -44,6 +44,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             web/package-lock.json
             api/package-lock.json
 
@@ -72,6 +73,7 @@ jobs:
 
       - name: Install exact locked dependencies
         run: |
+          npm ci
           npm --prefix web ci
           npm --prefix api ci
 

@@ -11,5 +11,11 @@
     "deploy:pages:staging": "node scripts/deploy-staging-pages.mjs",
     "build:production": "node scripts/build.js production",
     "test:browser:extension": "node tests/extension-browser-smoke.mjs"
+  },
+  "dependencies": {
+    "dexie": "4.4.6"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.5"
   }
 }

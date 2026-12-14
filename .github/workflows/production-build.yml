@@ -28,10 +28,12 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             api/package-lock.json
             web/package-lock.json
       - name: Install exact dependencies
         run: |
+          npm ci
           npm --prefix api ci
           npm --prefix web ci
       - name: Check Production identity and API types

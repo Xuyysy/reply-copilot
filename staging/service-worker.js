@@ -2,5 +2,4 @@ import {momentum, momentumView, accountStates, accountClient} from '../backgroun
 import {registerMomentumTesting} from './momentum-background.js';
 registerMomentumTesting({momentum, momentumView, accountStates, accountClient});
 
-import {registerInsightsPreferences} from "./insights/preferences.js";
-registerInsightsPreferences(chrome);
+import "./insights/worker.js";
