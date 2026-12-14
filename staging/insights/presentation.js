@@ -114,6 +114,9 @@ h4{margin:0 0 8px;font-size:13px;font-weight:650}
 .fill{height:100%;border-radius:4px;background:#1d9bf0}
 .fill.reference{background:var(--reference)}
 .note{margin:0}
+.more{font:inherit;color:var(--accent);background:transparent;border:1px solid var(--line);border-radius:8px;padding:9px;cursor:pointer;width:100%;font-weight:650}
+.more:disabled{opacity:.55;cursor:wait}
+.spark{width:100%;height:50px;color:var(--accent);display:block}
 `;
 export function createOriginalPanels(win){
  const doc=win.document,entries=new Map();
@@ -148,37 +151,30 @@ export function createOriginalPanels(win){
  function renderBody(entry,model){
   const body=entry.body;body.replaceChildren();
   const tiles=el("div","tiles");
-  for(const [label,value] of [["公开浏览量",model.views],[model.rateLabel,model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable]]){
+  for(const [label,value] of [["公开浏览量",model.views],[model.rateLabel,model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable],["近期观察流速",model.recent==null?null:model.recent.toFixed(1)+"/m"]]){
    const tile=el("div","tile");tile.append(el("div","label",label),el("div","value",value??"—"));tiles.append(tile);
   }
   body.append(tiles);
-  const chart=(heading,rows,max)=>{
-   const section=el("section","chart");section.append(el("h4","",heading));
-   for(const row of rows){
-    const line=el("div","barrow"),labels=el("div","barlabel");
-    labels.append(el("span","",row.label),el("strong","",row.value===null?"未知":number(row.value,row.approx)));line.append(labels);
-    if(row.value!==null){const track=el("div","track"),fill=el("div","fill"+(row.reference?" reference":""));track.setAttribute("aria-hidden","true");fill.style.width=(max>0?Math.min(100,100*row.value/max):0)+"%";track.append(fill);line.append(track);}
-    section.append(line);
-   }
-   body.append(section);
-  };
-  chart("互动构成（次数）",model.interactions,Math.max(0,...model.interactions.map(r=>r.value??0)));
-  if(model.comparison){
-   const {current,median,samples}=model.comparison;
-   chart("原创浏览量对比",[{label:"同龄原创中位数",value:median,reference:true},{label:"当前帖子",value:current}],Math.max(current,median));
-   body.append(el("p","note","可比原创样本："+samples+" 条其他帖子；相近发布时长。"));
-  }else body.append(el("p","note",model.kind==="unknown"?"原创类型待核实，不参与原创比较。":"原创比较：已观察 "+model.samples+" 条可比原创；至少需要 5 条且基准有效。"));
-  body.append(el("p","note",(model.knownCount<4?"已知互动率仅包含已读到的 "+model.knownCount+"/4 项互动，并非完整率。":"可见互动率＝点赞、回复、转发、收藏之和 ÷ 公开浏览量（不含引用）。")+(model.lowViews?" 浏览量较少，比例仅描述当前数据。":"")+" 传播倍数＝公开浏览量 ÷ 当前粉丝数。≈ 为近似值，— 为数据不足。仅当前标签页观察，不代表合格收益曝光或收益。"));
+  if(Array.isArray(model.series)&&model.series.length>=2){
+   const points=model.series,first=points[0].at,last=points.at(-1).at,max=Math.max(1,...points.map(v=>v.value)),ns="http://www.w3.org/2000/svg",svg=doc.createElementNS(ns,"svg"),line=doc.createElementNS(ns,"polyline");
+   svg.setAttribute("class","spark");svg.setAttribute("viewBox","0 0 300 50");svg.setAttribute("role","img");svg.setAttribute("aria-label","真实观测浏览趋势");
+   line.setAttribute("points",points.map(v=>[3+294*(v.at-first)/Math.max(1,last-first),47-44*v.value/max].join(",")).join(" "));line.setAttribute("fill","none");line.setAttribute("stroke","currentColor");line.setAttribute("stroke-width","2");svg.append(line);body.append(svg);
+  }
+  const note=el("p","note",model.kind==="unknown"?"原创类型待核实；仅展示已读到的数据。":"相近发布时长的已确认原创样本："+model.samples+" 条。");body.append(note);
+  const more=el("button","more","查看完整分析 ↗");more.type="button";more.disabled=!entry.openAnalysis;
+  more.addEventListener("click",async e=>{if(!e.isTrusted||!entry.openAnalysis||more.disabled)return;more.disabled=true;more.textContent="打开中…";try{const ok=await entry.openAnalysis();if(!ok)throw Error("unavailable");more.textContent="查看完整分析 ↗";}catch{more.textContent="无法打开，点击重试";}finally{more.disabled=false;}});body.append(more);
+  body.append(el("p","note",(model.knownCount<4?"已知互动率仅包含已读到的 "+model.knownCount+"/4 项。":"互动率不含引用。")+(model.lowViews?" 浏览量较少。":"")+" 公开数据不代表收益曝光。"));
+
  }
  function remove(article){entries.get(article)?.host.remove();entries.delete(article);}
- function show(article,id,display){
+ function show(article,id,display,openAnalysis){
   const slot=target(article);if(!slot||!display?.panel){remove(article);return false;}
   let entry=entries.get(article);
   if(entry&&(entry.id!==id||entry.host.parentElement!==slot.parent||!entry.host.isConnected||(slot.anchor&&entry.host.previousElementSibling!==slot.anchor))){remove(article);entry=null;}
   if(!entry){
    const host=el("div",ORIGINAL_PANEL_CLASS),shadow=host.attachShadow({mode:"open"}),style=el("style","",PANEL_CSS),details=el("details"),summary=el("summary"),heading=el("span","heading"),short=el("span","short"),arrow=el("span","arrow","展开 ▾"),body=el("div","body");
    summary.append(heading,short,arrow);details.append(summary,body);shadow.append(style,details);
-   entry={id,host,details,heading,short,arrow,body,model:null,signature:null,bodySignature:null};
+   entry={id,host,details,heading,short,arrow,body,model:null,signature:null,bodySignature:null,openAnalysis};
    for(const event of ["click","dblclick","pointerdown","pointerup","mousedown","mouseup","keydown","keyup"])host.addEventListener(event,e=>e.stopPropagation());
    details.addEventListener("toggle",()=>{arrow.textContent=details.open?"收起 ▴":"展开 ▾";if(details.open&&entry.model&&entry.bodySignature!==entry.signature){renderBody(entry,entry.model);entry.bodySignature=entry.signature;}if(!details.open){body.replaceChildren();entry.bodySignature=null;}});
    if(slot.anchor)slot.anchor.after(host);else slot.parent.append(host);
@@ -186,6 +182,7 @@ export function createOriginalPanels(win){
    if(box.width<=0||box.left<bounds.left-1||box.right>bounds.right+1){host.remove();return false;}
    entries.set(article,entry);
   }
+  entry.openAnalysis=openAnalysis;
   theme(entry.host,article);
   const signature=JSON.stringify(display.panel);
   if(signature!==entry.signature){

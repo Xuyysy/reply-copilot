@@ -1,3 +1,4 @@
+import {HISTORY_OBSERVE,HISTORY_OPEN,FIELDS} from "./history.js";
 import {subscribeSettings,openInsightHelp,validHelpTopic} from "./preferences.js";
 import {createPageClient} from "./page-client.js";
 import {badgeStyle,relationIntroduction,createInstantTooltip,TOOLTIP_CLASS,renderHelpParts,createOriginalPanels,ORIGINAL_PANEL_CLASS} from "./presentation.js";
@@ -57,7 +58,7 @@ function postFacts(article,now){
  const nativeTime=times.length===1?Date.parse(times[0].getAttribute("datetime")):NaN;
  const createdAt=Number.isFinite(nativeTime)?nativeTime:modern?postIdTime(identity.statusId,now):NaN;
  let author=null;try{author=handleOf(new URL(identity.sourceUrl).origin+"/"+new URL(identity.sourceUrl).pathname.split("/")[1]);}catch{}
- return {id:identity.statusId,author,views,replies:get(["reply"],"reply","replies"),likes:get(["like","unlike"],"like","likes"),reposts:get(["retweet","unretweet"],"retweet","reposts"),bookmarks:get(["bookmark","removeBookmark"],"bookmark","bookmarks"),createdAt,now};
+ return {id:identity.statusId,author,views,replies:get(["reply"],"reply","replies"),likes:get(["like","unlike"],"like","likes"),reposts:get(["retweet","unretweet"],"retweet","reposts"),bookmarks:get(["bookmark","removeBookmark"],"bookmark","bookmarks"),quotes:count(own('[data-engagement-action="quote"],[data-engagement-action="quote"] button,[data-engagement-action="quote"] a'),"quotes"),createdAt,now};
 }
 // The original analysis is scoped to the signed-in account's root profile,
  // never other profiles, search, replies tab or detail pages. Native positive
@@ -70,10 +71,26 @@ function ownPostKind(article,loaded){
  return ["original","quote","reply","repost"].includes(loaded?.kind)?loaded.kind:"unknown";
 }
 export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>{}}){
- const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap();let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
+ const doc=win.document,marks=new Map(),accounts=new Map(),samples=new Map(),nativeRelations=new Map();let priorSurfaces=new WeakMap(),historyGeneration=0,historyAt=0,historyStats={},historyPending=false;let settings={},disposed=false,scheduled=false,observer=null,viewer=null,href="",timer=null,frame=null,deadline=null,epoch=0;
  const page=createPageClient(win,()=>schedule(true)),tooltip=createInstantTooltip(win),history=createObservedBaseline(),originalHistory=createObservedBaseline({maxAge:30*1440}),originalPanels=createOriginalPanels(win);
  function report(value){try{onStatus(value);}catch{}}
- function clear(){originalPanels.clear();tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();originalHistory.clear();page.clear();}
+ function clear(){historyGeneration++;historyAt=0;historyPending=false;historyStats={};originalPanels.clear();tooltip.hide();for(const mark of marks.values())tooltip.detach(mark.node);marks.clear();accounts.clear();samples.clear();nativeRelations.clear();priorSurfaces=new WeakMap();history.clear();originalHistory.clear();page.clear();}
+ const active=()=>settings.relationships||settings.accounts||settings.posts;
+ // Only DOM-owned public observations go to the local store. The page bridge
+ // remains display-only; it may veto a non-original panel, never supply a stored field.
+ const nativeRow=(raw,followers)=>({id:raw.id,createdAt:Number.isFinite(raw.createdAt)?raw.createdAt:null,...Object.fromEntries(FIELDS.map(k=>[k,k==="followers"?followers??null:raw[k]??null]))});
+ function capture(owner,rows,now){
+  if(!settings.history||!settings.posts||!rows.length||historyPending||now-historyAt<30000||doc.visibilityState!=="visible"||!api.runtime?.sendMessage)return;
+  historyPending=true;historyAt=now;const generation=historyGeneration;
+  void api.runtime.sendMessage({type:HISTORY_OBSERVE,owner,rows:rows.slice(0,100)}).then(v=>{if(disposed||generation!==historyGeneration||viewer!==owner||!settings.history)return;historyPending=false;if(v?.ok){historyStats=v.stats??{};schedule(true);}},()=>{if(generation===historyGeneration)historyPending=false;});
+ }
+ async function openAnalysis(article,id,owner){
+  if(disposed||!settings.posts||!article.isConnected||visibleViewerHandle(doc)!==owner||new URL(win.location.href).pathname.replace(/\/$/,"").toLowerCase()!=="/"+owner)return false;
+  const raw=postFacts(article,Date.now());if(raw?.id!==id||raw.author!==owner||!["original","unknown"].includes(ownPostKind(article,page.post(id))))return false;
+  const columns=[...doc.querySelectorAll('main [data-testid="primaryColumn"]')];if(columns.length!==1||!columns[0].contains(article))return false;
+  const followers=settings.accounts?profileData({profile:true,surface:columns[0],handle:owner},Date.now()).followers:null;
+  const result=await api.runtime.sendMessage({type:HISTORY_OPEN,owner,row:nativeRow(raw,followers)});return result?.ok===true;
+ }
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal
  // native header row or name container; no mutation of native layout styles.
@@ -178,13 +195,13 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
  // This is a display-only guard; never intercept, delay or cancel Reply.
  function replyBusy(){return win.location.pathname==='/compose/post'||Boolean(doc.querySelector('[role="dialog"] [data-media-upload-dropzone] form,[role="dialog"] [data-testid="tweetTextarea_0"],[role="dialog"] [contenteditable="true"][role="textbox"]'));}
  function sync(){
-  if(disposed||!Object.values(settings).some(Boolean)||replyBusy())return;
+  if(disposed||!active()||replyBusy())return;
   href=win.location.href;const owner=visibleViewerHandle(doc);
   if(owner!==viewer){clear();viewer=owner;}
   if(!owner){clear();report("no_viewer");return;}
   const now=Date.now(),live=new Set(),surfaces=findSurfaces(doc,href,owner),relations=new Map(),changes=new Map(),nextSurfaces=new WeakMap();
   trim(accounts,now);trim(samples,now);for(const [h,r] of nativeRelations)if(now-r.at>120000)nativeRelations.delete(h);while(nativeRelations.size>500)nativeRelations.delete(nativeRelations.keys().next().value);
-  const posts=new Map(),postIds=[];
+  const posts=new Map(),postIds=[],nativeRows=[];
   const ownProfile=new URL(href).pathname.replace(/\/$/,"").toLowerCase()==="/"+owner;
   const columns=ownProfile?[...doc.querySelectorAll('main [data-testid="primaryColumn"]')]:[];
   const ownColumn=columns.length===1?columns[0]:null;
@@ -193,9 +210,11 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   if(settings.posts){let n=0;for(const article of doc.querySelectorAll("article")){if(++n>MAX)break;const raw=postFacts(article,now);if(!raw)continue;postIds.push(raw.id);const loaded=page.post(raw.id),facts=mergePost(raw,loaded);const prev=samples.get(facts.id);const metric=derivePostMetrics({...facts,previous:prev});
     const ownKind=ownColumn&&ownColumn.contains(article)&&facts.author===owner&&!article.closest('[role="dialog"],[data-testid="sidebarColumn"]')?ownPostKind(article,loaded):null;
     if(ownKind==="original")originalHistory.observe(facts);else if(ownKind)originalHistory.forget(facts.id);
+    if(["original","unknown"].includes(ownKind)&&settings.history)nativeRows.push(nativeRow(raw,nativeFollowers));
     if(facts.views&&!facts.views.approx&&(!prev||now-prev.at>=120000))samples.set(facts.id,{views:facts.views.value,at:now});
     history.observe(facts);posts.set(article,{facts,metric,ownKind});
   }}
+  if(ownColumn)capture(owner,nativeRows,now);
   if(settings.accounts||settings.relationships){
    for(const s of surfaces){if(settings.relationships){const rows=relations.get(s.handle)??[],fact=readRelationship(s.surface,s.handle,{list:s.list,profile:s.profile});rows.push(fact);relations.set(s.handle,rows);const prior=priorSurfaces.get(s.surface);nextSurfaces.set(s.surface,{handle:s.handle,...fact});if(prior?.handle===s.handle&&typeof prior.following==="boolean"&&typeof fact.following==="boolean"&&prior.following!==fact.following){const c=changes.get(s.handle)??new Set();c.add(fact.following);changes.set(s.handle,c);}}
     if(settings.accounts){const a=profileData(s,now);if(Object.keys(a).length)accounts.set(s.handle,{...accounts.get(s.handle),...a,at:now});}}
@@ -227,7 +246,8 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const livePanels=new Set();
   for(const [article,observed] of posts){
    const original=observed.ownKind?originalPostDisplay(observed.facts,observed.ownKind,originalHistory.compare(observed.facts),ownFollowers):null;
-   if(original&&originalPanels.show(article,observed.facts.id,original)){livePanels.add(article);continue;}
+   if(original){const trend=settings.history?historyStats[observed.facts.id]:null;original.panel.recent=trend?.recent??null;original.panel.series=trend?.series??[];}
+   if(original&&originalPanels.show(article,observed.facts.id,original,()=>openAnalysis(article,observed.facts.id,owner))){livePanels.add(article);continue;}
    const post=original??postDisplay(observed.facts,observed.metric,history.compare(observed.facts),null);
    const names=[...article.querySelectorAll('[data-testid="User-Name"],[data-testid="UserName"],[data-testid="User-Names"]')].filter(n=>owned(n,article));
    if(names.length===1)mark(names[0],names[0],article,post.short,post.detail,live,"",post.signal,post.hotKind);
@@ -239,14 +259,14 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
  }
  function cancelScheduled(){epoch++;scheduled=false;if(frame!==null)win.cancelAnimationFrame?.(frame);if(deadline!==null)win.clearTimeout(deadline);frame=deadline=null;}
  function schedule(immediate=false){
-  if(disposed||!Object.values(settings).some(Boolean))return;if(scheduled&&immediate===true)cancelScheduled();if(scheduled)return;scheduled=true;const g=epoch;
+  if(disposed||!active())return;if(scheduled&&immediate===true)cancelScheduled();if(scheduled)return;scheduled=true;const g=epoch;
   const run=()=>{if(g!==epoch||!scheduled)return;cancelScheduled();try{sync();}catch{clear();report("render_failed");}};
   // Initial settings/visibility work must not depend on paused RAF.
   if(immediate===true||typeof win.requestAnimationFrame!=="function"){win.queueMicrotask(run);return;}
   frame=win.requestAnimationFrame(run);if(typeof win.setTimeout==="function")deadline=win.setTimeout(run,120);
  }
  function disconnect(){cancelScheduled();observer?.disconnect();observer=null;if(timer!==null)win.clearInterval(timer);timer=null;clear();}
- const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!Object.values(v).some(Boolean)){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{const relevant=records.filter(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)));});if(!relevant.length)return;const controls='button[data-testid$="-follow"],button[data-testid$="-unfollow"],button[data-testid="follow"],button[data-testid="unfollow"],button[data-slot="xds-button"],button[aria-label*="@"]';const urgent=settings.relationships&&relevant.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !!n?.closest(controls)||(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(x=>x.nodeType===1&&(x.matches(controls)||x.querySelector(controls))));});schedule(urgent);});
+ const stop=subscribe(api,(v,info={ok:true})=>{settings=v;disconnect();if(!active()){report(info.ok?"disabled":"preference_unavailable");return;}report("settings_ready");observer=new win.MutationObserver(records=>{const relevant=records.filter(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !n?.closest("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)&&!(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].length&&[...r.addedNodes,...r.removedNodes].every(x=>x.nodeType===1&&x.matches("."+MARK+",."+TOOLTIP_CLASS+",."+ORIGINAL_PANEL_CLASS)));});if(!relevant.length)return;const controls='button[data-testid$="-follow"],button[data-testid$="-unfollow"],button[data-testid="follow"],button[data-testid="unfollow"],button[data-slot="xds-button"],button[aria-label*="@"]';const urgent=settings.relationships&&relevant.some(r=>{const n=r.target.nodeType===1?r.target:r.target.parentElement;return !!n?.closest(controls)||(r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(x=>x.nodeType===1&&(x.matches(controls)||x.querySelector(controls))));});schedule(urgent);});
  observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["aria-label","data-testid","data-slot","href","datetime","hidden","aria-hidden","disabled","aria-disabled"]});
  timer=win.setInterval(schedule,5000);schedule(true);});
  const onVisibility=()=>{if(doc.visibilityState==="visible"){cancelScheduled();schedule(true);}};doc.addEventListener("visibilitychange",onVisibility);

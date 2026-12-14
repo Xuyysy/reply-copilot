@@ -54,7 +54,7 @@ if (packagedChannel) {
   const insightsDir=channel==="staging"?"staging/insights":"insights";
   manifest.content_scripts[0].js.push(insightsDir+"/bootstrap.js");
   manifest.content_scripts.push({matches:["https://x.com/*","https://twitter.com/*"],js:[insightsDir+"/page-source.js"],run_at:"document_start",world:"MAIN"});
-  manifest.web_accessible_resources.push({resources:["runtime.js","relationships.js","metrics.js","preferences.js","page-client.js","presentation.js"].map(name=>insightsDir+"/"+name),matches:["https://x.com/*","https://twitter.com/*"]});
+  manifest.web_accessible_resources.push({resources:["runtime.js","relationships.js","metrics.js","preferences.js","page-client.js","presentation.js","history.js"].map(name=>insightsDir+"/"+name),matches:["https://x.com/*","https://twitter.com/*"]});
   const bindingOrigin = channel === "production" ? "https://app.x-reply-helper.top" : "https://staging.x-reply-helper.top";
   if (websiteUrl === bindingOrigin) manifest.externally_connectable = {matches:[`${bindingOrigin}/*`]};
   manifest.host_permissions = [`${hostedApiUrl}/*`];

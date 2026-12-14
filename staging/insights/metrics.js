@@ -22,7 +22,7 @@ export function parseCount(raw){
 // One named count from the native engagement group's accessible summary.
 // A missing label is unknown, not zero; conflicting repeated counts are unknown.
 export function groupMetricCount(raw,key){
- const labels={replies:"repl(?:y|ies)|回复|回覆|评论|評論|返信",likes:"likes?|点赞|點讚|赞|讚|いいね",reposts:"reposts?|retweets?|转发|轉發|リポスト|リツイート",bookmarks:"bookmarks?|收藏|书签|書籤|ブックマーク",views:"views?|浏览(?:量|次数)?|瀏覽(?:量|次數)?|表示回数"};
+ const labels={replies:"repl(?:y|ies)|回复|回覆|评论|評論|返信",likes:"likes?|点赞|點讚|赞|讚|いいね",reposts:"reposts?|retweets?|转发|轉發|リポスト|リツイート",bookmarks:"bookmarks?|收藏|书签|書籤|ブックマーク",quotes:"quotes?|引用(?:次数)?|引用リポスト",views:"views?|浏览(?:量|次数)?|瀏覽(?:量|次數)?|表示回数"};
  if(typeof raw!=="string"||!Object.hasOwn(labels,key))return null;
  const input=raw.normalize("NFKC").slice(0,1500);
  const pattern=new RegExp("(?<![\\d.+\\-−])(?<!\\d,)((?:\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)(?:\\s*[kKmMbB万億亿])?)\\s*(?:"+labels[key]+")(?![A-Za-z])","gi");

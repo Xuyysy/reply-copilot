@@ -168,7 +168,7 @@ test("packaged own profile original insight: explicit root evidence, quote/reply
   return '<article data-testid="tweet" id="p'+id+'" style="width:650px">'+context+'<div data-testid="User-Name" style="display:flex;align-items:center;gap:4px;height:24px"><a href="/viewer">Viewer</a><a href="/viewer/status/'+id+'"><time datetime="'+created+'">10m</time></a></div><div data-testid="tweetText">native own post</div><div role="group"><button data-testid="reply" aria-label="36 replies"></button><button data-testid="like" aria-label="220 likes"></button><button data-testid="retweet" aria-label="18 reposts"></button><button data-testid="bookmark" aria-label="26 bookmarks"></button><a href="/viewer/status/'+id+'/analytics" aria-label="'+views+' views">'+views+'</a></div></article><script>Object.defineProperty(document.getElementById("p'+id+'"),"__reactProps$fixture",{value:{tweet:'+JSON.stringify(record)+'}})</script>';
  };
  const html='<main><a data-testid="AppTabBar_Profile_Link" href="/viewer">Profile</a><div data-testid="primaryColumn"><a href="/viewer/followers/" aria-label="Followers">2000 Followers</a>'+make("101","original")+make("102","quote")+make("103","reply")+make("104","unknown")+make("105","original",'<div data-testid="socialContext">You reposted</div>')+Array.from({length:5},(_,i)=>make(String(106+i),"original","",3875)).join("")+'</div></main><script>window.momentumReady=true</script>';
- await withMomentumBrowser(html,async({evaluate,call,fixtureRequests})=>{
+ await withMomentumBrowser(html,async({evaluate,call,fixtureRequests,evaluateExtension})=>{
   await call("Page.bringToFront");
   const wait=async expr=>{for(let i=0;i<400;i++){if(await evaluate(expr))return;await new Promise(r=>setTimeout(r,25));}throw Error("Original profile fixture timeout: "+expr+"; "+JSON.stringify(await evaluate('Array.from(document.querySelectorAll(".xrh-insight-v1"),n=>n.getAttribute("aria-label"))')));};
   const panel='document.querySelector("#p101 .xrh-original-panel-v1")',shadow=panel+'.shadowRoot';
@@ -179,12 +179,23 @@ test("packaged own profile original insight: explicit root evidence, quote/reply
   assert.equal(await evaluate(shadow+'.querySelector(".body").children.length'),0);
   const click=async()=>{const point=await evaluate('(()=>{const n='+shadow+'.querySelector("summary");n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point});};
   await evaluate('window.postClicks=0;document.querySelector("#p101").addEventListener("click",()=>window.postClicks++);true');
-  await click();await wait(shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").textContent.includes("原创浏览量对比")');
+  await click();await wait(shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").textContent.includes("查看完整分析")');
   assert.equal(await evaluate('window.postClicks'),0);
-  assert.equal(await evaluate(shadow+'.querySelectorAll(".barrow").length'),6);
+  assert.equal(await evaluate(shadow+'.querySelectorAll(".tile").length'),5);
+  assert.equal(await evaluate(shadow+'.querySelectorAll(".barrow").length'),0);
+  for(let i=0;i<100;i++){if(await evaluateExtension('chrome.storage.local.get("xrh.creator.history.v1").then(v=>Boolean(v["xrh.creator.history.v1"]?.some(r=>r.owner==="viewer"&&r.id==="101")))'))break;if(i===99)throw Error("Default local history did not record own post");await new Promise(r=>setTimeout(r,30));}
+  assert.ok(await evaluateExtension('chrome.storage.local.get("xrh.creator.history.v1").then(v=>v["xrh.creator.history.v1"].every(r=>r.owner==="viewer"&&r.points.every(p=>!Object.hasOwn(p,"text")&&!Object.hasOwn(p,"kind"))))'));
+  const morePoint=await evaluate('(()=>{const n='+shadow+'.querySelector(".more");n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...morePoint});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...morePoint});
+  let target;for(let i=0;i<100;i++){const found=(await call("Target.getTargets",{},null)).result.targetInfos.find(t=>t.type==="page"&&t.url.includes("/staging/insights/analytics.html#"));if(found){target=found;break;}await new Promise(r=>setTimeout(r,50));}assert.ok(target,"trusted full analysis click opens extension page");
+  const analyticsSession=(await call("Target.attachToTarget",{targetId:target.targetId,flatten:true},null)).result.sessionId;
+  let detailed=false;for(let i=0;i<100;i++){const result=await call("Runtime.evaluate",{expression:'document.getElementById("content")?.textContent.includes("12,400")&&document.getElementById("content")?.textContent.includes("每千浏览效率")',returnByValue:true},analyticsSession);if(result.result.result.value){detailed=true;break;}await new Promise(r=>setTimeout(r,30));}assert.ok(detailed,"detail page shows native public counts");
+  await call("Runtime.evaluate",{expression:'document.getElementById("account-tab").click()',returnByValue:true},analyticsSession);
+  const overview=await call("Runtime.evaluate",{expression:'document.getElementById("content").textContent.includes("本人主页已观察帖排行")',returnByValue:true},analyticsSession);assert.equal(overview.result.result.value,true);
+  await call("Target.closeTarget",{targetId:target.targetId},null);await call("Page.bringToFront");
   assert.ok(await evaluate('(()=>{const p='+panel+',a=document.querySelector("#p101"),r=p.getBoundingClientRect();return p.previousElementSibling.getAttribute("role")==="group"&&r.left>=a.getBoundingClientRect().left-1&&r.right<=a.getBoundingClientRect().right+1})()'));
   await evaluate('document.querySelector("#p101 [data-testid=like]").setAttribute("aria-label","240 likes");true');
-  await wait(shadow+'.querySelector(".body").textContent.includes("240")');
+  await wait(shadow+'.querySelector(".body").textContent.includes("2.58%")');
   assert.equal(await evaluate(shadow+'.querySelector("details").open'),true);
   await click();await wait('!'+shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").children.length===0');
   await wait('document.querySelector("#p104 .xrh-original-panel-v1")?.getAttribute("aria-label").includes("类型待核实")');
