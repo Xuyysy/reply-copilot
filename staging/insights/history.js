@@ -5,11 +5,11 @@ export const FIELDS=["views","likes","replies","reposts","bookmarks","quotes","f
 const handle=v=>typeof v==="string"&&/^[a-z0-9_]{1,15}$/.test(v);
 const id=v=>typeof v==="string"&&/^\d{1,25}$/.test(v);
 const valid=n=>n&&Number.isSafeInteger(n.value)&&n.value>=0&&typeof n.approx==="boolean";
-export function cleanObservation(raw,now=Date.now()){
+export function cleanObservation(raw,now=Date.now(),allowEmpty=false){
  if(!raw||!id(raw.id))return null;
  const point={at:now};
  for(const k of FIELDS)point[k]=valid(raw[k])?{value:raw[k].value,approx:raw[k].approx}:null;
- if(!FIELDS.slice(0,-1).some(k=>point[k]))return null;
+ if(!allowEmpty&&!FIELDS.slice(0,-1).some(k=>point[k]))return null;
  const createdAt=Number.isSafeInteger(raw.createdAt)&&raw.createdAt>=1142899200000&&raw.createdAt<=now+60000?raw.createdAt:null;
  return {id:raw.id,createdAt,point};
 }
@@ -42,27 +42,33 @@ export function registerCreatorHistory(api,{settings,path,store}){
   if(![HISTORY_OBSERVE,HISTORY_OPEN,HISTORY_CLEAR,HISTORY_READ].includes(m?.type))return false;
   if([HISTORY_CLEAR,HISTORY_READ].includes(m.type)?!extension(s):!own(s,m.owner)){reply({ok:false});return false;}
   if(m.type===HISTORY_OBSERVE&&(!Array.isArray(m.rows)||m.rows.length>100)){reply({ok:false});return false;}
-  if(m.type===HISTORY_OPEN&&!cleanObservation(m.row)){reply({ok:false});return false;}
+  if(m.type===HISTORY_OPEN&&!cleanObservation(m.row,Date.now(),true)){reply({ok:false});return false;}
   const work=async()=>{
    if(m.type===HISTORY_CLEAR){await store.clear();await api.storage.session.remove(SESSION_KEY);return {ok:true};}
    if(m.type===HISTORY_READ){
     if(typeof m.token!=="string"||!/^[a-f0-9-]{36}$/.test(m.token)||!id(m.id)||new URL(s.url).pathname!==new URL(api.runtime.getURL(path)).pathname)return {ok:false};
     const session=(await api.storage.session.get(SESSION_KEY))[SESSION_KEY]?.[m.token];
     if(!session||session.expires<=Date.now()||!handle(session.owner))return {ok:false};
-    const result=await store.read(session.owner,m.id,m.id===session.id?session.row:null);
-    return result?{ok:true,...result}:{ok:false};
+    const selectedSession=m.id===session.id;
+    let result=null,historyUnavailable=false;
+    try{result=await store.read(session.owner,m.id,selectedSession?session.row:null);}catch{historyUnavailable=true;}
+    // History failure must not prevent the current-post analysis page.
+    if(!result&&selectedSession){result={rows:[],selected:{owner:session.owner,id:m.id,createdAt:session.row.createdAt,points:[session.row.point]},comparison:null};}
+    return result?{ok:true,...result,historyUnavailable,preview:selectedSession?session.preview??null:null}:{ok:false};
    }
    const pref=await settings();
    if(!pref.posts)return {ok:false};
    const now=Date.now(),enabled=pref.history===true;
    const input=m.type===HISTORY_OPEN?[m.row]:m.rows;
-   const stats=enabled?await store.observe(m.owner,input,now):{};
-   if(m.type===HISTORY_OBSERVE)return {ok:true,stats};
-   const row=cleanObservation(m.row,now),token=globalThis.crypto.randomUUID(),sessions=(await api.storage.session.get(SESSION_KEY))[SESSION_KEY]??{};
+   if(m.type===HISTORY_OBSERVE){const stats=enabled?await store.observe(m.owner,input,now):{};return {ok:true,stats};}
+   const row=cleanObservation(m.row,now,true),preview=m.preview?.id===row.id?cleanObservation(m.preview,now):null;
+   const token=globalThis.crypto.randomUUID(),sessions=(await api.storage.session.get(SESSION_KEY))[SESSION_KEY]??{};
    const next=Object.fromEntries(Object.entries(sessions).filter(([,v])=>v?.expires>now).slice(-7));
-   next[token]={owner:m.owner,id:row.id,row,expires:now+30*60000};
+   next[token]={owner:m.owner,id:row.id,row,preview,expires:now+30*60000};
    await api.storage.session.set({[SESSION_KEY]:next});
    await api.tabs.create({url:api.runtime.getURL(path)+"#"+token,active:true});
+   // Preserve existing observation semantics, but never block navigation on DB failure.
+   if(enabled&&cleanObservation(m.row,now))try{await store.observe(m.owner,input,now);}catch{}
    return {ok:true};
   };
   const task=queue.then(work);queue=task.catch(()=>{});void task.then(reply,()=>reply({ok:false}));return true;

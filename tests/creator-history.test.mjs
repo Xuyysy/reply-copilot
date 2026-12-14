@@ -62,3 +62,21 @@ test("creator worker fences extension-only read, account route, disabled history
   assert.equal(await store.read("alice","1"),null);assert.equal((await call({type:HISTORY_READ,token,id:"2"},ext)).ok,false);
  }finally{await f.cleanup();}
 });
+
+test("creator detail opens with preview-only public counts, even when history is unavailable",async()=>{
+ const f=fixture(),{api,store,session,tabs}=f;let handler,observed=0;
+ api.runtime.onMessage.addListener=fn=>handler=fn;
+ const path="staging/insights/analytics.html",broken={...store,observe:async()=>{observed++;throw Error("quota")},read:async()=>{throw Error("storage unavailable")}};
+ registerCreatorHistory(api,{store:broken,settings:async()=>({posts:true,history:true}),path});
+ const sender={id:api.runtime.id,frameId:0,tab:{id:1},url:"https://x.com/alice"},ext={...sender,url:api.runtime.getURL(path)},call=(m,s=sender)=>new Promise(resolve=>handler(m,s,resolve));
+ try{
+  const open=await call({type:HISTORY_OPEN,owner:"alice",row:{id:"1"},preview:{...raw(1,75),likes:n(0)}});
+  assert.equal(open.ok,true);assert.equal(tabs.length,1);assert.equal(observed,0);
+  const token=Object.keys(session[SESSION_KEY])[0];const detail=await call({type:HISTORY_READ,token,id:"1"},ext);
+  assert.equal(detail.ok,true);assert.equal(detail.historyUnavailable,true);assert.equal(detail.preview.point.views.value,75);assert.equal(detail.preview.point.likes.value,0);
+  assert.equal(detail.preview.point.secret,undefined);assert.equal(detail.selected.points[0].views,null);assert.equal(detail.comparison,null);
+  const second=await call({type:HISTORY_OPEN,owner:"alice",row:raw(2,30),preview:raw(3,100)});
+  assert.equal(second.ok,true);assert.equal(tabs.length,2);assert.equal(observed,1);
+  const nextToken=Object.keys(session[SESSION_KEY])[1],next=await call({type:HISTORY_READ,token:nextToken,id:"2"},ext);assert.equal(next.preview,null);assert.equal(next.selected.points[0].views.value,30);
+ }finally{await f.cleanup();}
+});

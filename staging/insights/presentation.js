@@ -152,18 +152,20 @@ export function createOriginalPanels(win){
   const body=entry.body;body.replaceChildren();
   const tiles=el("div","tiles");
   for(const [label,value] of [["公开浏览量",model.views],[model.rateLabel,model.rate],["传播倍数",model.propagation],["相对原创表现",model.comparable],["近期观察流速",model.recent==null?null:model.recent.toFixed(1)+"/m"]]){
-   const tile=el("div","tile");tile.append(el("div","label",label),el("div","value",value??"—"));tiles.append(tile);
+   if(value==null)continue;
+   const tile=el("div","tile");tile.append(el("div","label",label),el("div","value",value));tiles.append(tile);
   }
-  body.append(tiles);
+  if(tiles.children.length)body.append(tiles);
   if(Array.isArray(model.series)&&model.series.length>=2){
    const points=model.series,first=points[0].at,last=points.at(-1).at,max=Math.max(1,...points.map(v=>v.value)),ns="http://www.w3.org/2000/svg",svg=doc.createElementNS(ns,"svg"),line=doc.createElementNS(ns,"polyline");
    svg.setAttribute("class","spark");svg.setAttribute("viewBox","0 0 300 50");svg.setAttribute("role","img");svg.setAttribute("aria-label","真实观测浏览趋势");
    line.setAttribute("points",points.map(v=>[3+294*(v.at-first)/Math.max(1,last-first),47-44*v.value/max].join(",")).join(" "));line.setAttribute("fill","none");line.setAttribute("stroke","currentColor");line.setAttribute("stroke-width","2");svg.append(line);body.append(svg);
   }
-  const note=el("p","note",model.kind==="unknown"?"原创类型待核实；仅展示已读到的数据。":"相近发布时长的已确认原创样本："+model.samples+" 条。");body.append(note);
+  if(model.comparable&&model.samples>0)body.append(el("p","note","相近发布时长的已确认原创样本："+model.samples+" 条。"));
   const more=el("button","more","查看完整分析 ↗");more.type="button";more.disabled=!entry.openAnalysis;
   more.addEventListener("click",async e=>{if(!e.isTrusted||!entry.openAnalysis||more.disabled)return;more.disabled=true;more.textContent="打开中…";try{const ok=await entry.openAnalysis();if(!ok)throw Error("unavailable");more.textContent="查看完整分析 ↗";}catch{more.textContent="无法打开，点击重试";}finally{more.disabled=false;}});body.append(more);
-  body.append(el("p","note",(model.knownCount<4?"已知互动率仅包含已读到的 "+model.knownCount+"/4 项。":"互动率不含引用。")+(model.lowViews?" 浏览量较少。":"")+" 公开数据不代表收益曝光。"));
+  const notes=[model.rate!=null?(model.knownCount<4?"已知互动率仅包含已读到的 "+model.knownCount+"/4 项。":"互动率不含引用。"):"",model.lowViews?"浏览量较少。":"","公开数据不代表收益曝光。"];
+  body.append(el("p","note",notes.filter(Boolean).join(" ")));
 
  }
  function remove(article){entries.get(article)?.host.remove();entries.delete(article);}

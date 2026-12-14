@@ -88,7 +88,7 @@ export function createCreatorStore(Dexie,api,{name="xrh-creator-history-v2"}={})
    if(!meta&&!live)return null;
    const saved=await db.points.where("[owner+id+at]").between([owner,id,Dexie.minKey],[owner,id,Dexie.maxKey],true,true).toArray();
    const points=saved.map(p=>p.point);
-   if(live?.point&&(!points.length||live.point.at>points.at(-1).at))points.push(live.point);
+   if(live?.point&&(!points.length||(FIELDS.slice(0,-1).some(k=>live.point[k])&&live.point.at>points.at(-1).at)))points.push(live.point);
    const selected={owner,id,createdAt:meta?.createdAt??live?.createdAt??null,points};
    const rows=posts.map(p=>({owner:p.owner,id:p.id,createdAt:p.createdAt,points:[p.lastPoint]}));
    const current=points.at(-1),age=selected.createdAt!=null&&current?current.at-selected.createdAt:0;

@@ -89,7 +89,10 @@ export function mountInsights({win,api,subscribe=subscribeSettings,onStatus=()=>
   const raw=postFacts(article,Date.now());if(raw?.id!==id||raw.author!==owner||!["original","unknown"].includes(ownPostKind(article,page.post(id))))return false;
   const columns=[...doc.querySelectorAll('main [data-testid="primaryColumn"]')];if(columns.length!==1||!columns[0].contains(article))return false;
   const followers=settings.accounts?profileData({profile:true,surface:columns[0],handle:owner},Date.now()).followers:null;
-  const result=await api.runtime.sendMessage({type:HISTORY_OPEN,owner,row:nativeRow(raw,followers)});return result?.ok===true;
+  // A transient, allowlisted display snapshot is separate from the native
+  // observation. Never feed the preview into persistent history or trend/ranking.
+  const preview=nativeRow(mergePost(raw,page.post(id)),followers??(settings.accounts?exact(page.user(owner)?.followers):null));
+  const result=await api.runtime.sendMessage({type:HISTORY_OPEN,owner,row:nativeRow(raw,followers),preview});return result?.ok===true;
  }
  function trim(map,now){for(const [k,v] of map)if(now-v.at>TTL)map.delete(k);while(map.size>500)map.delete(map.keys().next().value);}
  // One inline badge only, never a standalone metrics row. Use a horizontal

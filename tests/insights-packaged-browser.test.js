@@ -181,7 +181,8 @@ test("packaged own profile original insight: explicit root evidence, quote/reply
   await evaluate('window.postClicks=0;document.querySelector("#p101").addEventListener("click",()=>window.postClicks++);true');
   await click();await wait(shadow+'.querySelector("details").open&&'+shadow+'.querySelector(".body").textContent.includes("查看完整分析")');
   assert.equal(await evaluate('window.postClicks'),0);
-  assert.equal(await evaluate(shadow+'.querySelectorAll(".tile").length'),5);
+  assert.equal(await evaluate(shadow+'.querySelectorAll(".tile").length'),4);
+  assert.ok(await evaluate('Array.from('+shadow+'.querySelectorAll(".tile"),n=>n.textContent).every(t=>!t.includes("—")&&!t.includes("近期观察流速"))'));
   assert.equal(await evaluate(shadow+'.querySelectorAll(".barrow").length'),0);
   for(let i=0;i<150;i++){if(await evaluateExtension('chrome.storage.local.get("xrh.creator.history.revision.v2").then(v=>Boolean(v["xrh.creator.history.revision.v2"]))'))break;if(i===149)throw Error("Default IndexedDB history did not record own post");await new Promise(r=>setTimeout(r,30));}
   assert.ok(await evaluateExtension('(async()=>{const {default:Dexie}=await import(chrome.runtime.getURL("staging/insights/vendor/dexie.mjs"));const db=new Dexie("xrh-creator-history-v2");try{await db.open();const posts=await db.table("posts").toArray(),points=await db.table("points").toArray();return posts.some(r=>r.owner==="viewer"&&r.id==="101")&&posts.every(r=>r.owner==="viewer")&&points.every(p=>!Object.hasOwn(p.point,"text")&&!Object.hasOwn(p.point,"kind"))&&!Object.hasOwn(await chrome.storage.local.get("xrh.creator.history.v1"),"xrh.creator.history.v1");}finally{db.close();}})()'));
@@ -212,6 +213,23 @@ test("packaged own profile original insight: explicit root evidence, quote/reply
   await wait(modernPanel+'?.getAttribute("aria-label").includes("原创透视")&&'+modernPanel+'.getAttribute("aria-label").includes("可见互动率 10.71%")&&'+modernPanel+'.getAttribute("aria-label").includes("传播倍数 0.01×")');
   await evaluate('document.querySelector("#modern-own [role=group]").setAttribute("aria-label","1 reply, 0 reposts, 2 likes, 28 views");true');
   await wait(modernPanel+'?.getAttribute("aria-label").includes("已知互动率（3/4项） 10.71%")');
+  // Real-user report: no native counter can be read, but the already-loaded
+  // public snapshot is visible. The detail must still open without storing it.
+  const sparseId=String((BigInt(Date.now()-1200000)-1288834974657n)<<22n);
+  const sparse='<div role="link" data-href="/viewer/status/'+sparseId+'"><article id="sparse-own" style="width:650px"><div style="display:flex;align-items:center;height:24px;gap:4px"><a href="/viewer">Viewer</a><a href="/viewer">@viewer</a></div><div dir="auto" class="whitespace-pre-wrap">native sparse own post</div><div role="group"><button data-engagement-action="reply" aria-label="Reply"></button><button data-engagement-action="like" aria-label="Like"></button><button data-engagement-action="retweet" aria-label="Repost"></button></div></article></div>';
+  const sparseRecord={__typename:"Tweet",rest_id:sparseId,legacy:{id_str:sparseId,conversation_id_str:sparseId,favorite_count:5,reply_count:1,retweet_count:0,created_at:created},views:{count:"75"},core:{user_results:{result:{__typename:"User",rest_id:"42",core:{screen_name:"viewer"},relationship_counts:{followers:2000,following:100}}}}};
+  await evaluate('(()=>{document.querySelector("[data-testid=primaryColumn]").insertAdjacentHTML("beforeend",'+JSON.stringify(sparse)+');Object.defineProperty(document.querySelector("#sparse-own"),"__reactProps$fixture",{value:{tweet:'+JSON.stringify(sparseRecord)+'}});return true;})()');
+  const sparsePanel='document.querySelector("#sparse-own .xrh-original-panel-v1")',sparseShadow=sparsePanel+'.shadowRoot';
+  await wait(sparsePanel+'?.getAttribute("aria-label").includes("已知互动率（3/4项） 8.00%")');
+  const clickSparse=async selector=>{const point=await evaluate('(()=>{const n='+sparseShadow+'.querySelector('+JSON.stringify(selector)+');n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point});await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point});};
+  await clickSparse("summary");await wait(sparseShadow+'.querySelector("details").open&&'+sparseShadow+'.querySelectorAll(".tile").length===3');
+  assert.ok(await evaluate('Array.from('+sparseShadow+'.querySelectorAll(".tile"),n=>n.textContent).every(t=>!t.includes("—")&&!t.includes("相对原创表现")&&!t.includes("近期观察流速"))'));
+  await clickSparse(".more");
+  let sparseTarget;for(let i=0;i<100;i++){const found=(await call("Target.getTargets",{},null)).result.targetInfos.find(t=>t.type==="page"&&t.url.includes("/staging/insights/analytics.html#"));if(found){sparseTarget=found;break;}await new Promise(r=>setTimeout(r,50));}assert.ok(sparseTarget,"preview-only detail opens");
+  const sparseSession=(await call("Target.attachToTarget",{targetId:sparseTarget.targetId,flatten:true},null)).result.sessionId;
+  let sparseDetails=false;for(let i=0;i<100;i++){const result=await call("Runtime.evaluate",{expression:'(()=>{const n=document.getElementById("content");return n?.textContent.includes("75")&&n.textContent.includes("8.00%")&&n.textContent.includes("转发0")&&!n.textContent.includes("峰值观察流速")&&!n.textContent.includes("同龄本人帖排名")&&!n.textContent.includes("真实浏览增长曲线")&&!n.textContent.includes("收藏")})()',returnByValue:true},sparseSession);if(result.result.result.value){sparseDetails=true;break;}await new Promise(r=>setTimeout(r,30));}assert.ok(sparseDetails,"known preview and explicit zero render, unknown metrics hidden");
+  assert.ok(await evaluateExtension('(async()=>{const {default:Dexie}=await import(chrome.runtime.getURL("staging/insights/vendor/dexie.mjs"));const db=new Dexie("xrh-creator-history-v2");try{await db.open();return !(await db.table("posts").get(["viewer",'+JSON.stringify(sparseId)+']));}finally{db.close();}})()'));
+  await call("Target.closeTarget",{targetId:sparseTarget.targetId},null);await call("Page.bringToFront");
   assert.ok(!fixtureRequests.some(u=>u.includes("/i/api/graphql/")));
   await evaluate('document.querySelector("[data-testid=AppTabBar_Profile_Link]").href="/other";true');
   await wait('!document.querySelector(".xrh-original-panel-v1")&&!Array.from(document.querySelectorAll(".xrh-insight-v1")).some(n=>n.getAttribute("aria-label").includes("原创透视")||n.getAttribute("aria-label").includes("本人帖·类型待核实"))');
