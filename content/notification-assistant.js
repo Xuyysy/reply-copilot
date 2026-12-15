@@ -25,7 +25,9 @@
   // Adapt Control Panel's icon mapping with independently scoped notification
   // heading evidence. Never classify by arbitrary tweet text or action icons.
   function classifyHeading(raw) {
-    const value=String(raw||"").normalize("NFKC").trim();
+    // X groups event actors: e.g. "and 6 others liked your post·".
+    const value=String(raw||"").normalize("NFKC").trim()
+      .replace(/^and\s+\d+\s+others?\s+/i,"").replace(/\s*[·•]\s*$/,"").trim();
     if(/^(?:liked (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|赞了你的(?:帖子|推文|回复)|喜歡了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をいいねしました)$/i.test(value))return "like";
     if(/^(?:followed you|关注了你|關注了你|あなたをフォローしました)$/i.test(value))return "follow";
     if(/^(?:(?:reposted|retweeted) (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|转发了你的(?:帖子|推文|回复)|轉發了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をリポストしました)$/i.test(value))return "repost";
@@ -51,10 +53,21 @@
     return kind!==filter;
   }
   const choices = new Set(["all","unreplied","like","follow","repost"]);
-  function createSelection() {
+  function createSelection(tabStore) {
     const values=new Map();
-    return {get(viewer,path){return values.get(viewer+":"+path)||"all";},
-      set(viewer,path,value){if(viewer&&choices.has(value))values.set(viewer+":"+path,value);}};
+    const key=(viewer,path)=>"xrh.notification.filter.v1:"+viewer+":"+path;
+    return {get(viewer,path){
+      if(!viewer)return "all";
+      const k=key(viewer,path);
+      if(values.has(k))return values.get(k);
+      let saved;try{saved=tabStore?.getItem(k);}catch{}
+      const value=choices.has(saved)?saved:"all";
+      values.set(k,value);return value;
+    },set(viewer,path,value){
+      if(!viewer||!choices.has(value))return;
+      const k=key(viewer,path);values.set(k,value);
+      try{tabStore?.setItem(k,value);}catch{}
+    }};
   }
   api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode});
   const rowSelector = '[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
@@ -135,7 +148,9 @@
   }
   const filtered = new Set();
   let toolbar=null, selected="all", pageKey="", viewerKey="";
-  const selections=createSelection();
+  // Only the selected filter enum is stored per tab, viewer and native route.
+  let tabStore;try{tabStore=window.sessionStorage;}catch{}
+  const selections=createSelection(tabStore);
   const filterMarker="data-xrh-notification-filtered";
   function clearFiltered(){for(const node of filtered)node.removeAttribute(filterMarker);filtered.clear();}
   function removeToolbar(){toolbar?.remove();toolbar=null;clearFiltered();}

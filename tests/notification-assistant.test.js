@@ -74,3 +74,31 @@ test("clickable notification summary is not confused with a nested action button
   assert.equal(api.notificationFilters.headerNode(actionIcon,root),false);
   assert.equal(api.notificationFilters.headerNode(eventIcon,{contains:()=>false}),false);
 });
+
+test("grouped notification headings and tab-scoped reload restoration",()=>{
+  const api={};
+  const window={addEventListener(){}};window.top=window;
+  vm.runInNewContext(source,{window,document:{body:{},addEventListener(){}},location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},setTimeout:()=>1,clearTimeout(){}});
+  const {classifyHeading,createSelection}=api.notificationFilters;
+  for(const [raw,kind] of [
+    ["and 6 others liked your post·","like"],
+    ["and 6 others followed you·","follow"],
+    ["and 1 other reposted your reply ·","repost"],
+    ["and 2 others retweeted your tweet •","repost"],
+    ["and 2 others liked your idea","unknown"],
+    ["I reposted your post·","unknown"]
+  ])assert.equal(classifyHeading(raw),kind,raw);
+  const map=new Map();
+  const tabStore={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};
+  createSelection(tabStore).set("alice","/notifications","unreplied");
+  const restored=createSelection(tabStore);
+  assert.equal(restored.get("alice","/notifications"),"unreplied");
+  assert.equal(restored.get("bob","/notifications"),"all");
+  assert.equal(restored.get("alice","/notifications/mentions"),"all");
+  map.set("xrh.notification.filter.v1:charlie:/notifications","invalid");
+  assert.equal(restored.get("charlie","/notifications"),"all");
+  const blocked=createSelection({getItem(){throw Error("blocked")},setItem(){throw Error("blocked")}});
+  assert.equal(blocked.get("alice","/notifications"),"all");
+  blocked.set("alice","/notifications","like");
+  assert.equal(blocked.get("alice","/notifications"),"like");
+});
