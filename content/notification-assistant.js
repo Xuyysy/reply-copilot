@@ -56,7 +56,7 @@
     return {get(viewer,path){return values.get(viewer+":"+path)||"all";},
       set(viewer,path,value){if(viewer&&choices.has(value))values.set(viewer+":"+path,value);}};
   }
-  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection});
+  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode});
   const rowSelector = '[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
   const wrapperSelector='li[data-index], [data-testid="cellInnerDiv"]';
   function notificationRows(column) {
@@ -94,17 +94,25 @@
     return fallback.size===1?[...fallback][0]:null;
   };
   const owned = (article, node) => node.closest("article") === article && !api.postExtractor.isQuoteContent(node, article);
-  function nativeKind(row,{summary,articles,modern}) {
+  // Limit the ancestor check to the notification itself. X may put
+  // role=button on an entire notification summary or row; treating that
+  // outer click target as an engagement button drops valid notifications.
+  function headerNode(node,root) {
+    if(!root.contains(node))return false;
+    const blocked='article,button,[role="button"],a,[data-engagement-action],[data-testid="tweetText"],[data-testid="User-Name"],[data-testid="UserName"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]';
+    for(let n=node;n&&n!==root;n=n.parentElement)if(n.matches(blocked))return false;
+    return true;
+  }
+  function nativeKind(row,{summary,modern}) {
     // Match upstream: summary event icon precedes actors/preview. A tweet
     // action toolbar is not a notification event.
-    if(modern&&!modern.closest('article,button,[role="button"],[data-engagement-action],[data-testid="tweetText"]')){
+    if(modern&&headerNode(modern,summary?.contains(modern)?summary:row)){
       const k=classifyModernIcon(modern.getAttribute("data-icon"));
       if(k!=="unknown")return k;
     }
     if(!summary)return "unknown";
-    const headerNode=n=>!n.closest('button,[role="button"],a,[data-testid="tweetText"],[data-testid="User-Name"],[data-testid="UserName"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]')&&(!n.closest('article')||n.closest('article')===summary);
-    const icons=[...summary.querySelectorAll('svg path[d]')].filter(headerNode);
-    const headings=[...summary.querySelectorAll('span')].filter(n=>headerNode(n)&&n.children.length===0);
+    const icons=[...summary.querySelectorAll('svg path[d]')].filter(n=>headerNode(n,summary));
+    const headings=[...summary.querySelectorAll('span')].filter(n=>headerNode(n,summary)&&n.children.length===0);
     return consensus([...icons.map(n=>classifyIcon(n.getAttribute("d"))),...headings.map(n=>classifyHeading(n.textContent))]);
   }
   function target(article, viewer) {

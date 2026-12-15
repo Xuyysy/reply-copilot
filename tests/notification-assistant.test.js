@@ -61,3 +61,16 @@ test("native type mapping and conservative filters",()=>{
 test("notification filters add no per-card actions or local processing storage",()=>{
   assert.doesNotMatch(source,/data-xrh-notification-actions|查看原帖|标记已处理|状态不可用|chrome\.storage|article\.append\(/);
 });
+
+test("clickable notification summary is not confused with a nested action button",()=>{
+  const api={};
+  const window={addEventListener(){}};window.top=window;
+  vm.runInNewContext(source,{window,document:{body:{},addEventListener(){}},location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},setTimeout:()=>1,clearTimeout(){}});
+  const root={contains:()=>true,matches:()=>true};
+  const eventIcon={parentElement:root,matches:()=>false};
+  const action={parentElement:root,matches:()=>true};
+  const actionIcon={parentElement:action,matches:()=>false};
+  assert.equal(api.notificationFilters.headerNode(eventIcon,root),true);
+  assert.equal(api.notificationFilters.headerNode(actionIcon,root),false);
+  assert.equal(api.notificationFilters.headerNode(eventIcon,{contains:()=>false}),false);
+});
