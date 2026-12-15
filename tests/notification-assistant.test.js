@@ -102,3 +102,11 @@ test("grouped notification headings and tab-scoped reload restoration",()=>{
   blocked.set("alice","/notifications","like");
   assert.equal(blocked.get("alice","/notifications"),"like");
 });
+
+test("modern notification rows remain measurable and page-world sizing is wired",()=>{
+  const manifest=JSON.parse(fs.readFileSync(new URL("../manifest.json",import.meta.url),"utf8"));
+  assert.ok(manifest.content_scripts.some(x=>x.world==="MAIN"&&x.js.includes("content/notification-row-sizing.js")));
+  assert.match(source,/li\[data-index\]\[data-xrh-notification-filtered\]\{height:1px!important/);
+  assert.match(source,/li\[data-index\]\[data-xrh-notification-filtered\] > \*\{display:none!important/);
+  assert.match(source,/!node\.hasAttribute\(filterMarker\)/);
+});

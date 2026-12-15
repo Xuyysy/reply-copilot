@@ -81,9 +81,10 @@
       const articles=[...row.querySelectorAll('article')].filter(a=>!a.parentElement?.closest('article'));
       if(row.matches('article'))articles.unshift(row);
       const summary=row.matches('[data-testid="notification"]')?row:row.querySelector('[data-testid="notification"]');
-      const modern=row.matches('li[data-index]')?row.querySelector('[data-icon]'):null;
+      const modernRoot=row.matches('li[data-index]')&&row.children.length===1?row.children[0]:row;
+      const modern=row.matches('li[data-index]')?modernRoot.querySelector('[data-icon]'):null;
       if(!summary&&!articles.length&&classifyModernIcon(modern?.getAttribute("data-icon"))==="unknown")continue;
-      rows.set(row,{summary,articles,modern});
+      rows.set(row,{summary,articles,modern,modernRoot});
     }
     return [...rows];
   }
@@ -116,10 +117,12 @@
     for(let n=node;n&&n!==root;n=n.parentElement)if(n.matches(blocked))return false;
     return true;
   }
-  function nativeKind(row,{summary,modern}) {
+  function nativeKind(row,{summary,modern,modernRoot}) {
     // Match upstream: summary event icon precedes actors/preview. A tweet
     // action toolbar is not a notification event.
-    if(modern&&headerNode(modern,summary?.contains(modern)?summary:row)){
+    if(modern&&headerNode(modern,summary?.contains(modern)?summary:modernRoot)&&
+       !modern.closest('article [data-engagement-action],article [data-testid="tweetText"]')&&
+       (!modern.closest('article')||modern.closest('article')===summary)){
       const k=classifyModernIcon(modern.getAttribute("data-icon"));
       if(k!=="unknown")return k;
     }
@@ -170,7 +173,11 @@
       [data-xrh-notification-tabs] button:hover:not([aria-pressed=true]){background:rgba(127,127,127,.13)}
       [data-xrh-notification-tabs] button:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}
       [data-xrh-notification-summary]{margin:6px 4px 2px;font-size:11px;opacity:.72;line-height:1.5}
-      [data-xrh-notification-filtered]{display:none!important}
+      [data-xrh-notification-filtered]:not(li[data-index]){display:none!important}
+      /* Control Panel for Twitter: keep the virtualizer's measurement target
+         mounted, collapse its content, and never report a zero row height. */
+      li[data-index][data-xrh-notification-filtered]{height:1px!important;min-height:1px!important;max-height:1px!important;overflow:hidden!important}
+      li[data-index][data-xrh-notification-filtered] > *{display:none!important}
     `;
     const tabs=document.createElement("div");tabs.setAttribute("data-xrh-notification-tabs","");
     for(const [value,label] of [["all","全部"],["unreplied","未回复"],["like","点赞"],["follow","关注"],["repost","转发"]]){
@@ -194,7 +201,7 @@
       else if(!shouldHide(selected,kind,status))matched++;
     }
     for(const node of filtered)if(!next.has(node))node.removeAttribute(filterMarker);
-    for(const node of next)if(!filtered.has(node))node.setAttribute(filterMarker,"");
+    for(const node of next)if(!node.hasAttribute(filterMarker))node.setAttribute(filterMarker,"");
     filtered.clear();for(const node of next)filtered.add(node);
     const summary=toolbar?.querySelector("[data-xrh-notification-summary]");
     const message=selected==="unreplied"?"当前已加载：零回复 "+matched+" 条"+(uncertain?" · "+uncertain+" 条状态未知，请查看全部":""):"当前已加载："+matched+" 条"+(selected==="all"&&unknownKind?" · "+unknownKind+" 条未分类":"");
@@ -206,15 +213,28 @@
     timer = null;
     if (!route()) {removeToolbar();return;}
     const viewer=account();
-    if (!viewer){removeToolbar();return;}
+    if (!viewer){
+      // Native modal transitions can temporarily hide the navigation tree.
+      // Do not tear down and reapply filters while a reply is being edited.
+      if(document.querySelector('[role="dialog"]'))return;
+      removeToolbar();return;
+    }
     if(pageKey!==location.pathname||viewerKey!==viewer){removeToolbar();pageKey=location.pathname;viewerKey=viewer;selected=selections.get(viewer,pageKey);}
     const columns = [...document.querySelectorAll('main [data-testid="primaryColumn"]')].filter(visible);
-    if (columns.length !== 1) {removeToolbar();return;}
+    if (columns.length !== 1) {
+      if(document.querySelector('[role="dialog"]'))return;
+      removeToolbar();return;
+    }
     mountToolbar(columns[0]);
     applyFilters(columns[0],viewer);
   }
   function schedule() { if (timer === null) timer = setTimeout(scan,80); }
-  const observer = new MutationObserver(()=>{if(route()||toolbar)schedule();});
+  // Do not rescan because our own counters/buttons changed. Observe actual
+  // native notification mutations, not the extension's summary writes.
+  const observer = new MutationObserver(records=>{
+    if(!(route()||toolbar))return;
+    if(records.some(r=>!toolbar?.contains(r.target)))schedule();
+  });
   observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["href","data-testid","data-index","data-icon","data-engagement-action","aria-label","aria-hidden","hidden","inert","d"]});
   window.addEventListener("popstate",schedule);
   document.addEventListener("focusout",()=>{if(route())schedule();});
