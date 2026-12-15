@@ -15,6 +15,10 @@
     ["M17.863 13.44c1.477 1.58 2.366","follow"],
     ["M4.75 3.79l4.603 4.3-1.706 1.8","repost"]
   ];
+  // Control Panel for Twitter getTimelineItemType (script.js:13397).
+  function classifyModernIcon(icon) {
+    switch(icon){case "icon-person-fill":return "follow";case "icon-repost-fill":return "repost";case "icon-heart-fill":return "like";default:return "unknown";}
+  }
   function classifyIcon(path) {
     return iconTypes.find(([prefix])=>typeof path==="string"&&path.startsWith(prefix))?.[1] || "unknown";
   }
@@ -24,7 +28,7 @@
     const value=String(raw||"").normalize("NFKC").trim();
     if(/^(?:liked (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|赞了你的(?:帖子|推文|回复)|喜歡了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をいいねしました)$/i.test(value))return "like";
     if(/^(?:followed you|关注了你|關注了你|あなたをフォローしました)$/i.test(value))return "follow";
-    if(/^(?:reposted (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|转发了你的(?:帖子|推文|回复)|轉發了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をリポストしました)$/i.test(value))return "repost";
+    if(/^(?:(?:reposted|retweeted) (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|转发了你的(?:帖子|推文|回复)|轉發了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をリポストしました)$/i.test(value))return "repost";
     return "unknown";
   }
   function consensus(kinds) {
@@ -46,8 +50,30 @@
     if(filter==="unreplied")return kind!=="reply"||status!=="unreplied";
     return kind!==filter;
   }
-  api.notificationFilters = Object.freeze({classifyIcon,classifyHeading,consensus,replyEvidence,shouldHide});
-  const rowSelector = 'article[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
+  const choices = new Set(["all","unreplied","like","follow","repost"]);
+  function createSelection() {
+    const values=new Map();
+    return {get(viewer,path){return values.get(viewer+":"+path)||"all";},
+      set(viewer,path,value){if(viewer&&choices.has(value))values.set(viewer+":"+path,value);}};
+  }
+  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection});
+  const rowSelector = '[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
+  const wrapperSelector='li[data-index], [data-testid="cellInnerDiv"]';
+  function notificationRows(column) {
+    const rows=new Map();
+    for(const node of column.querySelectorAll(wrapperSelector+','+rowSelector)){
+      const row=node.closest(wrapperSelector)||node;
+      if(!column.contains(row)||rows.has(row)||!visible(row)||row.closest('[data-testid="sidebarColumn"],[role="dialog"]'))continue;
+      if(row.parentElement?.closest(wrapperSelector+','+rowSelector))continue;
+      const articles=[...row.querySelectorAll('article')].filter(a=>!a.parentElement?.closest('article'));
+      if(row.matches('article'))articles.unshift(row);
+      const summary=row.matches('[data-testid="notification"]')?row:row.querySelector('[data-testid="notification"]');
+      const modern=row.matches('li[data-index]')?row.querySelector('[data-icon]'):null;
+      if(!summary&&!articles.length&&classifyModernIcon(modern?.getAttribute("data-icon"))==="unknown")continue;
+      rows.set(row,{summary,articles,modern});
+    }
+    return [...rows];
+  }
   const route = () => /^\/notifications(?:\/(?:mentions|priority|verified))?\/?$/.test(location.pathname);
   const visible = node => node && !node.closest('[hidden],[inert],[aria-hidden="true"],[role="dialog"]');
   const account = () => {
@@ -68,11 +94,17 @@
     return fallback.size===1?[...fallback][0]:null;
   };
   const owned = (article, node) => node.closest("article") === article && !api.postExtractor.isQuoteContent(node, article);
-  function nativeKind(article) {
-    if(!article.matches('article[data-testid="notification"]'))return "unknown";
-    const headerNode=n=>owned(article,n)&&!n.closest('button,[role="button"],a,[data-testid="tweetText"],[data-testid="User-Name"],[data-testid="UserName"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]');
-    const icons=[...article.querySelectorAll('svg path[d]')].filter(headerNode);
-    const headings=[...article.querySelectorAll('span')].filter(n=>headerNode(n)&&n.children.length===0);
+  function nativeKind(row,{summary,articles,modern}) {
+    // Match upstream: summary event icon precedes actors/preview. A tweet
+    // action toolbar is not a notification event.
+    if(modern&&!modern.closest('article,button,[role="button"],[data-engagement-action],[data-testid="tweetText"]')){
+      const k=classifyModernIcon(modern.getAttribute("data-icon"));
+      if(k!=="unknown")return k;
+    }
+    if(!summary)return "unknown";
+    const headerNode=n=>!n.closest('button,[role="button"],a,[data-testid="tweetText"],[data-testid="User-Name"],[data-testid="UserName"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]')&&(!n.closest('article')||n.closest('article')===summary);
+    const icons=[...summary.querySelectorAll('svg path[d]')].filter(headerNode);
+    const headings=[...summary.querySelectorAll('span')].filter(n=>headerNode(n)&&n.children.length===0);
     return consensus([...icons.map(n=>classifyIcon(n.getAttribute("d"))),...headings.map(n=>classifyHeading(n.textContent))]);
   }
   function target(article, viewer) {
@@ -95,6 +127,7 @@
   }
   const filtered = new Set();
   let toolbar=null, selected="all", pageKey="", viewerKey="";
+  const selections=createSelection();
   const filterMarker="data-xrh-notification-filtered";
   function clearFiltered(){for(const node of filtered)node.removeAttribute(filterMarker);filtered.clear();}
   function removeToolbar(){toolbar?.remove();toolbar=null;clearFiltered();}
@@ -119,7 +152,7 @@
     const tabs=document.createElement("div");tabs.setAttribute("data-xrh-notification-tabs","");
     for(const [value,label] of [["all","全部"],["unreplied","未回复"],["like","点赞"],["follow","关注"],["repost","转发"]]){
       const button=document.createElement("button");button.type="button";button.textContent=label;button.dataset.filter=value;button.setAttribute("aria-pressed",String(value===selected));
-      button.addEventListener("click",e=>{if(!e.isTrusted)return;e.stopPropagation();selected=value;for(const b of tabs.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.filter===selected));schedule();});
+      button.addEventListener("click",e=>{if(!e.isTrusted)return;e.stopPropagation();selected=value;selections.set(viewerKey,pageKey,value);for(const b of tabs.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.filter===selected));schedule();});
       tabs.append(button);
     }
     const summary=document.createElement("div");summary.setAttribute("data-xrh-notification-summary","");summary.setAttribute("aria-live","polite");
@@ -127,15 +160,14 @@
   }
   function applyFilters(column,viewer){
     const next=new Set();let matched=0,uncertain=0,unknownKind=0;
-    for(const article of column.querySelectorAll(rowSelector)){
-      if(article.parentElement?.closest("article")||!visible(article))continue;
-      const native=nativeKind(article);
-      const entry=native==="unknown"?target(article,viewer):null;
+    for(const [row,facts] of notificationRows(column)){
+      const native=nativeKind(row,facts);
+      const entry=native==="unknown"&&facts.articles.length===1?target(facts.articles[0],viewer):null;
       const kind=entry?"reply":native;
       const status=entry?.evidence||"unknown";
       if(kind==="reply"&&status==="unknown")uncertain++;
       if(kind==="unknown")unknownKind++;
-      if(shouldHide(selected,kind,status)&&!article.contains(document.activeElement))next.add(article);
+      if(shouldHide(selected,kind,status)&&!row.contains(document.activeElement))next.add(row);
       else if(!shouldHide(selected,kind,status))matched++;
     }
     for(const node of filtered)if(!next.has(node))node.removeAttribute(filterMarker);
@@ -143,15 +175,16 @@
     filtered.clear();for(const node of next)filtered.add(node);
     const summary=toolbar?.querySelector("[data-xrh-notification-summary]");
     const message=selected==="unreplied"?"当前已加载：零回复 "+matched+" 条"+(uncertain?" · "+uncertain+" 条状态未知，请查看全部":""):"当前已加载："+matched+" 条"+(selected==="all"&&unknownKind?" · "+unknownKind+" 条未分类":"");
-    if(summary&&summary.textContent!==message)summary.textContent=message;
+    const display=message+(selected!=="all"&&matched===0?" · 暂无匹配，切换全部或继续浏览":"");
+    if(summary&&summary.textContent!==display)summary.textContent=display;
   }
   let timer = null;
   function scan() {
     timer = null;
-    if (!route()) {removeToolbar();selected="all";pageKey="";viewerKey="";return;}
+    if (!route()) {removeToolbar();return;}
     const viewer=account();
     if (!viewer){removeToolbar();return;}
-    if(pageKey!==location.pathname||viewerKey!==viewer){selected="all";removeToolbar();pageKey=location.pathname;viewerKey=viewer;}
+    if(pageKey!==location.pathname||viewerKey!==viewer){removeToolbar();pageKey=location.pathname;viewerKey=viewer;selected=selections.get(viewer,pageKey);}
     const columns = [...document.querySelectorAll('main [data-testid="primaryColumn"]')].filter(visible);
     if (columns.length !== 1) {removeToolbar();return;}
     mountToolbar(columns[0]);
@@ -159,7 +192,7 @@
   }
   function schedule() { if (timer === null) timer = setTimeout(scan,80); }
   const observer = new MutationObserver(()=>{if(route()||toolbar)schedule();});
-  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["href","data-testid","data-engagement-action","aria-label","aria-hidden","hidden","inert","d"]});
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["href","data-testid","data-index","data-icon","data-engagement-action","aria-label","aria-hidden","hidden","inert","d"]});
   window.addEventListener("popstate",schedule);
   document.addEventListener("focusout",()=>{if(route())schedule();});
   window.addEventListener("pagehide",()=>{observer.disconnect();if(timer!==null)clearTimeout(timer);removeToolbar();},{once:true});
