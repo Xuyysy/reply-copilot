@@ -66,7 +66,8 @@
         "content/inline-assistant.js",
         "content/layout-diagnostics.js",
         "content/content-script.js",
-        "content/coldstart-prewarm.js"
+        "content/coldstart-prewarm.js",
+        "content/notification-assistant.js"
       ],
       "run_at": "document_idle"
     }
