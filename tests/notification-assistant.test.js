@@ -19,20 +19,33 @@ test("notification adapter never programmatically sends or clicks a native reply
 test("native type mapping and conservative filters",()=>{
   const api={};
   const window={};window.top=window;
-  const doc={body:{},querySelectorAll:()=>[]};
-  const context={window,document:doc,location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},chrome:{storage:{onChanged:{addListener(){}}}},setTimeout:()=>1,clearTimeout(){}};
+  const doc={body:{},querySelectorAll:()=>[],addEventListener(){}};
+  const context={window,document:doc,location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},setTimeout:()=>1,clearTimeout(){}};
   window.addEventListener=()=>{};
   vm.runInNewContext(source,context);
-  const {classifyIcon,shouldHide}=api.notificationFilters;
+  const {classifyIcon,classifyHeading,consensus,replyEvidence,shouldHide}=api.notificationFilters;
   assert.equal(classifyIcon("M20.884 13.19c-1.351 2.48-4.00 rest"),"like");
   assert.equal(classifyIcon("M17.863 13.44c1.477 1.58 2.366 rest"),"follow");
   assert.equal(classifyIcon("M4.75 3.79l4.603 4.3-1.706 1.8 rest"),"repost");
   assert.equal(classifyIcon("new icon"),"unknown");
-  assert.equal(shouldHide("pending","reply",true),true);
-  assert.equal(shouldHide("pending","reply",false),false);
-  assert.equal(shouldHide("done","reply",null),false);
-  assert.equal(shouldHide("done","reply",true),false);
-  assert.equal(shouldHide("like","unknown",null),false);
+  assert.equal(classifyHeading("liked 3 of your posts"),"like");
+  assert.equal(classifyHeading("followed you"),"follow");
+  assert.equal(classifyHeading("转发了你的帖子"),"repost");
+  assert.equal(classifyHeading("I liked your post yesterday"),"unknown");
+  assert.equal(consensus(["like","follow"]),"unknown");
+  assert.equal(consensus(["like","unknown"]),"like");
+  for(const label of ["0 Replies. Reply","0 replies","０ 回复","0件の返信"])assert.equal(replyEvidence(label),"unreplied",label);
+  for(const label of ["Reply","",null,"1 Reply","2 Replies. Reply","0.1K replies","0 likes, 2 replies","Replying to @a"])assert.equal(replyEvidence(label),"unknown",String(label));
+  assert.equal(shouldHide("unreplied","reply","unreplied"),false);
+  assert.equal(shouldHide("unreplied","reply","unknown"),true);
+  assert.equal(shouldHide("unreplied","reply",false),true);
+  assert.equal(shouldHide("unreplied","like","unreplied"),true);
+  assert.equal(shouldHide("like","unknown",null),true);
   assert.equal(shouldHide("like","follow",null),true);
-  assert.equal(shouldHide("all","reply",true),false);
+  assert.equal(shouldHide("like","like",null),false);
+  assert.equal(shouldHide("all","unknown",null),false);
+});
+
+test("notification filters add no per-card actions or local processing storage",()=>{
+  assert.doesNotMatch(source,/data-xrh-notification-actions|查看原帖|标记已处理|状态不可用|chrome\.storage|article\.append\(/);
 });

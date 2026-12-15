@@ -8,7 +8,6 @@
   const key = Symbol.for("xrh.notification-assistant.v1");
   if (globalThis[key]) return;
   globalThis[key] = true;
-  const marker = "data-xrh-notification-actions";
   // Control Panel for Twitter's native SVG type mapping, deliberately only
   // for non-reply notification cards. Unknown icons remain visible.
   const iconTypes = [
@@ -19,31 +18,65 @@
   function classifyIcon(path) {
     return iconTypes.find(([prefix])=>typeof path==="string"&&path.startsWith(prefix))?.[1] || "unknown";
   }
-  // Like Refined GitHub select-notifications, combine explicit type/status
-  // filters. Never hide unknown or not-yet-loaded evidence.
-  function shouldHide(filter,kind,handled) {
-    if(filter==="all"||kind==="unknown")return false;
-    if(filter==="pending"||filter==="done")return kind==="reply"&&typeof handled==="boolean"&&handled!==(filter==="done");
+  // Adapt Control Panel's icon mapping with independently scoped notification
+  // heading evidence. Never classify by arbitrary tweet text or action icons.
+  function classifyHeading(raw) {
+    const value=String(raw||"").normalize("NFKC").trim();
+    if(/^(?:liked (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|赞了你的(?:帖子|推文|回复)|喜歡了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をいいねしました)$/i.test(value))return "like";
+    if(/^(?:followed you|关注了你|關注了你|あなたをフォローしました)$/i.test(value))return "follow";
+    if(/^(?:reposted (?:your (?:post|reply|tweet)|\d+ of your (?:posts|tweets))|转发了你的(?:帖子|推文|回复)|轉發了你的(?:貼文|回覆)|あなたの(?:ポスト|返信)をリポストしました)$/i.test(value))return "repost";
+    return "unknown";
+  }
+  function consensus(kinds) {
+    const known=new Set(kinds.filter(k=>k!=="unknown"));
+    return known.size===1?[...known][0]:"unknown";
+  }
+  // A zero native reply count proves no visible replies at observation time.
+  // Positive counts do NOT identify their authors. Missing count isn't zero.
+  // Following the existing insights metrics parser, accept only explicit,
+  // unambiguous native count labels (no rounded counts or draft status).
+  function replyEvidence(label) {
+    const value=String(label||"").normalize("NFKC").trim();
+    const m=value.match(/^(\d+)\s*(?:repl(?:y|ies)|回复|回覆|件の返信|返信)(?:[.。,\s]+(?:reply|回复|回覆|返信))?$/i);
+    if(!m)return "unknown";
+    return /^0+$/.test(m[1])?"unreplied":"unknown";
+  }
+  function shouldHide(filter,kind,status) {
+    if(filter==="all")return false;
+    if(filter==="unreplied")return kind!=="reply"||status!=="unreplied";
     return kind!==filter;
   }
-  api.notificationFilters = Object.freeze({classifyIcon,shouldHide});
+  api.notificationFilters = Object.freeze({classifyIcon,classifyHeading,consensus,replyEvidence,shouldHide});
   const rowSelector = 'article[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
   const route = () => /^\/notifications(?:\/(?:mentions|priority|verified))?\/?$/.test(location.pathname);
   const visible = node => node && !node.closest('[hidden],[inert],[aria-hidden="true"],[role="dialog"]');
   const account = () => {
-    const links = [...document.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"][href],nav a[aria-label="Profile"][href],nav a[aria-label="个人资料"][href]')].filter(visible);
-    const names = new Set();
-    for (const link of links) {
-      const url = new URL(link.href, location.href);
-      if (url.origin === location.origin && /^\/[a-zA-Z0-9_]{1,15}\/?$/.test(url.pathname)) names.add(url.pathname.split("/")[1].toLowerCase());
-    }
-    return names.size === 1 ? [...names][0] : null;
+    // Match existing account insights viewer resolution, preferring native
+    // testid over localized fallback. Conflicting identities fail closed.
+    const read=links=>{
+      const names=new Set();
+      for(const link of links.filter(visible))try{
+        const url=new URL(link.href,location.href);
+        if(url.origin===location.origin&&/^\/[A-Za-z0-9_]{1,15}\/?$/.test(url.pathname))names.add(url.pathname.split("/")[1].toLowerCase());
+      }catch{}
+      return names;
+    };
+    const native=read([...document.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"][href]')]);
+    if(native.size)return native.size===1?[...native][0]:null;
+    const labels=new Set(["profile","个人资料","個人資料","プロフィール"]);
+    const fallback=read([...document.querySelectorAll('nav a[aria-label][href]')].filter(a=>labels.has((a.getAttribute("aria-label")||"").normalize("NFKC").trim().toLowerCase())));
+    return fallback.size===1?[...fallback][0]:null;
   };
-  const storageKey = (viewer, id) => "xrh.notification.v1:" + viewer + ":" + id;
   const owned = (article, node) => node.closest("article") === article && !api.postExtractor.isQuoteContent(node, article);
-  function target(article) {
+  function nativeKind(article) {
+    if(!article.matches('article[data-testid="notification"]'))return "unknown";
+    const headerNode=n=>owned(article,n)&&!n.closest('button,[role="button"],a,[data-testid="tweetText"],[data-testid="User-Name"],[data-testid="UserName"],[data-testid="quoteTweet"],[data-slot="embedded-tweet-frame"],[data-testid^="card."]');
+    const icons=[...article.querySelectorAll('svg path[d]')].filter(headerNode);
+    const headings=[...article.querySelectorAll('span')].filter(n=>headerNode(n)&&n.children.length===0);
+    return consensus([...icons.map(n=>classifyIcon(n.getAttribute("d"))),...headings.map(n=>classifyHeading(n.textContent))]);
+  }
+  function target(article, viewer) {
     if (!route() || !visible(article) || article.parentElement?.closest("article")) return null;
-    const viewer = account();
     if (!viewer) return null;
     const post = api.postExtractor.extractPost(article);
     if (!post.ok || !/^\d+$/.test(post.statusId) || !post.sourceUrl) return null;
@@ -51,10 +84,16 @@
     if (url.origin !== location.origin || !/^\/[A-Za-z0-9_]{1,15}\/status\/\d+\/?$/.test(url.pathname) || url.pathname.split("/")[3] !== post.statusId) return null;
     const controls = [...article.querySelectorAll('button,[role="button"],a')].filter(n => owned(article,n) && visible(n) && api.replyDetector.isReplyControl(n) && !n.disabled && n.getAttribute("aria-disabled") !== "true");
     if (controls.length !== 1) return null;
-    // The actual native Reply remains the only AI activation; no synthetic click.
-    return {viewer,id:post.statusId,url:url.href,control:controls[0],key:storageKey(viewer,post.statusId)};
+    const control=controls[0];
+    // Do not mistake an embedded post or self-authored tweet for a notification.
+    if(url.pathname.split("/")[1].toLowerCase()===viewer)return null;
+    if(control.localName==="a"&&api.replyDetector.replyTargetId(control)!==post.statusId)return null;
+    const explicit=control.getAttribute("data-testid")==="reply"||control.closest('[data-engagement-action="reply"]');
+    const evidence=explicit?replyEvidence(control.getAttribute("aria-label")):"unknown";
+    // Actual native Reply remains the only AI activation.
+    return {evidence};
   }
-  const mounted = new Map(), filtered = new Set();
+  const filtered = new Set();
   let toolbar=null, selected="all", pageKey="", viewerKey="";
   const filterMarker="data-xrh-notification-filtered";
   function clearFiltered(){for(const node of filtered)node.removeAttribute(filterMarker);filtered.clear();}
@@ -64,86 +103,51 @@
     removeToolbar();
     toolbar=document.createElement("div");
     toolbar.setAttribute("data-xrh-notification-filter","");
-    toolbar.style.cssText="display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13px;color:inherit";
-    const label=document.createElement("label"); label.textContent="通知筛选 ";
-    const select=document.createElement("select");
-    select.setAttribute("aria-label","通知筛选");
-    select.style.cssText="font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px;padding:4px";
-    for(const [value,text] of [["all","全部"],["reply","可回复"],["pending","可回复 · 待处理"],["done","可回复 · 已处理"],["like","点赞"],["follow","关注"],["repost","转发"]]){
-      const option=document.createElement("option");option.value=value;option.textContent=text;select.append(option);
-    }
-    select.value=selected;
-    select.addEventListener("change",e=>{if(e.isTrusted){selected=select.value;schedule();}});
-    label.append(select);toolbar.append(label);
-    const note=document.createElement("span");note.textContent="未识别通知保留";note.style.opacity=".65";toolbar.append(note);
+    toolbar.setAttribute("role","group");
+    toolbar.setAttribute("aria-label","通知筛选");
     const style=document.createElement("style");
-    style.textContent='[data-xrh-notification-filtered]{display:none!important}';
-    toolbar.append(style);column.prepend(toolbar);
+    style.textContent=`
+      [data-xrh-notification-filter]{padding:8px 12px 6px;border-bottom:1px solid rgba(127,127,127,.18);color:inherit;font-family:inherit}
+      [data-xrh-notification-tabs]{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+      [data-xrh-notification-tabs] button{flex:1 0 auto;appearance:none;border:0;border-radius:999px;background:transparent;color:inherit;font:inherit;line-height:1.3;font-size:13px;font-weight:600;padding:9px 10px;cursor:pointer;white-space:nowrap}
+      [data-xrh-notification-tabs] button[aria-pressed=true]{background:#1d9bf0;color:white}
+      [data-xrh-notification-tabs] button:hover:not([aria-pressed=true]){background:rgba(127,127,127,.13)}
+      [data-xrh-notification-tabs] button:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}
+      [data-xrh-notification-summary]{margin:6px 4px 2px;font-size:11px;opacity:.72;line-height:1.5}
+      [data-xrh-notification-filtered]{display:none!important}
+    `;
+    const tabs=document.createElement("div");tabs.setAttribute("data-xrh-notification-tabs","");
+    for(const [value,label] of [["all","全部"],["unreplied","未回复"],["like","点赞"],["follow","关注"],["repost","转发"]]){
+      const button=document.createElement("button");button.type="button";button.textContent=label;button.dataset.filter=value;button.setAttribute("aria-pressed",String(value===selected));
+      button.addEventListener("click",e=>{if(!e.isTrusted)return;e.stopPropagation();selected=value;for(const b of tabs.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.filter===selected));schedule();});
+      tabs.append(button);
+    }
+    const summary=document.createElement("div");summary.setAttribute("data-xrh-notification-summary","");summary.setAttribute("aria-live","polite");
+    toolbar.append(style,tabs,summary);column.prepend(toolbar);
   }
-  function applyFilters(column){
-    const next=new Set();
+  function applyFilters(column,viewer){
+    const next=new Set();let matched=0,uncertain=0,unknownKind=0;
     for(const article of column.querySelectorAll(rowSelector)){
       if(article.parentElement?.closest("article")||!visible(article))continue;
-      const entry=mounted.get(article);
-      const paths=[...article.querySelectorAll("svg path[d]")].filter(n=>n.closest("article")===article);
-      const kind=entry?"reply":article.matches('article[data-testid="notification"]')?classifyIcon(paths[0]?.getAttribute("d")):"unknown";
-      if(shouldHide(selected,kind,entry?.handled)&&!article.contains(document.activeElement))next.add(article);
+      const native=nativeKind(article);
+      const entry=native==="unknown"?target(article,viewer):null;
+      const kind=entry?"reply":native;
+      const status=entry?.evidence||"unknown";
+      if(kind==="reply"&&status==="unknown")uncertain++;
+      if(kind==="unknown")unknownKind++;
+      if(shouldHide(selected,kind,status)&&!article.contains(document.activeElement))next.add(article);
+      else if(!shouldHide(selected,kind,status))matched++;
     }
     for(const node of filtered)if(!next.has(node))node.removeAttribute(filterMarker);
     for(const node of next)if(!filtered.has(node))node.setAttribute(filterMarker,"");
     filtered.clear();for(const node of next)filtered.add(node);
-  }
-  function remove(article) {
-    const entry = mounted.get(article);
-    if (!entry) return;
-    entry.bar.remove();
-    mounted.delete(article);
-  }
-  async function mount(article, t) {
-    const bar = document.createElement("div");
-    bar.setAttribute(marker,"");
-    bar.style.cssText = "display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 0;font-size:13px";
-    const hint = document.createElement("span");
-    hint.textContent = "AI 回复：点击原生回复按钮";
-    const original = document.createElement("button");
-    original.type="button";original.textContent="查看原帖";original.style.cssText="font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;text-decoration:underline";
-    original.addEventListener("click",e=>{if(e.isTrusted&&live())location.assign(t.url);});
-    const done = document.createElement("button");
-    done.type = "button"; done.textContent = "读取状态…"; done.disabled = true;
-    done.style.cssText = "font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:12px;padding:3px 9px;cursor:pointer";
-    bar.append(hint,original,done);
-    // Keep extension actions from triggering the parent notification navigation.
-    for (const event of ["click","pointerdown","keydown"]) bar.addEventListener(event,e=>e.stopPropagation());
-    const entry = {bar,key:t.key,url:t.url,control:t.control,handled:null};
-    mounted.set(article,entry); article.append(bar);
-    let handled = false;
-    function live() { const now = target(article); return mounted.get(article) === entry && bar.isConnected && now?.key === t.key && now.url === t.url; }
-    function render() { entry.handled=handled; done.textContent = handled ? "已处理 · 撤销" : "标记已处理"; done.setAttribute("aria-pressed",String(handled)); schedule(); }
-    entry.refresh = value=>{if(live()){handled=value===true;render();}};
-    try {
-      handled = (await chrome.storage.local.get(t.key))[t.key] === true;
-      if (!live()) return;
-      render(); done.disabled = false;
-    } catch { if (live()) done.textContent = "状态不可用"; }
-    done.addEventListener("click",async e=>{
-      if (!e.isTrusted || !live() || done.disabled) return;
-      done.disabled = true;
-      try {
-        const next=!handled;
-        if (!next) await chrome.storage.local.remove(t.key);
-        else await chrome.storage.local.set({[t.key]:true});
-        if (live()) { handled = next; render(); }
-      } catch { if (live()) done.textContent = "保存失败 · 重试"; }
-      finally { if (live()) done.disabled = false; }
-    });
+    const summary=toolbar?.querySelector("[data-xrh-notification-summary]");
+    const message=selected==="unreplied"?"当前已加载：零回复 "+matched+" 条"+(uncertain?" · "+uncertain+" 条状态未知，请查看全部":""):"当前已加载："+matched+" 条"+(selected==="all"&&unknownKind?" · "+unknownKind+" 条未分类":"");
+    if(summary&&summary.textContent!==message)summary.textContent=message;
   }
   let timer = null;
   function scan() {
     timer = null;
-    for (const [article,entry] of mounted) {
-      const t = article.isConnected ? target(article) : null;
-      if (!t || t.key !== entry.key || t.url !== entry.url || t.control !== entry.control || !entry.bar.isConnected) remove(article);
-    }
     if (!route()) {removeToolbar();selected="all";pageKey="";viewerKey="";return;}
     const viewer=account();
     if (!viewer){removeToolbar();return;}
@@ -151,23 +155,13 @@
     const columns = [...document.querySelectorAll('main [data-testid="primaryColumn"]')].filter(visible);
     if (columns.length !== 1) {removeToolbar();return;}
     mountToolbar(columns[0]);
-    for (const article of columns[0].querySelectorAll(rowSelector)) {
-      if (mounted.has(article)) continue;
-      const t = target(article);
-      if (t) void mount(article,t);
-    }
-    applyFilters(columns[0]);
+    applyFilters(columns[0],viewer);
   }
   function schedule() { if (timer === null) timer = setTimeout(scan,80); }
-  // Other tabs and duplicate notifications reflect the same local state.
-  const changed=(changes,area)=>{
-    if(area!=="local")return;
-    for(const entry of mounted.values())if(Object.hasOwn(changes,entry.key))entry.refresh?.(changes[entry.key].newValue);
-  };
-  chrome.storage.onChanged.addListener(changed);
-  const observer = new MutationObserver(()=>{if(route()||mounted.size||toolbar)schedule();});
-  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["href","data-testid","data-engagement-action","aria-hidden","hidden","inert"]});
+  const observer = new MutationObserver(()=>{if(route()||toolbar)schedule();});
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["href","data-testid","data-engagement-action","aria-label","aria-hidden","hidden","inert","d"]});
   window.addEventListener("popstate",schedule);
-  window.addEventListener("pagehide",()=>{observer.disconnect();if(timer!==null)clearTimeout(timer);for(const article of mounted.keys())remove(article);removeToolbar();chrome.storage.onChanged.removeListener(changed);},{once:true});
+  document.addEventListener("focusout",()=>{if(route())schedule();});
+  window.addEventListener("pagehide",()=>{observer.disconnect();if(timer!==null)clearTimeout(timer);removeToolbar();},{once:true});
   schedule();
 })();
