@@ -42,8 +42,10 @@ test("native type mapping and conservative filters",()=>{
   assert.equal(selection.get("alice","/notifications"),"unreplied");
   assert.equal(selection.get("bob","/notifications"),"all");
   assert.equal(selection.get("alice","/notifications/mentions"),"all");
-  selection.set("alice","/notifications","repost");
-  assert.equal(selection.get("alice","/notifications"),"all");
+  selection.set("alice","/notifications","like");
+  assert.equal(selection.get("alice","/notifications"),"like");
+  const staleStore=new Map([["xrh.notification.filter.v1:alice:/notifications","repost"]]);
+  assert.equal(createSelection({getItem:k=>staleStore.get(k)}).get("alice","/notifications"),"all");
   assert.equal(classifyIcon("M20.884 13.19c-1.351 2.48-4.00 rest"),"like");
   assert.equal(classifyIcon("M17.863 13.44c1.477 1.58 2.366 rest"),"follow");
   assert.equal(classifyIcon("M4.75 3.79l4.603 4.3-1.706 1.8 rest"),"repost");
