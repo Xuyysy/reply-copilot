@@ -10,7 +10,7 @@
       for(const article of [...document.querySelectorAll("main article")].slice(0,20)){
         try{
           const post=api?.postExtractor?.extractPost(article);
-          if(post?.ok&&post.statusId===message.parentId&&typeof post.sourceText==="string"&&post.sourceText.trim()){
+          if(post?.ok&&post.statusId===message.parentId&&!post.quoteOnly&&typeof post.sourceText==="string"&&post.sourceText.trim()){
             sendResponse({ok:true,parentPost:{statusId:post.statusId,text:post.sourceText.trim().slice(0,1200)}});
             return false;
           }

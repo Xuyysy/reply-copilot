@@ -32,14 +32,19 @@ function page({legacy=false,relation=parentId,withParent=true,parentIdentity=par
 test("temporary parent tab reader returns only the exact requested rendered post",()=>{
   let listener,response=null;
   const article={};
+  let extracted={ok:true,statusId:parentId,sourceText:original};
   const chrome={runtime:{id:"extension-id",onMessage:{addListener(fn){listener=fn;}}}};
   const context={chrome,location:{hash:"#xrh-parent-context",href:"https://x.com/alice/status/456"},document:{querySelectorAll:()=>[article]},
-    URL,globalThis:{ZaneReplyCopilotContent:{postExtractor:{extractPost:node=>node===article?{ok:true,statusId:parentId,sourceText:original}:null}}}};
+    URL,globalThis:{ZaneReplyCopilotContent:{postExtractor:{extractPost:node=>node===article?extracted:null}}}};
   vm.runInNewContext(isolatedSource,context);
   listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId},{id:"extension-id"},value=>response=value);
   assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:true,parentPost});
   response=null;
   listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId:"789"},{id:"extension-id"},value=>response=value);
+  assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:false});
+  extracted={ok:true,statusId:parentId,sourceText:"quoted text",quoteOnly:true};
+  response=null;
+  listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId},{id:"extension-id"},value=>response=value);
   assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:false});
 });
 test("direct loaded parent resolved from the exact modern or legacy child record",()=>{
