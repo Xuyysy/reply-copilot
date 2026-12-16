@@ -21,8 +21,10 @@
     const child = read(childId);
     if (!child || child.id !== childId || !child.parentId || child.parentId === childId) return null;
     const parent = read(child.parentId);
-    if (!parent || parent.id !== child.parentId || !parent.text?.trim()) return null;
-    return {statusId:parent.id,text:parent.text.trim().slice(0,1200)};
+    if (!parent) return {statusId:child.parentId,text:""};
+    if (parent.id !== child.parentId) return null;
+    const text = typeof parent.text === "string" ? parent.text.trim().slice(0,1200) : "";
+    return {statusId:parent.id,text};
   }
   function relayRead(src, tid) {
     const r = src.get(btoa("Tweet:"+tid));
@@ -93,7 +95,10 @@
         if(found.length)break;
       }
     }
-    return found.length&&found.every(p=>p.statusId===found[0].statusId&&p.text===found[0].text)?found[0]:null;
+    if(!found.length||!found.every(p=>p.statusId===found[0].statusId))return null;
+    const texts=new Set(found.map(p=>p.text).filter(Boolean));
+    if(texts.size>1)return null;
+    return {statusId:found[0].statusId,text:texts.size?[...texts][0]:""};
   }
   document.addEventListener(eventName,e=>{
     if(!/^\/notifications(?:\/(?:mentions|priority|verified))?\/?$/.test(location.pathname))return;

@@ -103,6 +103,25 @@ let behaviorWrite = Promise.resolve();
 // and side panel. The last message received by the worker is the final intent.
 const runMomentumMutation = createMomentumMutationQueue();
 const X_PAGE = /^https:\/\/(?:www\.)?(?:x\.com|twitter\.com)(?:\/|$)/;
+const PARENT_STATUS_ID = /^\d{1,25}$/;
+async function readParentFromTemporaryTab(parentId) {
+  let tab=null;
+  try {
+    tab=await chrome.tabs.create({url:`https://x.com/i/status/${parentId}#xrh-parent-context`,active:false});
+    const deadline=Date.now()+7000;
+    while(Date.now()<deadline) {
+      try {
+        const result=await chrome.tabs.sendMessage(tab.id,{type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId},{frameId:0});
+        if(result?.ok&&result.parentPost?.statusId===parentId&&typeof result.parentPost.text==="string"&&result.parentPost.text.trim())
+          return {statusId:parentId,text:result.parentPost.text.trim().slice(0,1200)};
+      } catch {}
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    return null;
+  } finally {
+    if(Number.isInteger(tab?.id))try{await chrome.tabs.remove(tab.id);}catch{}
+  }
+}
 const EXTENSION_PAGE = new RegExp(`^chrome-extension://${chrome.runtime.id}/`);
 async function broadcastSettingsChanged() {
   const tabs = await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
@@ -141,6 +160,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   const fromXPage = X_PAGE.test(sender.url || sender.tab?.url || "");
   const fromExtensionPage = EXTENSION_PAGE.test(sender.url || "");
+  if(message?.type==="REPLY_COPILOT_LOAD_PARENT_CONTEXT"){
+    let path="";
+    try{path=new URL(sender.url||sender.tab?.url||"").pathname;}catch{}
+    if(!fromXPage||sender.frameId!==0||!sender.tab?.id||
+       !/^\/notifications(?:\/(?:mentions|priority|verified))?\/?$/.test(path)||
+       typeof message.parentId!=="string"||!PARENT_STATUS_ID.test(message.parentId))return false;
+    void readParentFromTemporaryTab(message.parentId).then(
+      parentPost=>sendResponse(parentPost?{ok:true,parentPost}:{ok:false}),
+      ()=>sendResponse({ok:false})
+    );
+    return true;
+  }
   if (message?.type === 'REPLY_COPILOT_MOMENTUM') {
     if((!fromXPage||sender.frameId!==0)&&!fromExtensionPage)return false;
     if(message.enabled!==undefined&&typeof message.enabled!=='boolean')return false;

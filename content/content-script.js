@@ -1,5 +1,25 @@
 (() => {
   const api = globalThis.ZaneReplyCopilotContent;
+  if (location.hash === "#xrh-parent-context") {
+    chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
+      if(sender?.id!==chrome.runtime.id||message?.type!=="REPLY_COPILOT_EXTRACT_PARENT_POST"||
+         typeof message.parentId!=="string"||!/^\d{1,25}$/.test(message.parentId))return false;
+      let routeId=null;
+      try{routeId=new URL(location.href).pathname.match(/\/status\/(\d{1,25})(?:\/|$)/)?.[1]||null;}catch{}
+      if(routeId&&routeId!==message.parentId){sendResponse({ok:false});return false;}
+      for(const article of [...document.querySelectorAll("main article")].slice(0,20)){
+        try{
+          const post=api?.postExtractor?.extractPost(article);
+          if(post?.ok&&post.statusId===message.parentId&&typeof post.sourceText==="string"&&post.sourceText.trim()){
+            sendResponse({ok:true,parentPost:{statusId:post.statusId,text:post.sourceText.trim().slice(0,1200)}});
+            return false;
+          }
+        }catch{}
+      }
+      sendResponse({ok:false});return false;
+    });
+    return;
+  }
   let active = null;
   let performanceEnabled = false;
   const performanceApi = globalThis.ReplyCopilotPerformance;
@@ -395,7 +415,7 @@
     if (active?.assistant?.host?.isConnected) active.assistant.host.remove();
     clearTimeout(active?.acquireTimer);clearTimeout(active?.expiryTimer);clearTimeout(active?.closeCheckTimer);clearTimeout(active?.copyOnlyTimer);clearTimeout(active?.copyOnlyFastTimer);
     const requestId = crypto.randomUUID();
-    active = { requestId, post, control, editor: null, assistant: null, generated: false, cancelled: false, initializing: true, attemptedInput: new Set(), initialUrl:activation.initialUrl, activationBaseline:activation.baseline };
+    active = { requestId, post, control, editor: null, assistant: null, generated: false, cancelled: false, initializing: true, attemptedInput: new Set(), initialUrl:activation.initialUrl, activationBaseline:activation.baseline, parentContextPromise:null, parentStatusId:activation.parentStatusId||null };
     traceAssociation('activated','trusted_reply_click');
     traceAssociation('capture_kind',post.quoteOnly?'quote_only':'own_text');
     // The request ID changes on regeneration; the editor session does not.
@@ -805,8 +825,24 @@
     diagnosticTap('mark','generation','requested');
     current.generating = true; current.assistant?.showLoading();
     try {
+      let parentPost=current.post.parentPost||null;
+      if(!parentPost&&current.parentStatusId&&!current.parentContextPromise){
+        current.parentContextPromise=safeSend({type:"REPLY_COPILOT_LOAD_PARENT_CONTEXT",parentId:current.parentStatusId})
+          .then(r=>r?.ok&&r.parentPost?.statusId===current.parentStatusId?r.parentPost:null)
+          .catch(()=>null);
+      }
+      if(!parentPost&&current.parentContextPromise){
+        current.assistant?.setStatus("正在读取上一级原帖…");
+        let timeout;
+        const loaded=await Promise.race([current.parentContextPromise,new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),5000);})]);
+        clearTimeout(timeout);
+        if(active!==current||current.cancelled)return;
+        if(loaded?.statusId&&loaded.statusId!==current.post.statusId&&typeof loaded.text==="string"&&loaded.text.trim())
+          parentPost={statusId:loaded.statusId,text:loaded.text.trim().slice(0,1200)};
+        if(!parentPost)current.assistant?.setStatus("原帖暂不可用，本次将基于当前帖子生成。");
+      }
       current.trace?.mark("background_dispatch");
-      const response = await safeSend({ type: "REPLY_COPILOT_GENERATE", requestId, sourceText: current.post.sourceText, sourceUrl: current.post.sourceUrl, ...(current.post.parentPost?{parentPost:current.post.parentPost}:{}), performanceEnabled: Boolean(current.trace?.enabled) });
+      const response = await safeSend({ type: "REPLY_COPILOT_GENERATE", requestId, sourceText: current.post.sourceText, sourceUrl: current.post.sourceUrl, ...(parentPost?{parentPost}:{}), performanceEnabled: Boolean(current.trace?.enabled) });
       current.trace?.mark("background_return");
       current.trace?.addDurations(response?.performance?.durations);
       if (!contextAlive) return;
@@ -1166,9 +1202,9 @@
       const m=e.detail,p=m?.parent;
       if(e.target!==article||m?.nonce!==nonce||m.childId!==post.statusId||
          typeof p?.statusId!=="string"||!/^\d{1,25}$/.test(p.statusId)||p.statusId===post.statusId||
-         typeof p.text!=="string"||!p.text.trim()||p.text.length>1200)return;
+         typeof p.text!=="string"||p.text.length>1200)return;
       if(result&&(result.statusId!==p.statusId||result.text!==p.text))conflict=true;
-      result=Object.freeze({statusId:p.statusId,text:p.text});
+      result=Object.freeze({statusId:p.statusId,text:p.text.trim().slice(0,1200)});
     };
     article.addEventListener(eventName,receive);
     try{article.dispatchEvent(new CustomEvent("xrh-notification-parent-request-v1",{bubbles:true,detail:{nonce,childId:post.statusId}}));}
@@ -1197,7 +1233,9 @@
     }
     activation.trace = performanceApi?.createTrace({enabled:performanceEnabled,startAt:clickAt});
     activation.trace?.mark("reply_click",clickAt);
-    const parentPost=notificationParent(live);
+    const parent=notificationParent(live);
+    const parentPost=parent?.text?parent:null;
+    if(!parentPost&&parent?.statusId)activation.parentStatusId=parent.statusId;
     begin(control,parentPost?Object.freeze({...activation.post,parentPost}):activation.post,activation);
   }
   function refreshAssociation(){active?.refreshAssociation?.();}
