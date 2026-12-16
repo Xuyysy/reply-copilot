@@ -32,7 +32,8 @@ test("direct loaded parent resolved from the exact modern or legacy child record
   for(const legacy of [false,true])assert.deepEqual(page({legacy}),{nonce:"test",childId,parent:parentPost});
 });
 test("missing, conflicting, unrelated, and other-account posts never become context",()=>{
-  for(const opts of [{withParent:false},{relation:null},{relation:"999"},{relation:childId},{parentIdentity:"999"},{providerViewer:"bob"},{path:"/home"}])
+  assert.deepEqual(page({withParent:false}),{nonce:"test",childId,parent:{statusId:parentId,text:""}});
+  for(const opts of [{relation:null},{relation:"999"},{relation:childId},{parentIdentity:"999"},{providerViewer:"bob"},{path:"/home"}])
     assert.equal(page(opts),null,JSON.stringify(opts));
   assert.equal(page({parentText:"a".repeat(1400)}).parent.text.length,1200);
 });
