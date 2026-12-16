@@ -28,7 +28,8 @@
   }
   function relayRead(src, tid) {
     const r = src.get(btoa("Tweet:"+tid));
-    if (r?.__typename !== "Tweet" || id(r.rest_id) !== tid) return null;
+    if (!r) return null;
+    if (r.__typename !== "Tweet" || id(r.rest_id) !== tid) return {id:null,parentId:null,text:null};
     const linked = v => typeof v?.__ref === "string" ? src.get(v.__ref) : v;
     const legacy = linked(r.legacy);
     if (legacy?.id_str != null && id(legacy.id_str) !== tid) return null;
@@ -38,7 +39,8 @@
   }
   function reduxRead(rows,tid) {
     const r = rows?.[tid];
-    if (!r || id(r.id_str) !== tid) return null;
+    if (!r) return null;
+    if (id(r.id_str) !== tid) return {id:null,parentId:null,text:null};
     return {id:tid,parentId:id(r.in_reply_to_status_id_str),text:typeof r.full_text==="string"?r.full_text:typeof r.text==="string"?r.text:null};
   }
   const viewer = () => {
