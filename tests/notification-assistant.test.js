@@ -23,8 +23,13 @@ test("native type mapping and conservative filters",()=>{
   const context={window,document:doc,location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},setTimeout:()=>1,clearTimeout(){}};
   window.addEventListener=()=>{};
   vm.runInNewContext(source,context);
-  const {classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection}=api.notificationFilters;
+  const {classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,outerNotificationRow}=api.notificationFilters;
   assert.equal(classifyModernIcon("icon-repost-fill"),"repost");
+  const column={};
+  const outer={parentElement:column,matches:()=>true};
+  const inner={parentElement:outer,matches:()=>true};
+  const article={parentElement:inner,matches:()=>false};
+  assert.equal(outerNotificationRow(article,column),outer);
   assert.equal(classifyModernIcon("icon-heart-fill"),"like");
   assert.equal(classifyModernIcon("icon-person-fill"),"follow");
   assert.equal(classifyModernIcon("icon-repost"),"unknown");

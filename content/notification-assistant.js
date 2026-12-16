@@ -70,15 +70,22 @@
       try{tabStore?.setItem(k,value);}catch{}
     }};
   }
-  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode,modernIcon});
+  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode,modernIcon,outerNotificationRow});
   const rowSelector = '[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
   const wrapperSelector='li[data-index], [data-testid="cellInnerDiv"]';
+  function outerNotificationRow(node,column) {
+    let row=node;
+    // X can nest a virtualized cell inside another cell. Choose the outermost
+    // per-notification wrapper inside this column so both layers are not
+    // discarded as nested duplicates.
+    for(let n=node;n&&n!==column;n=n.parentElement)if(n.matches?.(wrapperSelector))row=n;
+    return row;
+  }
   function notificationRows(column) {
     const rows=new Map();
     for(const node of column.querySelectorAll(wrapperSelector+','+rowSelector)){
-      const row=node.closest(wrapperSelector)||node;
+      const row=outerNotificationRow(node,column);
       if(!column.contains(row)||rows.has(row)||!visible(row)||row.closest('[data-testid="sidebarColumn"],[role="dialog"]'))continue;
-      if(row.parentElement?.closest(wrapperSelector+','+rowSelector))continue;
       const articles=[...row.querySelectorAll('article')].filter(a=>!a.parentElement?.closest('article'));
       if(row.matches('article'))articles.unshift(row);
       const summary=row.matches('[data-testid="notification"]')?row:row.querySelector('[data-testid="notification"]');
