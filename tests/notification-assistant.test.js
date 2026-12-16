@@ -30,6 +30,9 @@ test("native type mapping and conservative filters",()=>{
   const inner={parentElement:outer,matches:()=>true};
   const article={parentElement:inner,matches:()=>false};
   assert.equal(outerNotificationRow(article,column),outer);
+  const bareColumn={};
+  const bareArticle={parentElement:bareColumn,matches:()=>false};
+  assert.equal(outerNotificationRow(bareArticle,bareColumn),bareArticle);
   assert.equal(classifyModernIcon("icon-heart-fill"),"like");
   assert.equal(classifyModernIcon("icon-person-fill"),"follow");
   assert.equal(classifyModernIcon("icon-repost"),"unknown");
