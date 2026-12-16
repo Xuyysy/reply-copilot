@@ -14,7 +14,7 @@ test("view count restorer runs in the X main world at document start", () => {
     entry.js.includes("content/views-counts-back.js")
   ));
   assert.deepEqual(manifest.permissions, ["contextMenus", "storage", "sidePanel", "clipboardWrite"]);
-  assert.match(source, /api\\\.(x|twitter)\\\.com/);
+  assert.ok(source.includes("api\\.(x|twitter)\\.com"));
   assert.match(source, /startsWith\("\/i\/api\/"\)/);
   assert.doesNotMatch(source, /\bfetch\s*\(\s*["']/);
 });
