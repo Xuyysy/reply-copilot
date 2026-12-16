@@ -1,0 +1,62 @@
+name: Guarded Staging notification parent Worker (owner approval)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, deploy]
+        default: check
+        required: true
+      confirmation:
+        type: string
+        description: CHECK_ONLY or DEPLOY_STAGING_NOTIFICATION_PARENT
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: xrh-staging-worker-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Xuyysy/reply-copilot' && github.actor == 'Xuyysy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://api-staging.x-reply-helper.top
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify candidate, independent build and immutable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          case "$MODE:$CONFIRMATION" in
+            check:CHECK_ONLY|deploy:DEPLOY_STAGING_NOTIFICATION_PARENT) ;;
+            *) exit 1 ;;
+          esac
+          gh api repos/Xuyysy/reply-copilot/actions/runs/49707160173 | jq -e '.head_sha=="363a89335db6a12472aeb0c1e3951f92912c9a98" and .head_branch=="chatgpt/notification-parent-worker-20261216" and .head_repository.full_name=="Xuyysy/reply-copilot" and .event=="push" and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"'
+          gh api repos/Xuyysy/reply-copilot/actions/runs/49711531808 | jq -e '.head_sha=="9a6207b6a9973d9d5c4c4da757abcfc6e0ffdb64" and .head_branch=="chatgpt/notification-parent-worker-build-only-20261216" and .head_repository.full_name=="Xuyysy/reply-copilot" and .event=="push" and .path==".github/workflows/notification-parent-worker-build-only.yml" and .status=="completed" and .conclusion=="success"'
+          gh api repos/Xuyysy/reply-copilot/actions/artifacts/16958774932 | jq -e '.name=="staging-worker-build-only-363a89335db6a12472aeb0c1e3951f92912c9a98" and .expired==false and .digest=="sha256:2b0353bd81482936863a509959f4e44cf712c3570ac6a2e2202ef0f2ad4ae5ac" and .workflow_run.id==49711531808'
+          gh api repos/Xuyysy/reply-copilot/git/ref/heads/chatgpt/notification-parent-worker-20261216 | jq -e '.object.sha=="363a89335db6a12472aeb0c1e3951f92912c9a98"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-worker-build-only-363a89335db6a12472aeb0c1e3951f92912c9a98
+          run-id: 49711531808
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/worker-artifact
+      - name: Test provenance offline
+        run: python3 tests/test_staging_notification_parent_guard.py
+      - name: Guarded Staging-only release (no D1, configuration or AI calls)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        run: python3 scripts/guarded-staging-notification-parent-20261216.py
