@@ -53,7 +53,7 @@
     if(filter==="unreplied")return kind!=="reply"||status!=="unreplied";
     return kind!==filter;
   }
-  const choices = new Set(["all","unreplied","like","follow","repost"]);
+  const choices = new Set(["all","unreplied","like","follow"]);
   function createSelection(tabStore) {
     const values=new Map();
     const key=(viewer,path)=>"xrh.notification.filter.v1:"+viewer+":"+path;
@@ -188,7 +188,7 @@
       li[data-index][data-xrh-notification-filtered] > *{display:none!important}
     `;
     const tabs=document.createElement("div");tabs.setAttribute("data-xrh-notification-tabs","");
-    for(const [value,label] of [["all","全部"],["unreplied","未回复"],["like","点赞"],["follow","关注"],["repost","转发"]]){
+    for(const [value,label] of [["all","全部"],["unreplied","未回复"],["like","点赞"],["follow","关注"]]){
       const button=document.createElement("button");button.type="button";button.textContent=label;button.dataset.filter=value;button.setAttribute("aria-pressed",String(value===selected));
       button.addEventListener("click",e=>{if(!e.isTrusted)return;e.stopPropagation();selected=value;selections.set(viewerKey,pageKey,value);for(const b of tabs.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.filter===selected));schedule();});
       tabs.append(button);

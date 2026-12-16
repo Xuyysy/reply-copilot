@@ -43,7 +43,7 @@ test("native type mapping and conservative filters",()=>{
   assert.equal(selection.get("bob","/notifications"),"all");
   assert.equal(selection.get("alice","/notifications/mentions"),"all");
   selection.set("alice","/notifications","repost");
-  assert.equal(selection.get("alice","/notifications"),"repost");
+  assert.equal(selection.get("alice","/notifications"),"all");
   assert.equal(classifyIcon("M20.884 13.19c-1.351 2.48-4.00 rest"),"like");
   assert.equal(classifyIcon("M17.863 13.44c1.477 1.58 2.366 rest"),"follow");
   assert.equal(classifyIcon("M4.75 3.79l4.603 4.3-1.706 1.8 rest"),"repost");
