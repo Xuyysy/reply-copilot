@@ -1,0 +1,50 @@
+name: Notification parent exact-source Staging Worker build only
+on:
+  push:
+    branches: ['chatgpt/notification-parent-worker-build-only-20261216']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'Xuyysy/reply-copilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify successful full CI for exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/Xuyysy/reply-copilot/actions/runs/49707160173 --jq '.head_sha + " " + .event + " " + .status + " " + .conclusion' | grep -Fx '363a89335db6a12472aeb0c1e3951f92912c9a98 push completed success'
+      - uses: actions/checkout@v4
+        with:
+          ref: '363a89335db6a12472aeb0c1e3951f92912c9a98'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: test "$(git rev-parse HEAD)" = '363a89335db6a12472aeb0c1e3951f92912c9a98'
+      - run: npm --prefix api ci
+      - run: npm --prefix api run typecheck
+      - run: npm --prefix api run check:staging
+      - name: Compile offline only
+        working-directory: api
+        run: |
+          ./node_modules/.bin/wrangler deploy --env staging --dry-run --outdir "$RUNNER_TEMP/worker-artifact"
+          python3 - <<'PY'
+          import os, pathlib, hashlib, json
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'worker-artifact'
+          assert (p/'index.js').is_file()
+          assert not any(x.suffix in ('.wasm','.mjs') or x.suffix=='.js' and x.name!='index.js' for x in p.rglob('*') if x.is_file())
+          data=(p/'index.js').read_bytes()
+          manifest={'sourceSha':'363a89335db6a12472aeb0c1e3951f92912c9a98','sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'target':'reply-copilot-api-staging','ciRunId':49707160173,'buildOnly':True}
+          (p/'manifest.json').write_text(json.dumps(manifest,sort_keys=True))
+          print(json.dumps(manifest,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-worker-build-only-363a89335db6a12472aeb0c1e3951f92912c9a98
+          path: |
+            ${{ runner.temp }}/worker-artifact/index.js
+            ${{ runner.temp }}/worker-artifact/manifest.json
+          if-no-files-found: error
