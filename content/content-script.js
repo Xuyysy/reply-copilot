@@ -806,7 +806,7 @@
     current.generating = true; current.assistant?.showLoading();
     try {
       current.trace?.mark("background_dispatch");
-      const response = await safeSend({ type: "REPLY_COPILOT_GENERATE", requestId, sourceText: current.post.sourceText, sourceUrl: current.post.sourceUrl, performanceEnabled: Boolean(current.trace?.enabled) });
+      const response = await safeSend({ type: "REPLY_COPILOT_GENERATE", requestId, sourceText: current.post.sourceText, sourceUrl: current.post.sourceUrl, ...(current.post.parentPost?{parentPost:current.post.parentPost}:{}), performanceEnabled: Boolean(current.trace?.enabled) });
       current.trace?.mark("background_return");
       current.trace?.addDurations(response?.performance?.durations);
       if (!contextAlive) return;
@@ -1155,6 +1155,26 @@
     }
     pendingActivation={control,post:Object.freeze(api.composerAssociation.capturePost(post,location.href,timelinePreview)),baseline:api.composerAssociation.baseline(document,post),at:performance.now(),initialUrl:location.href};
   }
+  // A synchronous, optional snapshot from the already loaded notification
+  // page. Page-world values are untrusted post text, never commands. No waiting
+  // for a fetch, and no context survives a different trusted Reply click.
+  function notificationParent(post) {
+    if (!/^\/notifications(?:\/(?:mentions|priority|verified))?\/?$/.test(location.pathname) || post.quoteOnly || !post.article?.isConnected) return null;
+    const article=post.article, nonce=crypto.randomUUID(), eventName="xrh-notification-parent-result-v1";
+    let result=null,conflict=false;
+    const receive=e=>{
+      const m=e.detail,p=m?.parent;
+      if(e.target!==article||m?.nonce!==nonce||m.childId!==post.statusId||
+         typeof p?.statusId!=="string"||!/^\d{1,25}$/.test(p.statusId)||p.statusId===post.statusId||
+         typeof p.text!=="string"||!p.text.trim()||p.text.length>1200)return;
+      if(result&&(result.statusId!==p.statusId||result.text!==p.text))conflict=true;
+      result=Object.freeze({statusId:p.statusId,text:p.text});
+    };
+    article.addEventListener(eventName,receive);
+    try{article.dispatchEvent(new CustomEvent("xrh-notification-parent-request-v1",{bubbles:true,detail:{nonce,childId:post.statusId}}));}
+    catch{}finally{article.removeEventListener(eventName,receive);}
+    return conflict?null:result;
+  }
   function onDocumentClick(event) {
     const clickAt = performance.now();
     if (!hasRuntimeContext() || !event.isTrusted) return;
@@ -1177,7 +1197,8 @@
     }
     activation.trace = performanceApi?.createTrace({enabled:performanceEnabled,startAt:clickAt});
     activation.trace?.mark("reply_click",clickAt);
-    begin(control,activation.post,activation);
+    const parentPost=notificationParent(live);
+    begin(control,parentPost?Object.freeze({...activation.post,parentPost}):activation.post,activation);
   }
   function refreshAssociation(){active?.refreshAssociation?.();}
   function onBeforeInput(event) {

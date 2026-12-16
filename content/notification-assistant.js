@@ -19,6 +19,7 @@
   function classifyModernIcon(icon) {
     switch(icon){case "icon-person-fill":return "follow";case "icon-repost-fill":return "repost";case "icon-heart-fill":return "like";default:return "unknown";}
   }
+  function modernIcon(root) {return root.matches('[data-icon]')?root:root.querySelector('[data-icon]');}
   function classifyIcon(path) {
     return iconTypes.find(([prefix])=>typeof path==="string"&&path.startsWith(prefix))?.[1] || "unknown";
   }
@@ -69,7 +70,7 @@
       try{tabStore?.setItem(k,value);}catch{}
     }};
   }
-  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode});
+  api.notificationFilters = Object.freeze({classifyIcon,classifyModernIcon,classifyHeading,consensus,replyEvidence,shouldHide,createSelection,headerNode,modernIcon});
   const rowSelector = '[data-testid="notification"],article[data-testid="tweet"],article:has([data-engagement-action="reply"])';
   const wrapperSelector='li[data-index], [data-testid="cellInnerDiv"]';
   function notificationRows(column) {
@@ -82,7 +83,7 @@
       if(row.matches('article'))articles.unshift(row);
       const summary=row.matches('[data-testid="notification"]')?row:row.querySelector('[data-testid="notification"]');
       const modernRoot=row.matches('li[data-index]')&&row.children.length===1?row.children[0]:row;
-      const modern=row.matches('li[data-index]')?modernRoot.querySelector('[data-icon]'):null;
+      const modern=row.matches('li[data-index]')?modernIcon(modernRoot):null;
       if(!summary&&!articles.length&&classifyModernIcon(modern?.getAttribute("data-icon"))==="unknown")continue;
       rows.set(row,{summary,articles,modern,modernRoot});
     }

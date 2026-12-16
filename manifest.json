@@ -77,7 +77,8 @@
         "https://twitter.com/*"
       ],
       "js": [
-        "content/notification-row-sizing.js"
+        "content/notification-row-sizing.js",
+        "content/notification-parent-context.js"
       ],
       "run_at": "document_idle",
       "world": "MAIN"

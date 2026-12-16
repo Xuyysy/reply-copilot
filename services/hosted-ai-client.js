@@ -4,14 +4,19 @@ import { parseAIOutput } from "../utils/output-parser.js";
 
 export class HostedAIClient {
   constructor({ config = RUNTIME_CONFIG, accountClient = new AccountClient({ config }) } = {}) { this.config = config; this.accountClient = accountClient; }
-  async generateReplies({ sourceText, sourceUrl, voiceProfile, recentHistory, styleStats, replyStyle, requestId, signal, performanceTrace }) {
+  async generateReplies({ sourceText, sourceUrl, parentPost, voiceProfile, recentHistory, styleStats, replyStyle, requestId, signal, performanceTrace }) {
     if (!this.config.hostedApiUrl) throw Object.assign(new Error("云端 AI 服务尚未配置。"), { code: "HOSTED_NOT_CONFIGURED" });
     if (!/^[0-9a-f-]{36}$/i.test(requestId || "")) throw new Error("生成请求标识无效，请重试。");
     const controller = new AbortController();
     const abort = () => controller.abort(); if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, this.config.requestTimeoutMs || 30000);
     try {
-      const requestGeneration = () => this.accountClient.request("/v1/ai/generate", { method: "POST", body: { requestId, post: { text: sourceText, url: sourceUrl }, voiceProfile, recentHistory, styleStats, replyStyle, outputSchemaVersion: 2 }, signal: controller.signal });
+      const body = { requestId, post: { text: sourceText, url: sourceUrl, ...(parentPost?{parentPost}:{}) }, voiceProfile, recentHistory, styleStats, replyStyle, outputSchemaVersion: 2 };
+      // Optional context must not make an otherwise valid request exceed the
+      // Worker's existing input-size limit. This deterministic fallback also
+      // keeps the exact same body on recovery.
+      if(parentPost && new TextEncoder().encode(JSON.stringify(body)).length>24000)delete body.post.parentPost;
+      const requestGeneration = () => this.accountClient.request("/v1/ai/generate", { method: "POST", body, signal: controller.signal });
       const data = await (performanceTrace ? performanceTrace.measure("cloud_generate",requestGeneration) : requestGeneration());
       performanceTrace?.addDurations(data?.performance?.durations);
       if (typeof data?.raw !== "string" || !data.raw.trim()) throw new Error("云端 AI 返回内容无效。");

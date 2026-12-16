@@ -110,3 +110,11 @@ test("modern notification rows remain measurable and page-world sizing is wired"
   assert.match(source,/li\[data-index\]\[data-xrh-notification-filtered\] > \*\{display:none!important/);
   assert.match(source,/!node\.hasAttribute\(filterMarker\)/);
 });
+
+test("an event icon can itself be the sole virtual-row child",()=>{
+  const api={},window={addEventListener(){}};window.top=window;
+  vm.runInNewContext(source,{window,document:{body:{},addEventListener(){}},location:{pathname:"/home"},ZaneReplyCopilotContent:api,MutationObserver:class{observe(){}},setTimeout:()=>1,clearTimeout(){}});
+  const icon={matches:s=>s==="[data-icon]",getAttribute:()=>"icon-repost-fill",querySelector:()=>null};
+  assert.equal(api.notificationFilters.modernIcon(icon),icon);
+  assert.equal(api.notificationFilters.modernIcon({matches:()=>false,querySelector:()=>icon}),icon);
+});

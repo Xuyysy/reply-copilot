@@ -1,3 +1,4 @@
+import { normalizeParentPost } from "../../domain/parent-post.js";
 // Shared input contract for hosted generation. No network or storage side effects.
 export function normalizeAiInput(body) {
   const requestId = typeof body.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(body.requestId) ? body.requestId : "";
@@ -17,5 +18,6 @@ export function normalizeAiInput(body) {
   // Protocol v2 opt-in is necessary for ja/ko. Keep v1 exactly unchanged so
   // existing request hashes and idempotent recovery remain byte-compatible.
   const v2 = body.outputSchemaVersion === 2;
-  return { requestId, post: { text, url }, profile, history, styleStats, replyStyle, ...(v2 ? {outputSchemaVersion:2} : {}) };
+  const parentPost = normalizeParentPost(post.parentPost, url);
+  return { requestId, post: { text, url, ...(parentPost ? {parentPost} : {}) }, profile, history, styleStats, replyStyle, ...(v2 ? {outputSchemaVersion:2} : {}) };
 }

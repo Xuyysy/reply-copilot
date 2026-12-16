@@ -27,9 +27,9 @@ const RELEASED=new Set(['GENERATION_FAILED','IDEMPOTENCY_RESULT_EXPIRED','GENERA
 const LOCAL_UNREADABLE='CLIENT_RESPONSE_INCOMPATIBLE';
 const CAN_ADVANCE=new Set([...RELEASED,LOCAL_UNREADABLE]);
 const fail=(code,message)=>Object.assign(new Error(message),{code});
-const sameSource=(a,b)=>a.requestId===b.requestId&&a.sourceText===b.sourceText&&a.sourceUrl===b.sourceUrl;
+const sameSource=(a,b)=>a.requestId===b.requestId&&a.sourceText===b.sourceText&&a.sourceUrl===b.sourceUrl&&a.parentPost?.statusId===b.parentPost?.statusId&&a.parentPost?.text===b.parentPost?.text;
 function envelope(input){
-  return JSON.parse(JSON.stringify(Object.fromEntries(['requestId','sourceText','sourceUrl','voiceProfile','recentHistory','styleStats','replyStyle'].map(key=>[key,input[key]]))));
+  return JSON.parse(JSON.stringify(Object.fromEntries(['requestId','sourceText','sourceUrl','voiceProfile','recentHistory','styleStats','replyStyle','parentPost'].map(key=>[key,input[key]]))));
 }
 export class DeliveryCoordinator {
   constructor({storage,createClient,getAccountId,clock=Date.now,waitTimeoutMs=35000,completion=null,fastPostSwitch=false}){
