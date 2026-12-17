@@ -13,7 +13,11 @@ test("own post detail places the filter beside X's reply sort control", () => {
     entry.js.includes("content/profile-unreplied.js")
   ));
   assert.match(source, /function sortControl\(column\)/);
-  assert.match(source, /sort\.insertAdjacentElement\("afterend", control\)/);
+  assert.match(source, /sort \|\| root/);
+  assert.match(source, /installControl\(sort \|\| root, route\.rootId\)/);
+  assert.match(source, /aria-label/);
+  assert.match(source, /getAttribute\("title"\)/);
+  assert.match(source, /relevance/);
   assert.match(source, /aria-pressed/);
   assert.match(source, /筛选未回复/);
   assert.doesNotMatch(source, /location\.href\s*=/);

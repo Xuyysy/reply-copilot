@@ -91,19 +91,24 @@
 
   function rootPost(column, route, owner) {
     return topLevelArticles(column).find(article => {
+      if (permalinkId(article) !== route.rootId) return false;
       const state = tweetState(article);
-      return permalinkId(article) === route.rootId && state?.id === route.rootId &&
-        !state.parentId && (articleHandle(article) || state.author) === owner;
+      return (articleHandle(article) || state?.author) === owner;
     }) || null;
   }
 
   function sortControl(column) {
-    const labels = /^(relevant|most relevant|most recent|latest|top|相关性|最相关|最新|热门|最热门|按时间|按相关性)$/i;
-    return [...column.querySelectorAll('button,[role="button"]')].find(node => {
+    const labels = /\\b(relevant|relevance|most\\s+relevant|most\\s+recent|latest|top|sort(?:ing)?\\s+repl(?:y|ies)|repl(?:y|ies)\\s+sort)\\b|相关性|最相关|最新(?:回复)?|最热门|热门|按时间|按相关性/i;
+    return [...column.querySelectorAll('button,[role="button"],[role="menuitem"]')].find(node => {
       if (node.closest("article") || node.hasAttribute(CONTROL_MARK)) return false;
       const testId = node.getAttribute("data-testid") || "";
-      const text = (node.getAttribute("aria-label") || node.innerText || node.textContent || "")
-        .replace(/\s+/g, " ").trim();
+      const text = [
+        node.getAttribute("aria-label"),
+        node.getAttribute("title"),
+        node.innerText,
+        node.textContent,
+        testId
+      ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
       return /sort.*repl|reply.*sort/i.test(testId) || labels.test(text);
     }) || null;
   }
@@ -374,12 +379,14 @@
     }
     const root = rootPost(column, route, owner);
     const sort = sortControl(column);
-    if (!root || !sort) {
+    if (!root) {
       if (activeRoot) restoreFiltered(column);
       clearControl();
       return;
     }
-    installControl(sort, route.rootId);
+    // Prefer X's reply-sort row. If X changes its label/markup, keep the
+    // control visible directly after the verified own post instead of hiding it.
+    installControl(sort || root, route.rootId);
     if (activeRoot) applyFilter(column, route.rootId, owner);
     else restoreFiltered(column);
   }
