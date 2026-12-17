@@ -18,6 +18,11 @@ test("own post detail places the filter beside X's reply sort control", () => {
   assert.match(source, /aria-label/);
   assert.match(source, /getAttribute\("title"\)/);
   assert.match(source, /relevance/);
+  assert.match(source, /function tweetState\(article, expectedId = null\)/);
+  assert.match(source, /fiber\.alternate\?\.memoizedProps/);
+  assert.match(source, /fiber\.stateNode\?\.matches\?\.\("li\[data-index\]"\)/);
+  assert.doesNotMatch(source, /target\.row && !virtualizerFor\(target\.list\)/);
+  assert.match(source, /main \[data-xrh-unreplied-hidden\]/);
   assert.match(source, /aria-pressed/);
   assert.match(source, /筛选未回复/);
   assert.doesNotMatch(source, /location\.href\s*=/);

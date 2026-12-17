@@ -52,24 +52,36 @@
       const match = (link.getAttribute("href") || "").match(/\/status\/(\d+)(?:\/(?:photo|video)\/\d+)?(?:[?#].*)?$/);
       if (match) return match[1];
     }
+    // Modern X places the post permalink on the row wrapper rather than on
+    // the article itself. Walk only this row's ancestors; never inspect quotes.
+    for (let node = article; node && !node.matches?.("li[data-index]"); node = node.parentElement) {
+      const match = (node.getAttribute?.("data-href") || "").match(/^\/[A-Za-z0-9_]{1,15}\/status\/(\d+)(?:[/?#]|$)/);
+      if (match) return match[1];
+    }
     return null;
   }
 
-  function tweetState(article) {
+  function tweetState(article, expectedId = null) {
     const key = Object.keys(article).find(k => k.startsWith("__reactFiber$"));
     let fiber = key ? article[key] : null;
     for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
-      const props = fiber.memoizedProps;
-      let tweet = props && (props.tweet || props.data?.tweet);
-      if (!tweet) continue;
-      if (tweet.tweet && (tweet.tweet.legacy || tweet.tweet.id_str || tweet.tweet.rest_id)) tweet = tweet.tweet;
-      const legacy = tweet.legacy || tweet;
-      const id = String(tweet.rest_id || tweet.id_str || legacy.id_str || "");
-      if (!/^\d+$/.test(id)) continue;
-      const core = tweet.core?.user_results?.result || tweet.user_results?.result;
-      const author = String(core?.legacy?.screen_name || tweet.author?.screen_name || legacy.screen_name || "").toLowerCase();
-      const parentId = String(legacy.in_reply_to_status_id_str || legacy.in_reply_to_status_id || "");
-      return { id, parentId: /^\d+$/.test(parentId) ? parentId : null, author };
+      for (const props of [fiber.memoizedProps, fiber.alternate?.memoizedProps]) {
+        let tweet = props && (props.tweet || props.data?.tweet);
+        if (!tweet) continue;
+        if (tweet.tweet && (tweet.tweet.legacy || tweet.tweet.id_str || tweet.tweet.rest_id)) tweet = tweet.tweet;
+        const legacy = tweet.legacy || tweet;
+        const id = String(tweet.rest_id || tweet.id_str || legacy.id_str || "");
+        if (!/^\d+$/.test(id) || (expectedId && id !== expectedId)) continue;
+        const core = tweet.core?.user_results?.result || tweet.user_results?.result;
+        const author = String(core?.legacy?.screen_name || core?.screen_name ||
+          tweet.author?.screen_name || legacy.screen_name || "").toLowerCase();
+        const parentId = String(legacy.in_reply_to_status_id_str || legacy.in_reply_to_status_id ||
+          tweet.in_reply_to_status_id_str || tweet.in_reply_to_status_id || "");
+        return { id, parentId: /^\d+$/.test(parentId) ? parentId : null, author };
+      }
+      // X renders each tweet inside its own virtual list row. Do not mistake
+      // the parent conversation's React props for this reply's post data.
+      if (fiber.stateNode?.matches?.("li[data-index]")) break;
     }
     return null;
   }
@@ -92,7 +104,7 @@
   function rootPost(column, route, owner) {
     return topLevelArticles(column).find(article => {
       if (permalinkId(article) !== route.rootId) return false;
-      const state = tweetState(article);
+      const state = tweetState(article, route.rootId);
       return (articleHandle(article) || state?.author) === owner;
     }) || null;
   }
@@ -204,7 +216,7 @@
     const style = document.createElement("style");
     style.setAttribute(STYLE_MARK, "");
     style.textContent =
-      'main [data-testid="primaryColumn"] [data-xrh-unreplied-hidden]{display:none!important}' +
+      'main [data-xrh-unreplied-hidden],main [data-testid="primaryColumn"] [data-xrh-unreplied-hidden]{display:none!important}' +
       'button[data-xrh-unreplied-control]:not([aria-pressed="true"]):hover{background:rgba(29,155,240,.1)!important;border-color:#1d9bf0!important}' +
       'button[data-xrh-unreplied-control]:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}' +
       'main [data-testid="primaryColumn"] li[data-index]:has(>[data-xrh-unreplied-hidden]):not(:has(>:not([data-xrh-unreplied-hidden]))){height:1px!important;min-height:1px!important;overflow:hidden!important}';
@@ -225,10 +237,10 @@
   function threadRecords(column) {
     const records = [];
     for (const article of topLevelArticles(column)) {
-      const state = tweetState(article);
-      if (!state) continue;
       const id = permalinkId(article);
-      if (!id || id !== state.id) continue;
+      if (!id) continue;
+      const state = tweetState(article, id);
+      if (!state) continue;
       records.push({
         id: state.id,
         parentId: state.parentId,
@@ -348,7 +360,6 @@
       const firstLevelId = threadRootComment(item);
       if (!firstLevelId || (item.id === firstLevelId && visibleIds.has(firstLevelId))) continue;
       const target = item.target;
-      if (target.row && !virtualizerFor(target.list)) continue;
       desired.add(target.item);
     }
     for (const item of column.querySelectorAll("[" + FILTER_MARK + "]")) {
