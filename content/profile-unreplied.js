@@ -2,19 +2,13 @@
   "use strict";
   if (window.top !== window) return;
 
-  const TASK_KEY = "xrh.profile-unreplied.v1";
   const ACTION_MARK = "data-xrh-unreplied-action";
   const PANEL_MARK = "data-xrh-unreplied-panel";
   const ROW_MARK = "data-xrh-unreplied-row";
-  const RESERVED = new Set(["i", "home", "explore", "search", "notifications", "messages", "compose", "settings", "privacy"]);
   let timer = null;
   let panel = null;
 
-  const safeSession = {
-    get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { sessionStorage.setItem(key, value); } catch {} },
-    remove(key) { try { sessionStorage.removeItem(key); } catch {} }
-  };
+  let activeTask = null;
 
   function handleFromUrl(raw) {
     try {
@@ -91,15 +85,12 @@
     return (node?.innerText || node?.textContent || "").trim().slice(0, 800);
   }
 
-  function profileRoute() {
-    const match = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/?$/);
-    if (!match || RESERVED.has(match[1].toLowerCase())) return null;
-    return match[1].toLowerCase();
+  function detailRoute() {
+    const match = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/);
+    return match ? { owner: match[1].toLowerCase(), rootId: match[2] } : null;
   }
 
-  function profileArticles() {
-    const column = document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
-    if (!column) return [];
+  function detailArticles(column) {
     return [...column.querySelectorAll("article")].filter(a => !a.parentElement?.closest("article"));
   }
 
@@ -117,48 +108,36 @@
     button.style.cssText = "appearance:none;border:1px solid rgba(127,127,127,.35);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;";
     button.addEventListener("click", event => {
       if (!event.isTrusted) return;
-      safeSession.set(TASK_KEY, JSON.stringify({ rootId: id, owner }));
-      const query = "conversation_id:" + id + " filter:replies";
-      location.href = "/search?q=" + encodeURIComponent(query) + "&f=live";
+      if (activeTask?.rootId === id && activeTask?.path === location.pathname) {
+        activeTask = null;
+        if (panel?.isConnected) panel.remove();
+        panel = null;
+      } else {
+        activeTask = { rootId: id, owner, path: location.pathname };
+        schedule();
+      }
     });
     wrap.appendChild(button);
     group.insertAdjacentElement("afterend", wrap);
   }
 
-  function scanProfile() {
-    const route = profileRoute();
+  function scanDetail() {
+    const route = detailRoute();
     if (!route) return false;
     const owner = viewerHandle();
-    if (!owner || owner !== route) return true;
-    for (const article of profileArticles()) {
+    if (!owner || owner !== route.owner) return true;
+    const column = document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
+    if (!column) return true;
+    for (const article of detailArticles(column)) {
       if (article.querySelector("[" + ACTION_MARK + "]")) continue;
       const id = permalinkId(article);
       const state = tweetState(article);
       const author = articleHandle(article) || state?.author;
-      if (!id || !state || state.id !== id || state.parentId || author !== owner) continue;
-      const tweet = (() => {
-        const key = Object.keys(article).find(k => k.startsWith("__reactFiber$"));
-        let fiber = key ? article[key] : null;
-        for (let d = 0; fiber && d < 80; d++, fiber = fiber.return) {
-          const value = fiber.memoizedProps?.tweet || fiber.memoizedProps?.data?.tweet;
-          if (value && (value.id_str || value.rest_id || value.legacy)) return value.tweet || value;
-        }
-        return null;
-      })();
-      if (tweet?.retweeted_status || tweet?.retweeted_status_result) continue;
+      if (id !== route.rootId || !state || state.id !== id || state.parentId || author !== owner) continue;
       ensureAction(article, id, owner);
+      break;
     }
     return true;
-  }
-
-  function searchTask() {
-    if (location.pathname !== "/search") return null;
-    try {
-      const task = JSON.parse(safeSession.get(TASK_KEY) || "null");
-      if (!task || !/^\d+$/.test(String(task.rootId)) || !/^[a-z0-9_]{1,15}$/i.test(String(task.owner))) return null;
-      const query = new URLSearchParams(location.search).get("q") || "";
-      return query.includes("conversation_id:" + task.rootId) ? { rootId: String(task.rootId), owner: String(task.owner).toLowerCase() } : null;
-    } catch { return null; }
   }
 
   function threadRecords(column) {
@@ -176,22 +155,32 @@
     return { records, missing };
   }
 
-  function makePanel(column) {
-    if (panel?.isConnected) return panel;
-    panel = document.createElement("section");
-    panel.setAttribute(PANEL_MARK, "");
-    panel.setAttribute("aria-label", "未回复评论筛选结果");
-    panel.style.cssText = "margin:10px 0;padding:12px 14px;border:1px solid rgba(127,127,127,.25);border-radius:14px;color:inherit;font:inherit;";
-    column.prepend(panel);
+  function makePanel(root) {
+    if (!panel) {
+      panel = document.createElement("section");
+      panel.setAttribute(PANEL_MARK, "");
+      panel.setAttribute("aria-label", "未回复评论筛选结果");
+      panel.style.cssText = "margin:10px 0;padding:12px 14px;border:1px solid rgba(127,127,127,.25);border-radius:14px;color:inherit;font:inherit;";
+    }
+    if (panel.parentElement !== root.parentElement || panel.previousElementSibling !== root) {
+      root.insertAdjacentElement("afterend", panel);
+    }
     return panel;
   }
 
-  function renderSearch() {
-    const task = searchTask();
-    if (!task) return false;
+  function renderInlineFilter() {
+    const task = activeTask;
+    const route = detailRoute();
+    if (!task || !route || task.path !== location.pathname || task.rootId !== route.rootId || task.owner !== route.owner) return false;
     const column = document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
     if (!column) return true;
-    const target = makePanel(column);
+    const root = detailArticles(column).find(article => {
+      const state = tweetState(article);
+      return permalinkId(article) === task.rootId && state?.id === task.rootId && !state.parentId &&
+        (articleHandle(article) || state.author) === task.owner;
+    });
+    if (!root) return true;
+    const target = makePanel(root);
     const { records, missing } = threadRecords(column);
     const byId = new Map(records.map(item => [item.id, item]));
     const rootComments = records.filter(item => item.parentId === task.rootId && item.author && item.author !== task.owner);
@@ -213,7 +202,7 @@
     heading.textContent = "未回复评论 · 当前已加载 " + rootComments.length + " 条，未回复 " + pending.length + " 条";
     const note = document.createElement("div");
     note.style.cssText = "font-size:12px;opacity:.72;line-height:1.5;margin-bottom:8px;";
-    note.textContent = "仅根据 X 当前已加载的讨论判断；滚动下方搜索结果继续加载后，列表会自动更新。回复出现在当前加载结果后，会从这里自动移除。";
+    note.textContent = "仅根据 X 当前已加载的讨论判断；向下滚动此帖回复继续加载后，列表会自动更新。你的回复出现在当前已加载结果后，该评论会从列表移除。";
     const list = document.createElement("div");
     list.style.cssText = "display:flex;flex-direction:column;gap:8px;";
     for (const item of pending) {
@@ -243,11 +232,12 @@
 
   function scan() {
     timer = null;
-    const isProfile = scanProfile();
-    const isSearch = renderSearch();
-    if (!isProfile && !isSearch) {
-      if (panel?.isConnected) panel.remove();
-      panel = null;
+    if (activeTask && activeTask.path !== location.pathname) activeTask = null;
+    const isDetail = scanDetail();
+    const isFiltering = renderInlineFilter();
+    if (!isDetail || !isFiltering) {
+      if (panel?.isConnected && !activeTask) panel.remove();
+      if (!activeTask) panel = null;
     }
   }
 
@@ -270,7 +260,6 @@
   window.addEventListener("pagehide", () => {
     observer.disconnect();
     if (timer !== null) clearTimeout(timer);
-    safeSession.remove(TASK_KEY);
   }, { once: true });
   schedule();
 })();
