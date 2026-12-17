@@ -2,13 +2,18 @@
   "use strict";
   if (window.top !== window) return;
 
-  const ACTION_MARK = "data-xrh-unreplied-action";
-  const PANEL_MARK = "data-xrh-unreplied-panel";
-  const ROW_MARK = "data-xrh-unreplied-row";
+  // The virtual-row measurement strategy follows the MIT-licensed filtering
+  // approach in Control Panel for Twitter:
+  // https://github.com/insin/control-panel-for-twitter/blob/fc26ba226b3e86b2d8ba341dc796698f4c02a014/script.js
+  const FILTER_MARK = "data-xrh-unreplied-hidden";
+  const CONTROL_MARK = "data-xrh-unreplied-control";
+  const STYLE_MARK = "data-xrh-unreplied-style";
+  const RESERVED = new Set(["i", "home", "explore", "search", "notifications", "messages", "compose", "settings", "privacy"]);
   let timer = null;
-  let panel = null;
-
-  let activeTask = null;
+  let control = null;
+  let activeRoot = null;
+  const previousHiddenRows = new WeakMap();
+  const attemptedMeasurements = new WeakMap();
 
   function handleFromUrl(raw) {
     try {
@@ -33,7 +38,7 @@
 
   function articleHandle(article) {
     const root = article.querySelector('[data-testid="User-Name"]') || article;
-    for (const link of root.querySelectorAll('a[href]')) {
+    for (const link of root.querySelectorAll("a[href]")) {
       const handle = handleFromUrl(link.href);
       if (handle) return handle;
     }
@@ -46,16 +51,6 @@
     for (const link of timed ? [timed, ...links] : links) {
       const match = (link.getAttribute("href") || "").match(/\/status\/(\d+)(?:\/(?:photo|video)\/\d+)?(?:[?#].*)?$/);
       if (match) return match[1];
-    }
-    return null;
-  }
-
-  function postUrl(article) {
-    for (const link of article.querySelectorAll('a[href*="/status/"]')) {
-      try {
-        const url = new URL(link.href, location.href);
-        if (url.origin === location.origin && /^\/[A-Za-z0-9_]{1,15}\/status\/\d+\/?$/.test(url.pathname)) return url.origin + url.pathname;
-      } catch {}
     }
     return null;
   }
@@ -79,187 +74,337 @@
     return null;
   }
 
-  function textOf(article) {
-    const node = article.querySelector('[data-testid="tweetText"]') ||
-      [...article.querySelectorAll('div[lang]')].find(n => n.closest("article") === article);
-    return (node?.innerText || node?.textContent || "").trim().slice(0, 800);
-  }
-
   function detailRoute() {
     const match = location.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/);
-    return match ? { owner: match[1].toLowerCase(), rootId: match[2] } : null;
+    return match && !RESERVED.has(match[1].toLowerCase())
+      ? { owner: match[1].toLowerCase(), rootId: match[2] }
+      : null;
   }
 
-  function detailArticles(column) {
-    return [...column.querySelectorAll("article")].filter(a => !a.parentElement?.closest("article"));
+  function primaryColumn() {
+    return document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
   }
 
-  function ensureAction(article, id, owner) {
-    if (article.querySelector("[" + ACTION_MARK + "]")) return;
-    const group = article.querySelector('[role="group"]');
-    if (!group) return;
-    const wrap = document.createElement("div");
-    wrap.setAttribute(ACTION_MARK, "");
-    wrap.style.cssText = "display:flex;justify-content:flex-start;padding:2px 0 8px 52px;";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = "筛选未回复";
-    button.setAttribute("aria-label", "筛选这条帖子下你尚未回复的评论");
-    button.style.cssText = "appearance:none;border:1px solid rgba(127,127,127,.35);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;";
-    button.addEventListener("click", event => {
-      if (!event.isTrusted) return;
-      if (activeTask?.rootId === id && activeTask?.path === location.pathname) {
-        activeTask = null;
-        if (panel?.isConnected) panel.remove();
-        panel = null;
-      } else {
-        activeTask = { rootId: id, owner, path: location.pathname };
-        schedule();
-      }
-    });
-    wrap.appendChild(button);
-    group.insertAdjacentElement("afterend", wrap);
+  function topLevelArticles(column) {
+    return [...column.querySelectorAll("article")].filter(article => !article.parentElement?.closest("article"));
   }
 
-  function scanDetail() {
-    const route = detailRoute();
-    if (!route) return false;
-    const owner = viewerHandle();
-    if (!owner || owner !== route.owner) return true;
-    const column = document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
-    if (!column) return true;
-    for (const article of detailArticles(column)) {
-      if (article.querySelector("[" + ACTION_MARK + "]")) continue;
-      const id = permalinkId(article);
+  function rootPost(column, route, owner) {
+    return topLevelArticles(column).find(article => {
       const state = tweetState(article);
-      const author = articleHandle(article) || state?.author;
-      if (id !== route.rootId || !state || state.id !== id || state.parentId || author !== owner) continue;
-      ensureAction(article, id, owner);
-      break;
+      return permalinkId(article) === route.rootId && state?.id === route.rootId &&
+        !state.parentId && (articleHandle(article) || state.author) === owner;
+    }) || null;
+  }
+
+  function sortControl(column) {
+    const labels = /^(relevant|most relevant|most recent|latest|top|相关性|最相关|最新|热门|最热门|按时间|按相关性)$/i;
+    return [...column.querySelectorAll('button,[role="button"]')].find(node => {
+      if (node.closest("article") || node.hasAttribute(CONTROL_MARK)) return false;
+      const testId = node.getAttribute("data-testid") || "";
+      const text = (node.getAttribute("aria-label") || node.innerText || node.textContent || "")
+        .replace(/\s+/g, " ").trim();
+      return /sort.*repl|reply.*sort/i.test(testId) || labels.test(text);
+    }) || null;
+  }
+
+  function styleControl(button, pressed) {
+    button.setAttribute("aria-pressed", String(pressed));
+    button.style.cssText = [
+      "appearance:none",
+      "display:inline-flex",
+      "align-items:center",
+      "justify-content:center",
+      "gap:6px",
+      "margin-left:8px",
+      "padding:5px 12px",
+      "min-height:34px",
+      "border:1px solid " + (pressed ? "#1d9bf0" : "rgba(127,127,127,.38)"),
+      "border-radius:9999px",
+      "background:" + (pressed ? "#1d9bf0" : "transparent"),
+      "color:" + (pressed ? "#fff" : "inherit"),
+      "font:inherit",
+      "font-size:13px",
+      "font-weight:700",
+      "line-height:1",
+      "white-space:nowrap",
+      "cursor:pointer",
+      "vertical-align:middle"
+    ].join(";");
+  }
+
+  function updateControl(count = 0) {
+    if (!control) return;
+    const pressed = Boolean(activeRoot);
+    styleControl(control, pressed);
+    const label = control.querySelector("[data-xrh-filter-label]");
+    const badge = control.querySelector("[data-xrh-filter-count]");
+    if (label) label.textContent = pressed ? "未回复" : "筛选未回复";
+    if (badge) {
+      badge.textContent = Number.isFinite(count) && count > 0 ? String(count) : "";
+      badge.style.cssText = "display:" + (count > 0 ? "inline-flex" : "none") +
+        ";align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;border-radius:999px;" +
+        "background:" + (pressed ? "rgba(255,255,255,.22)" : "rgba(29,155,240,.14)") +
+        ";color:" + (pressed ? "#fff" : "#1d9bf0") + ";font-size:11px;font-weight:700;";
     }
-    return true;
+    control.setAttribute("aria-label", pressed
+      ? "显示全部评论；当前未回复评论 " + count + " 条"
+      : "筛选并只显示未回复的真实评论；当前 " + count + " 条");
+  }
+
+  function installControl(sort, rootId) {
+    if (!sort) return null;
+    if (!control) {
+      control = document.createElement("button");
+      control.type = "button";
+      control.setAttribute(CONTROL_MARK, "");
+      control.setAttribute("aria-pressed", "false");
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("width", "15");
+      icon.setAttribute("height", "15");
+      icon.setAttribute("fill", "none");
+      icon.setAttribute("stroke", "currentColor");
+      icon.setAttribute("stroke-width", "2");
+      icon.setAttribute("stroke-linecap", "round");
+      icon.setAttribute("stroke-linejoin", "round");
+      icon.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M4 5h16l-6.5 7.2v5.3l-3 1.5v-6.8L4 5z");
+      icon.appendChild(path);
+      const label = document.createElement("span");
+      label.setAttribute("data-xrh-filter-label", "");
+      label.textContent = "筛选未回复";
+      const badge = document.createElement("span");
+      badge.setAttribute("data-xrh-filter-count", "");
+      control.append(icon, label, badge);
+      control.addEventListener("click", event => {
+        if (!event.isTrusted) return;
+        const currentRoot = control?.getAttribute("data-xrh-root-id");
+        activeRoot = activeRoot ? null : { rootId: currentRoot, path: location.pathname };
+        updateControl();
+        schedule();
+      });
+    }
+    control.setAttribute("data-xrh-root-id", rootId);
+    if (control.parentElement !== sort.parentElement || sort.nextElementSibling !== control) {
+      sort.insertAdjacentElement("afterend", control);
+    }
+    updateControl();
+    return control;
+  }
+
+  function ensureStyle() {
+    if (document.querySelector("[" + STYLE_MARK + "]")) return;
+    const style = document.createElement("style");
+    style.setAttribute(STYLE_MARK, "");
+    style.textContent =
+      'main [data-testid="primaryColumn"] [data-xrh-unreplied-hidden]{display:none!important}' +
+      'button[data-xrh-unreplied-control]:not([aria-pressed="true"]):hover{background:rgba(29,155,240,.1)!important;border-color:#1d9bf0!important}' +
+      'button[data-xrh-unreplied-control]:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}' +
+      'main [data-testid="primaryColumn"] li[data-index]:has(>[data-xrh-unreplied-hidden]):not(:has(>:not([data-xrh-unreplied-hidden]))){height:1px!important;min-height:1px!important;overflow:hidden!important}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function filterContainer(article) {
+    const row = article.closest("li[data-index]");
+    if (row) {
+      let item = article;
+      while (item.parentElement && item.parentElement !== row) item = item.parentElement;
+      return { item, row, list: row.parentElement };
+    }
+    const cell = article.closest('[data-testid="cellInnerDiv"]');
+    return { item: cell || article, row: null, list: null };
   }
 
   function threadRecords(column) {
     const records = [];
-    let missing = 0;
-    for (const article of [...column.querySelectorAll("article")].filter(a => !a.parentElement?.closest("article"))) {
+    for (const article of topLevelArticles(column)) {
       const state = tweetState(article);
-      if (!state) { missing++; continue; }
-      const id = permalinkId(article) || state.id;
-      if (id !== state.id) { missing++; continue; }
-      const url = postUrl(article);
-      if (!url) { missing++; continue; }
-      records.push({ id: state.id, parentId: state.parentId, author: articleHandle(article) || state.author, text: textOf(article), url });
+      if (!state) continue;
+      const id = permalinkId(article);
+      if (!id || id !== state.id) continue;
+      records.push({
+        id: state.id,
+        parentId: state.parentId,
+        author: articleHandle(article) || state.author,
+        article,
+        target: filterContainer(article)
+      });
     }
-    return { records, missing };
+    return records;
   }
 
-  function makePanel(root) {
-    if (!panel) {
-      panel = document.createElement("section");
-      panel.setAttribute(PANEL_MARK, "");
-      panel.setAttribute("aria-label", "未回复评论筛选结果");
-      panel.style.cssText = "margin:10px 0;padding:12px 14px;border:1px solid rgba(127,127,127,.25);border-radius:14px;color:inherit;font:inherit;";
+  function virtualizerFor(list) {
+    if (!list) return null;
+    const key = Object.keys(list).find(name => name.startsWith("__reactFiber$"));
+    for (let fiber = key ? list[key] : null, depth = 0; fiber && depth < 50; fiber = fiber.return, depth++) {
+      const candidate = fiber.memoizedProps?.virtualizer;
+      if (typeof candidate?.resizeItem === "function" &&
+          typeof candidate.options?.getItemKey === "function" &&
+          typeof candidate.itemSizeCache?.get === "function") return candidate;
     }
-    if (panel.parentElement !== root.parentElement || panel.previousElementSibling !== root) {
-      root.insertAdjacentElement("afterend", panel);
-    }
-    return panel;
+    return null;
   }
 
-  function renderInlineFilter() {
-    const task = activeTask;
-    const route = detailRoute();
-    if (!task || !route || task.path !== location.pathname || task.rootId !== route.rootId || task.owner !== route.owner) return false;
-    const column = document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector("main");
-    if (!column) return true;
-    const root = detailArticles(column).find(article => {
-      const state = tweetState(article);
-      return permalinkId(article) === task.rootId && state?.id === task.rootId && !state.parentId &&
-        (articleHandle(article) || state.author) === task.owner;
-    });
-    if (!root) return true;
-    const target = makePanel(root);
-    const { records, missing } = threadRecords(column);
+  function syncVirtualRows(column) {
+    const lists = [...column.querySelectorAll("ul")].filter(list =>
+      [...list.children].some(row => row.matches("li[data-index]")));
+    for (const list of lists) {
+      const rows = [...list.children].filter(row => row.matches("li[data-index]"));
+      const currentHidden = new Set(rows.filter(row =>
+        row.children.length > 0 && [...row.children].every(item => item.hasAttribute(FILTER_MARK))));
+      const previous = previousHiddenRows.get(list) || new Set();
+      const virtualizer = virtualizerFor(list);
+      if (!virtualizer || virtualizer.options.horizontal || !list.isConnected) {
+        previousHiddenRows.set(list, new Set([...currentHidden, ...previous].filter(row => row.parentElement === list)));
+        continue;
+      }
+      const updates = [];
+      for (const row of rows) {
+        if (!currentHidden.has(row) && !previous.has(row)) continue;
+        const index = Number(row.getAttribute("data-index"));
+        if (!Number.isInteger(index) || index < 0 || index >= virtualizer.options.count) continue;
+        const height = row.offsetHeight;
+        if (!(height > 0)) continue;
+        const key = virtualizer.options.getItemKey(index);
+        const cached = virtualizer.itemSizeCache.get(key);
+        if (cached === height) {
+          attemptedMeasurements.delete(row);
+          continue;
+        }
+        const last = attemptedMeasurements.get(row);
+        if (last?.virtualizer === virtualizer && last.index === index &&
+            last.key === key && last.height === height && last.cached === cached) continue;
+        updates.push({ row, index, key, height, cached });
+      }
+      for (const entry of updates) {
+        if (!list.isConnected) break;
+        if (entry.row.parentElement !== list ||
+            Number(entry.row.getAttribute("data-index")) !== entry.index ||
+            virtualizer.options.getItemKey(entry.index) !== entry.key) continue;
+        attemptedMeasurements.set(entry.row, {
+          virtualizer, index: entry.index, key: entry.key, height: entry.height, cached: entry.cached
+        });
+        try { virtualizer.resizeItem(entry.index, entry.height); }
+        catch { attemptedMeasurements.delete(entry.row); }
+      }
+      const nextHidden = new Set(currentHidden);
+      for (const row of previous) {
+        if (row.parentElement !== list || currentHidden.has(row)) continue;
+        const index = Number(row.getAttribute("data-index"));
+        if (!Number.isInteger(index) || index < 0 || index >= virtualizer.options.count) continue;
+        const key = virtualizer.options.getItemKey(index);
+        if (row.offsetHeight > 0 && virtualizer.itemSizeCache.get(key) !== row.offsetHeight) nextHidden.add(row);
+      }
+      if (nextHidden.size) previousHiddenRows.set(list, nextHidden);
+      else previousHiddenRows.delete(list);
+    }
+  }
+
+  function restoreFiltered(column) {
+    if (!column) return;
+    for (const item of column.querySelectorAll("[" + FILTER_MARK + "]")) item.removeAttribute(FILTER_MARK);
+    syncVirtualRows(column);
+  }
+
+  function applyFilter(column, rootId, owner) {
+    ensureStyle();
+    const records = threadRecords(column);
     const byId = new Map(records.map(item => [item.id, item]));
-    const rootComments = records.filter(item => item.parentId === task.rootId && item.author && item.author !== task.owner);
+    const directComments = records.filter(item => item.parentId === rootId && item.author !== owner);
     const answered = new Set();
     for (const item of records) {
-      if (item.author !== task.owner || !item.parentId) continue;
+      if (item.author !== owner || !item.parentId) continue;
       let parent = byId.get(item.parentId);
       const seen = new Set();
       while (parent && !seen.has(parent.id)) {
         seen.add(parent.id);
-        if (parent.parentId === task.rootId) { answered.add(parent.id); break; }
+        if (parent.parentId === rootId) { answered.add(parent.id); break; }
         parent = parent.parentId ? byId.get(parent.parentId) : null;
       }
     }
-    const pending = rootComments.filter(item => !answered.has(item.id));
-    target.replaceChildren();
-    const heading = document.createElement("div");
-    heading.style.cssText = "font-weight:700;font-size:14px;margin-bottom:5px;";
-    heading.textContent = "未回复评论 · 当前已加载 " + rootComments.length + " 条，未回复 " + pending.length + " 条";
-    const note = document.createElement("div");
-    note.style.cssText = "font-size:12px;opacity:.72;line-height:1.5;margin-bottom:8px;";
-    note.textContent = "仅根据 X 当前已加载的讨论判断；向下滚动此帖回复继续加载后，列表会自动更新。你的回复出现在当前已加载结果后，该评论会从列表移除。";
-    const list = document.createElement("div");
-    list.style.cssText = "display:flex;flex-direction:column;gap:8px;";
-    for (const item of pending) {
-      const row = document.createElement("a");
-      row.setAttribute(ROW_MARK, "");
-      row.href = item.url;
-      row.style.cssText = "display:block;padding:8px 10px;border-radius:10px;background:rgba(127,127,127,.08);color:inherit;text-decoration:none;";
-      const author = document.createElement("strong");
-      author.textContent = "@" + item.author;
-      const body = document.createElement("span");
-      body.textContent = item.text ? " · " + item.text : " · 打开查看评论";
-      body.style.cssText = "display:inline;margin-left:4px;";
-      row.append(author, body);
-      list.appendChild(row);
+    // Keep only first-level comments with no loaded owner reply. Preserve rows
+    // whose parent/author metadata is missing rather than hiding uncertain content.
+    const visibleIds = new Set(directComments.filter(item => !answered.has(item.id)).map(item => item.id));
+    const threadRootComment = item => {
+      let current = item;
+      const seen = new Set();
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        if (current.parentId === rootId) return current.id;
+        current = current.parentId ? byId.get(current.parentId) : null;
+      }
+      return null;
+    };
+    const desired = new Set();
+    for (const item of records) {
+      if (item.id === rootId) continue;
+      const firstLevelId = threadRootComment(item);
+      if (!firstLevelId || (item.id === firstLevelId && visibleIds.has(firstLevelId))) continue;
+      const target = item.target;
+      if (target.row && !virtualizerFor(target.list)) continue;
+      desired.add(target.item);
     }
-    if (!pending.length) {
-      const empty = document.createElement("div");
-      empty.textContent = rootComments.length ? "当前已加载的评论都已有你的回复。" : "X 还没有加载到这条帖子的直接评论。";
-      empty.style.cssText = "font-size:13px;opacity:.8;";
-      list.appendChild(empty);
+    for (const item of column.querySelectorAll("[" + FILTER_MARK + "]")) {
+      if (!desired.has(item)) item.removeAttribute(FILTER_MARK);
     }
-    target.append(heading, note, list);
-    if (missing) target.setAttribute("data-context-incomplete", String(missing));
-    else target.removeAttribute("data-context-incomplete");
-    return true;
+    for (const item of desired) item.setAttribute(FILTER_MARK, "");
+    syncVirtualRows(column);
+    updateControl(visibleIds.size);
+  }
+
+  function clearControl() {
+    if (control?.isConnected) control.remove();
+    control = null;
   }
 
   function scan() {
     timer = null;
-    if (activeTask && activeTask.path !== location.pathname) activeTask = null;
-    const isDetail = scanDetail();
-    const isFiltering = renderInlineFilter();
-    if (!isDetail || !isFiltering) {
-      if (panel?.isConnected && !activeTask) panel.remove();
-      if (!activeTask) panel = null;
+    const route = detailRoute();
+    const column = primaryColumn();
+    const owner = viewerHandle();
+    if (activeRoot && (!route || activeRoot.path !== location.pathname || route.rootId !== activeRoot.rootId)) {
+      activeRoot = null;
     }
+    if (!column || !route || !owner || owner !== route.owner || RESERVED.has(route.owner)) {
+      if (column) restoreFiltered(column);
+      clearControl();
+      return;
+    }
+    const root = rootPost(column, route, owner);
+    const sort = sortControl(column);
+    if (!root || !sort) {
+      if (activeRoot) restoreFiltered(column);
+      clearControl();
+      return;
+    }
+    installControl(sort, route.rootId);
+    if (activeRoot) applyFilter(column, route.rootId, owner);
+    else restoreFiltered(column);
   }
 
   function schedule() {
-    if (timer !== null) return;
-    timer = setTimeout(scan, 180);
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(scan, 120);
   }
 
   const observer = new MutationObserver(records => {
     if (records.every(record =>
-      record.target.closest?.("[" + PANEL_MARK + "],[" + ACTION_MARK + "]") ||
+      record.target.closest?.("[" + CONTROL_MARK + "],[" + STYLE_MARK + "]") ||
       [...record.addedNodes, ...record.removedNodes].every(node =>
-        node.nodeType !== 1 || node.matches?.("[" + PANEL_MARK + "],[" + ACTION_MARK + "]") || node.closest?.("[" + PANEL_MARK + "],[" + ACTION_MARK + "]")
+        node.nodeType !== 1 || node.matches?.("[" + CONTROL_MARK + "],[" + STYLE_MARK + "]") ||
+        node.closest?.("[" + CONTROL_MARK + "],[" + STYLE_MARK + "]")
       )
     )) return;
     schedule();
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   window.addEventListener("popstate", schedule);
   window.addEventListener("pagehide", () => {
     observer.disconnect();
     if (timer !== null) clearTimeout(timer);
+    restoreFiltered(primaryColumn());
   }, { once: true });
   schedule();
 })();

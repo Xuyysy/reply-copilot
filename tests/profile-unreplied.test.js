@@ -6,24 +6,35 @@ import vm from "node:vm";
 const source = fs.readFileSync(new URL("../content/profile-unreplied.js", import.meta.url), "utf8");
 const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 
-test("own-post detail view shows its unreplied filter directly below the post", () => {
+test("own post detail places the filter beside X's reply sort control", () => {
   assert.doesNotThrow(() => new vm.Script(source));
   assert.ok(manifest.content_scripts.some(entry =>
     entry.world === "MAIN" && entry.run_at === "document_idle" &&
     entry.js.includes("content/profile-unreplied.js")
   ));
-  assert.match(source, /function detailRoute\(\)/);
-  assert.match(source, /insertAdjacentElement\("afterend", panel\)/);
+  assert.match(source, /function sortControl\(column\)/);
+  assert.match(source, /sort\.insertAdjacentElement\("afterend", control\)/);
+  assert.match(source, /aria-pressed/);
+  assert.match(source, /筛选未回复/);
   assert.doesNotMatch(source, /location\.href\s*=/);
-  assert.doesNotMatch(source, /\/search\?/);
-  assert.match(source, /event\.isTrusted/);
-  assert.match(source, /parentId === task\.rootId/);
 });
 
-test("inline unreplied panel removes a comment when an owner reply appears, without hiding X rows", () => {
-  assert.match(source, /answered\.add\(parent\.id\)/);
-  assert.match(source, /pending = rootComments\.filter\(item => !answered\.has\(item\.id\)\)/);
-  assert.match(source, /向下滚动此帖回复继续加载/);
-  assert.doesNotMatch(source, /display:\s*none|visibility:\s*hidden/);
-  assert.doesNotMatch(source, /\.click\s*\(|fetch\s*\(|XMLHttpRequest/);
+test("filter keeps native unanswered comment cards and hides only known non-results", () => {
+  assert.match(source, /function applyFilter\(column, rootId, owner\)/);
+  assert.match(source, /item\.parentId === rootId/);
+  assert.match(source, /visibleIds\.has\(firstLevelId\)/);
+  assert.match(source, /setAttribute\(FILTER_MARK, ""\)/);
+  assert.match(source, /removeAttribute\(FILTER_MARK\)/);
+  assert.match(source, /if \(!firstLevelId/);
+  assert.doesNotMatch(source, /createElement\("section"\)|data-xrh-unreplied-panel/);
+  assert.doesNotMatch(source, /fetch\s*\(|XMLHttpRequest|\.click\s*\(/);
+});
+
+test("virtualized X rows shrink and restore their measured height", () => {
+  assert.match(source, /li\[data-index\]:has/);
+  assert.match(source, /height:1px!important;min-height:1px!important;overflow:hidden!important/);
+  assert.match(source, /function syncVirtualRows\(column\)/);
+  assert.match(source, /virtualizer\.resizeItem\(entry\.index, entry\.height\)/);
+  assert.match(source, /const previous = previousHiddenRows\.get\(list\)/);
+  assert.match(source, /target\.row && !virtualizerFor\(target\.list\)/);
 });
