@@ -98,7 +98,7 @@
   }
 
   function sortControl(column) {
-    const labels = /\\b(relevant|relevance|most\\s+relevant|most\\s+recent|latest|top|sort(?:ing)?\\s+repl(?:y|ies)|repl(?:y|ies)\\s+sort)\\b|相关性|最相关|最新(?:回复)?|最热门|热门|按时间|按相关性/i;
+    const labels = /\b(relevant|relevance|most\s+relevant|most\s+recent|latest|top|sort(?:ing)?\s+repl(?:y|ies)|repl(?:y|ies)\s+sort)\b|相关性|最相关|最新(?:回复)?|最热门|热门|按时间|按相关性/i;
     return [...column.querySelectorAll('button,[role="button"],[role="menuitem"]')].find(node => {
       if (node.closest("article") || node.hasAttribute(CONTROL_MARK)) return false;
       const testId = node.getAttribute("data-testid") || "";
@@ -108,7 +108,7 @@
         node.innerText,
         node.textContent,
         testId
-      ].filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+      ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
       return /sort.*repl|reply.*sort/i.test(testId) || labels.test(text);
     }) || null;
   }
