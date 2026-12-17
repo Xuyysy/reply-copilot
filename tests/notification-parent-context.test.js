@@ -10,6 +10,7 @@ import {HostedAIClient} from "../services/hosted-ai-client.js";
 import {ReplyEngine} from "../services/reply-engine.js";
 
 const source=readFileSync(new URL("../content/notification-parent-context.js",import.meta.url),"utf8");
+const isolatedSource=readFileSync(new URL("../content/content-script.js",import.meta.url),"utf8");
 const childId="123",parentId="456",url="https://x.com/alice/status/123",rid="12345678-1234-1234-1234-123456789012";
 const original="Parent text about electric cars",child="That's a good point";
 const parentPost={statusId:parentId,text:original};
@@ -28,11 +29,31 @@ function page({legacy=false,relation=parentId,withParent=true,parentIdentity=par
   callback({target:article,detail:{childId,nonce:"test"}});
   return answer?JSON.parse(JSON.stringify(answer)):null;
 }
+test("temporary parent tab reader returns only the exact requested rendered post",()=>{
+  let listener,response=null;
+  const article={};
+  let extracted={ok:true,statusId:parentId,sourceText:original};
+  const chrome={runtime:{id:"extension-id",onMessage:{addListener(fn){listener=fn;}}}};
+  const context={chrome,location:{hash:"#xrh-parent-context",href:"https://x.com/alice/status/456"},document:{querySelectorAll:()=>[article]},
+    URL,globalThis:{ZaneReplyCopilotContent:{postExtractor:{extractPost:node=>node===article?extracted:null}}}};
+  vm.runInNewContext(isolatedSource,context);
+  listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId},{id:"extension-id"},value=>response=value);
+  assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:true,parentPost});
+  response=null;
+  listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId:"789"},{id:"extension-id"},value=>response=value);
+  assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:false});
+  extracted={ok:true,statusId:parentId,sourceText:"quoted text",quoteOnly:true};
+  response=null;
+  listener({type:"REPLY_COPILOT_EXTRACT_PARENT_POST",parentId},{id:"extension-id"},value=>response=value);
+  assert.deepEqual(JSON.parse(JSON.stringify(response)),{ok:false});
+});
 test("direct loaded parent resolved from the exact modern or legacy child record",()=>{
   for(const legacy of [false,true])assert.deepEqual(page({legacy}),{nonce:"test",childId,parent:parentPost});
 });
-test("missing, conflicting, unrelated, and other-account posts never become context",()=>{
-  for(const opts of [{withParent:false},{relation:null},{relation:"999"},{relation:childId},{parentIdentity:"999"},{providerViewer:"bob"},{path:"/home"}])
+test("fallback follows only the exact direct-parent ID; conflicting and other-account records are rejected",()=>{
+  assert.deepEqual(page({withParent:false}),{nonce:"test",childId,parent:{statusId:parentId,text:""}});
+  assert.deepEqual(page({relation:"999"}),{nonce:"test",childId,parent:{statusId:"999",text:""}});
+  for(const opts of [{relation:null},{relation:childId},{parentIdentity:"999"},{providerViewer:"bob"},{path:"/home"}])
     assert.equal(page(opts),null,JSON.stringify(opts));
   assert.equal(page({parentText:"a".repeat(1400)}).parent.text.length,1200);
 });
