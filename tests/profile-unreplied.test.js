@@ -45,5 +45,6 @@ test("virtualized X rows shrink and restore their measured height", () => {
   assert.match(source, /function syncVirtualRows\(column\)/);
   assert.match(source, /virtualizer\.resizeItem\(entry\.index, entry\.height\)/);
   assert.match(source, /const previous = previousHiddenRows\.get\(list\)/);
-  assert.match(source, /target\.row && !virtualizerFor\(target\.list\)/);
+  assert.doesNotMatch(source, /target\.row && !virtualizerFor\(target\.list\)/);
+  assert.match(source, /desired\.add\(target\.item\)/);
 });

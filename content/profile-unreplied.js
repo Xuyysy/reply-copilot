@@ -219,7 +219,7 @@
       'main [data-xrh-unreplied-hidden],main [data-testid="primaryColumn"] [data-xrh-unreplied-hidden]{display:none!important}' +
       'button[data-xrh-unreplied-control]:not([aria-pressed="true"]):hover{background:rgba(29,155,240,.1)!important;border-color:#1d9bf0!important}' +
       'button[data-xrh-unreplied-control]:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}' +
-      'main [data-testid="primaryColumn"] li[data-index]:has(>[data-xrh-unreplied-hidden]):not(:has(>:not([data-xrh-unreplied-hidden]))){height:1px!important;min-height:1px!important;overflow:hidden!important}';
+      'main li[data-index]:has(>[data-xrh-unreplied-hidden]):not(:has(>:not([data-xrh-unreplied-hidden]))){height:1px!important;min-height:1px!important;overflow:hidden!important}';
     (document.head || document.documentElement).appendChild(style);
   }
 
